@@ -126,7 +126,7 @@ export default function DataPage() {
                   <code className="truncate" style={{ maxWidth: 320 }} title={p.path ?? ""}>
                     {p.path}
                   </code>
-                  <div className="small muted">{storageName(p.dataStorageId) ?? <Id value={p.dataStorageId} />}</div>
+                  <div className="small muted">{p.dataStorageType === "AIRAVATA" ? "Airavata storage" : (storageName(p.dataStorageId) ?? <Id value={p.dataStorageId} />)}</div>
                 </div>
               ),
             },

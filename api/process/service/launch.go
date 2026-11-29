@@ -385,7 +385,11 @@ func (s *LaunchService) createOutputStagingTasks(ctx context.Context, processId 
 				if err != nil {
 					return fmt.Errorf("Failed to find data product %s: %v", *dataProductId, err)
 				}
-				destStorageID, destStorageType, destPath = dataProduct.DataStorageID, datamodel.DataStorageTypeSCP, dataProduct.Path
+				destStorageID, destStorageType, destPath = dataProduct.DataStorageID, dataProduct.DataStorageType, dataProduct.Path
+				// Products registered before the type was recorded are SCP.
+				if destStorageType == "" {
+					destStorageType = datamodel.DataStorageTypeSCP
+				}
 			}
 
 			failureAction := procmodel.OnFailureActionRetry

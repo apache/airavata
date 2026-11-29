@@ -35,7 +35,6 @@ import (
 	"github.com/apache/airavata/internal/httpx"
 
 	computerepo "github.com/apache/airavata/api/compute/repository"
-	credmodel "github.com/apache/airavata/api/credentials/model"
 	dto "github.com/apache/airavata/api/data/dto"
 	model "github.com/apache/airavata/api/data/model"
 	"github.com/apache/airavata/api/data/repository"
@@ -43,22 +42,8 @@ import (
 	sharingmodel "github.com/apache/airavata/api/sharing/model"
 	sharingrepo "github.com/apache/airavata/api/sharing/repository"
 	sharingsvc "github.com/apache/airavata/api/sharing/service"
+	transport "github.com/apache/airavata/internal/transport"
 )
-
-// Endpoint is the host and account one transfer runs against.
-type Endpoint struct {
-	Host      string
-	Port      int
-	LoginUser string
-	Key       credmodel.SSHCredential
-}
-
-// Transport moves a single file between this server and the host an Endpoint names.
-type Transport interface {
-	Download(ctx context.Context, ep Endpoint, remotePath, localPath string) error
-	Upload(ctx context.Context, ep Endpoint, localPath, remotePath string) error
-	MakeDirectory(ctx context.Context, ep Endpoint, remoteDir string) error
-}
 
 // Download is the handle a caller streams a product's bytes from.
 type Download struct {
@@ -83,10 +68,10 @@ func (f *stagedFile) Close() error {
 
 type DataTransferService struct {
 	productAccess
-	db        *gorm.DB
-	storages  *repository.SCPDataStorageRepository
-	clusters  *computerepo.SlurmClusterConfigRepository
-	transport Transport
+	db           *gorm.DB
+	clusters     *computerepo.SlurmClusterConfigRepository // TODO: Consider making this a map like storageRepos and transports for consistency
+	storageRepos *map[model.DataStorageType]repository.DataStorageRepo[any]
+	transports   *map[model.DataStorageType]transport.Transport[any]
 }
 
 // NewDataTransferService returns a transfer service moving bytes through transport.
@@ -94,10 +79,10 @@ func NewDataTransferService(
 	db *gorm.DB,
 	products *repository.DataProductRepository,
 	sharing *sharingrepo.Repository,
-	storages *repository.SCPDataStorageRepository,
+	storageRepos *map[model.DataStorageType]repository.DataStorageRepo[any],
 	clusters *computerepo.SlurmClusterConfigRepository,
 	members *iamrepo.GroupMemberRepository,
-	transport Transport,
+	transports *map[model.DataStorageType]transport.Transport[any],
 ) *DataTransferService {
 	return &DataTransferService{
 		productAccess: productAccess{
@@ -105,10 +90,10 @@ func NewDataTransferService(
 			products: products,
 			sharing:  sharing,
 		},
-		db:        db,
-		storages:  storages,
-		clusters:  clusters,
-		transport: transport,
+		db:           db,
+		storageRepos: storageRepos,
+		clusters:     clusters,
+		transports:   transports,
 	}
 }
 
@@ -121,7 +106,7 @@ func (s *DataTransferService) Download(ctx context.Context, id string) (*Downloa
 	if _, _, err := s.require(ctx, product, sharingmodel.AccessPermissionRead); err != nil {
 		return nil, err
 	}
-	remotePath, ep, err := s.locate(ctx, product)
+	transport, storage, err := s.locateTransferConfig(ctx, product)
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +119,7 @@ func (s *DataTransferService) Download(ctx context.Context, id string) (*Downloa
 	// itself: nothing else knows about it yet.
 	staged := filepath.Join(dir, "content")
 
-	if err := s.transport.Download(ctx, ep, remotePath, staged); err != nil {
+	if err := transport.Download(ctx, config, remotePath, staged); err != nil {
 		os.RemoveAll(dir)
 		return nil, upstream(err, "Could not read data product %s from %s", product.ID, ep.Host)
 	}
@@ -168,7 +153,8 @@ func (s *DataTransferService) Upload(ctx context.Context, id string, content io.
 	if err != nil {
 		return nil, err
 	}
-	remotePath, ep, err := s.locate(ctx, product)
+
+	remotePath, config, err := s.locateTransferConfig(ctx, product)
 	if err != nil {
 		return nil, err
 	}
@@ -183,14 +169,19 @@ func (s *DataTransferService) Upload(ctx context.Context, id string, content io.
 	// it: a product may name a path under a directory that no run has made yet, and
 	// scp will not make it.
 	if remoteDir := path.Dir(remotePath); remoteDir != "." && remoteDir != "/" {
-		if err := s.transport.MakeDirectory(ctx, ep, remoteDir); err != nil {
+		if err := (*s.transports)[product.DataStorageType].MakeDirectory(ctx, ep, remoteDir); err != nil {
 			return nil, upstream(err, "Could not create %s on %s for data product %s", remoteDir, ep.Host, product.ID)
 		}
 	}
-	if err := s.transport.Upload(ctx, ep, staged, remotePath); err != nil {
+	if err := (*s.transports)[product.DataStorageType].Upload(ctx, ep, staged, remotePath); err != nil {
 		return nil, upstream(err, "Could not write data product %s to %s", product.ID, ep.Host)
 	}
 
+	return s.markProvisioned(ctx, product, held)
+}
+
+// markProvisioned records that a product's content is in place.
+func (s *DataTransferService) markProvisioned(ctx context.Context, product *model.DataProduct, held sharingmodel.AccessPermission) (*dto.DataProductResponse, error) {
 	provisioned := model.ProvisionStatusProvisioned
 	product.ProvisionStatus = &provisioned
 	if err := s.products.Save(ctx, product); err != nil {
@@ -233,62 +224,46 @@ func stage(content io.Reader, productID string) (string, func(), error) {
 	return name, cleanup, nil
 }
 
-func (s *DataTransferService) locate(ctx context.Context, product *model.DataProduct) (string, Endpoint, error) {
-	var ep Endpoint
+// This returns transport and configuration for the given data product. It handles special cases for HPC storage and other storage types.
+func (s *DataTransferService) locateTransferConfig(ctx context.Context, product *model.DataProduct) (transport.Transport[any], any, error) {
 
 	if !product.IsFile {
-		return "", ep, httpx.BadRequest(
+		return nil, nil, httpx.BadRequest(
 			"Data product %s is a directory: only a file data product can be uploaded or downloaded", product.ID)
 	}
 	if product.Path == nil || *product.Path == "" {
-		return "", ep, httpx.Conflict("Data product %s names no path to transfer", product.ID)
+		return nil, nil, httpx.Conflict("Data product %s names no path to transfer", product.ID)
 	}
 	if product.DataStorageID == nil {
-		return "", ep, httpx.Conflict("Data product %s names no storage to transfer through", product.ID)
+		return nil, nil, httpx.Conflict("Data product %s names no storage to transfer through", product.ID)
 	}
 
-	// A product on HPC storage — an output tracked in place — is reached through the
-	// cluster config the run submitted under, which its storage id names.
+	// Handle special case for HPC storage
 	if product.DataStorageType == model.DataStorageTypeHPC {
 		config, err := s.clusters.FindByID(ctx, *product.DataStorageID)
 		if err != nil {
-			return "", ep, notFoundAs(err, "Slurm cluster config not found: %s", *product.DataStorageID)
+			return nil, nil, notFoundAs(err, "Slurm cluster config not found: %s", *product.DataStorageID)
 		}
-		if config.SlurmCluster == nil || config.SSHCredential == nil {
-			return "", ep, httpx.Conflict(
-				"Slurm cluster config %s is missing the cluster or key a transfer needs", config.ID)
-		}
-		port := config.SlurmCluster.HeadnodePort
-		if port == 0 {
-			port = 22
-		}
-		return *product.Path, Endpoint{
-			Host:      config.SlurmCluster.HeadnodeHost,
-			Port:      port,
-			LoginUser: config.LoginUser,
-			Key:       *config.SSHCredential,
-		}, nil
+		transport := (*s.transports)[product.DataStorageType]
+		return transport, config, nil
 	}
 
-	storage, err := s.storages.FindByID(ctx, *product.DataStorageID)
+	// For other storage types, locate the repository and storage configuration
+	repository := (*s.storageRepos)[product.DataStorageType]
+	if repository == nil {
+		return nil, nil, httpx.Conflict("No repository found for data storage type %s", product.DataStorageType)
+	}
+	storage, err := repository.FindByID(ctx, *product.DataStorageID)
 	if err != nil {
-		return "", ep, notFoundAs(err, "SCP data storage not found: %s", *product.DataStorageID)
-	}
-	if storage.HostName == nil || storage.LoginUser == nil || storage.SSHCredential == nil {
-		return "", ep, httpx.Conflict(
-			"SCP data storage %s is missing the host, login user or key a transfer needs", storage.ID)
+		return nil, nil, notFoundAs(err, "Data storage not found: %s with type %s", *product.DataStorageID, product.DataStorageType)
 	}
 
-	port := 22
-	if storage.Port != nil && *storage.Port != 0 {
-		port = *storage.Port
+	if storage == nil {
+		return nil, nil, httpx.Conflict("Data storage %s with type %s is not properly configured", *product.DataStorageID, product.DataStorageType)
 	}
-	return *product.Path, Endpoint{
-		Host:      *storage.HostName,
-		Port:      port,
-		LoginUser: *storage.LoginUser,
-		Key:       *storage.SSHCredential,
-	}, nil
+
+	transport := (*s.transports)[product.DataStorageType]
+	return transport, storage, nil
 }
 
 // upstream reports a failure of the host a transfer ran against rather than of the

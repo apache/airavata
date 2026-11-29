@@ -31,8 +31,10 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/apache/airavata/internal/auth"
 	"github.com/apache/airavata/internal/httpx"
 
+	dto "github.com/apache/airavata/api/data/dto"
 	model "github.com/apache/airavata/api/data/model"
 	"github.com/apache/airavata/api/data/repository"
 	iamrepo "github.com/apache/airavata/api/iam/repository"
@@ -41,8 +43,10 @@ import (
 // AiravataDataStorageService creates and deletes the per-user storage kept on the host
 // Airavata runs on: a directory under the configured root, named after the user.
 //
-// It is internal. Nothing routes to it, so it does no authorisation of its own; the
-// caller decides which user a storage is made or removed for.
+// Get, Create and Delete take the user explicitly and do no authorisation of their
+// own; they are for the server's internal use. GetMine and CreateMine are the
+// caller-facing halves the controller serves: they act only on the calling
+// principal's own storage.
 type AiravataDataStorageService struct {
 	db       *gorm.DB
 	storages *repository.AiravataDataStorageRepository
@@ -79,6 +83,34 @@ func (s *AiravataDataStorageService) Get(ctx context.Context, userID string) (*m
 		return nil, notFoundAs(err, "Airavata data storage not found for user: %s", userID)
 	}
 	return storage, nil
+}
+
+// GetMine returns the caller's own storage, or 404 if they have none yet.
+func (s *AiravataDataStorageService) GetMine(ctx context.Context) (*dto.AiravataDataStorageResponse, error) {
+	principal, err := auth.RequireAuthenticated(ctx)
+	if err != nil {
+		return nil, err
+	}
+	storage, err := s.Get(ctx, principal.Name)
+	if err != nil {
+		return nil, err
+	}
+	out := dto.ToAiravataDataStorageResponse(storage)
+	return &out, nil
+}
+
+// CreateMine gives the caller their storage, or reports 409 if they already have one.
+func (s *AiravataDataStorageService) CreateMine(ctx context.Context) (*dto.AiravataDataStorageResponse, error) {
+	principal, err := auth.RequireAuthenticated(ctx)
+	if err != nil {
+		return nil, err
+	}
+	storage, err := s.Create(ctx, principal.Name)
+	if err != nil {
+		return nil, err
+	}
+	out := dto.ToAiravataDataStorageResponse(storage)
+	return &out, nil
 }
 
 // Create gives userID their storage: a row recording it and a directory for it under

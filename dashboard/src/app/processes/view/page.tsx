@@ -507,9 +507,10 @@ function ProcessView() {
 
 // A data staging endpoint, resolved from the storage id and type a task names. An SCP
 // endpoint is a registered storage; an HPC endpoint is a cluster config, reached
-// through the cluster's head node.
+// through the cluster's head node; an AIRAVATA endpoint is the owner's storage on the
+// Airavata host.
 interface Endpoint {
-  kind: "SCP" | "HPC";
+  kind: "SCP" | "HPC" | "AIRAVATA";
   name: string;
   address: string;
 }
@@ -626,6 +627,8 @@ function useEndpoints(tasks: Task[] | null, clusterConfigId: string | null | und
                 address: address(c.loginUser, c.slurmCluster?.headnodeHost, c.slurmCluster?.headnodePort),
               },
             );
+          } else if (type === "AIRAVATA") {
+            out.set(key, { kind: "AIRAVATA", name: "Airavata storage", address: "uploaded files" });
           } else {
             const s = await tryGet<SCPDataStorage>(`/api/v1/scp-data-storages/${id}`);
             out.set(key, s && { kind: "SCP", name: s.dataName || "Storage", address: address(s.loginUser, s.hostName, s.port) });

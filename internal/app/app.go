@@ -238,12 +238,12 @@ func NewServices(cfg config.Config, db *gorm.DB, repos *Repositories, workflowBa
 	scpDataStorageSvc := datasvc.NewSCPDataStorageService(db, storages, shares, keyAccess, products, users, groupMembers)
 	airavataDataStorageSvc := datasvc.NewAiravataDataStorageService(db, repos.AiravataDataStorages, users, cfg.AiravataDataStoragePath)
 	scpDataStorageSharingSvc := datasvc.NewSCPDataStorageSharingService(db, storages, shares, groups, users, groupMembers)
-	dataProductSvc := datasvc.NewDataProductService(db, products, shares, storages, users, groupMembers)
+	dataProductSvc := datasvc.NewDataProductService(db, products, shares, storages, repos.AiravataDataStorages, users, groupMembers)
 	dataProductSharingSvc := datasvc.NewDataProductSharingService(db, products, shares, groups, users, groupMembers)
 
 	sshContext := ssh.NewGlobalSSHContext()
 
-	dataTransferSvc := datasvc.NewDataTransferService(db, products, shares, storages, clusterConfigs, groupMembers, datasvc.NewSCPTransport(sshContext))
+	dataTransferSvc := datasvc.NewDataTransferService(db, products, shares, storages, repos.AiravataDataStorages, clusterConfigs, groupMembers, datasvc.NewSCPTransport(sshContext))
 	virtualDataDirectorySvc := datasvc.NewVirtualDataDirectoryService(db, virtualDirs, virtualFiles, shares, products, users, groupMembers)
 	virtualDataFileSvc := datasvc.NewVirtualDataFileService(db, virtualDirs, virtualFiles, shares, products, groupMembers)
 	virtualDataDirectorySharingSvc := datasvc.NewVirtualDataDirectorySharingService(db, virtualDirs, shares, groups, users, groupMembers)
@@ -252,7 +252,7 @@ func NewServices(cfg config.Config, db *gorm.DB, repos *Repositories, workflowBa
 	linkSvc := linkspan.NewLinkService(repos.Links, processes, linkspan.NewRegistry(), cfg.PublicURL)
 
 	executionEngine := orchestration.NewExecutionEngine(stagingTasks, submissionTasks,
-		monitoringTasks, products, storages, clusterConfigs, processes, deployments, templates, batchStatus, statuses, repos.TaskStatuses, processWorkflows, workflowBackend, sshContext)
+		monitoringTasks, products, storages, repos.AiravataDataStorages, clusterConfigs, processes, deployments, templates, batchStatus, statuses, repos.TaskStatuses, processWorkflows, workflowBackend, sshContext)
 	executionEngine.StartEngine()
 
 	return &Services{

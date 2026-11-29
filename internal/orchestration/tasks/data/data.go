@@ -24,6 +24,8 @@ package data
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"strings"
@@ -47,6 +49,7 @@ type Tasks struct {
 	dataStagingTasks    *processrepo.DataStagingTaskRepository
 	dataProducts        *datastorerepo.DataProductRepository
 	scpStorages         *datastorerepo.SCPDataStorageRepository
+	airavataStorages    *datastorerepo.AiravataDataStorageRepository
 	slurmClusterConfigs *computerepo.SlurmClusterConfigRepository
 	sshContext          *ssh.GlobalSSHContext
 	tracker             *execution.TaskTracker
@@ -57,6 +60,7 @@ func New(processes *processrepo.ProcessRepository,
 	dataStagingTasks *processrepo.DataStagingTaskRepository,
 	dataProducts *datastorerepo.DataProductRepository,
 	scpStorages *datastorerepo.SCPDataStorageRepository,
+	airavataStorages *datastorerepo.AiravataDataStorageRepository,
 	slurmClusterConfigs *computerepo.SlurmClusterConfigRepository,
 	sshContext *ssh.GlobalSSHContext,
 	tracker *execution.TaskTracker,
@@ -66,6 +70,7 @@ func New(processes *processrepo.ProcessRepository,
 		dataStagingTasks:    dataStagingTasks,
 		dataProducts:        dataProducts,
 		scpStorages:         scpStorages,
+		airavataStorages:    airavataStorages,
 		slurmClusterConfigs: slurmClusterConfigs,
 		sshContext:          sshContext,
 		tracker:             tracker,
@@ -149,6 +154,23 @@ func (a *Tasks) copyData(ctx context.Context, executionContext *execution.Contex
 			"sourcePath", *dataStagingTask.SourcePath, "destinationPath", localTempDataPath)
 	}
 
+	// An Airavata storage is a directory on this host, so the file is copied rather
+	// than downloaded. It is copied, not used in place, because the staging copy is
+	// removed when the task ends.
+	if *dataStagingTask.SourceDataStorageType == datamodel.DataStorageTypeAiravata {
+		source, err := a.resolveAiravataPath(ctx, *dataStagingTask.SourceDataStorageID, *dataStagingTask.SourcePath)
+		if err != nil {
+			return nil, err
+		}
+		if err := copyLocalFile(source, localTempDataPath); err != nil {
+			slog.Error("Failed to read file from Airavata storage", "taskId", dataStagingTask.ID, "processId", *dataStagingTask.ProcessID,
+				"sourcePath", *dataStagingTask.SourcePath, "error", err)
+			return nil, err
+		}
+		slog.Info("Successfully read file from Airavata storage", "taskId", dataStagingTask.ID, "processId", *dataStagingTask.ProcessID,
+			"sourcePath", *dataStagingTask.SourcePath)
+	}
+
 	if *dataStagingTask.SourceDataStorageType == datamodel.DataStorageTypeHPC {
 		s, err := a.slurmClusterConfigs.FindByID(ctx, *dataStagingTask.SourceDataStorageID)
 		if err != nil {
@@ -205,6 +227,20 @@ func (a *Tasks) copyData(ctx context.Context, executionContext *execution.Contex
 
 	}
 
+	if *dataStagingTask.DestinationDataStorageType == datamodel.DataStorageTypeAiravata {
+		destination, err := a.resolveAiravataPath(ctx, *dataStagingTask.DestinationDataStorageID, *dataStagingTask.DestinationPath)
+		if err != nil {
+			return nil, err
+		}
+		if err := copyLocalFile(localTempDataPath, destination); err != nil {
+			slog.Error("Failed to write file to Airavata storage", "taskId", dataStagingTask.ID, "processId", *dataStagingTask.ProcessID,
+				"destinationPath", *dataStagingTask.DestinationPath, "error", err)
+			return nil, err
+		}
+		slog.Info("Successfully wrote file to Airavata storage", "taskId", dataStagingTask.ID, "processId", *dataStagingTask.ProcessID,
+			"destinationPath", *dataStagingTask.DestinationPath)
+	}
+
 	if *dataStagingTask.DestinationDataStorageType == datamodel.DataStorageTypeHPC {
 		s, err := a.slurmClusterConfigs.FindByID(ctx, *dataStagingTask.DestinationDataStorageID)
 		if err != nil {
@@ -236,4 +272,46 @@ func (a *Tasks) copyData(ctx context.Context, executionContext *execution.Contex
 	}
 
 	return executionContext, nil
+}
+
+// resolveAiravataPath turns a path on an Airavata storage into the file on this host.
+func (a *Tasks) resolveAiravataPath(ctx context.Context, storageID, path string) (string, error) {
+	storage, err := a.airavataStorages.FindByID(ctx, storageID)
+	if err != nil {
+		return "", fmt.Errorf("finding Airavata data storage %s: %w", storageID, err)
+	}
+	return storage.Resolve(path)
+}
+
+// copyLocalFile copies src to dst on this host, creating dst's directory if need be.
+// It writes beside dst and renames into place, so a failed copy leaves no partial file.
+func copyLocalFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".staging-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if _, err := io.Copy(tmp, in); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, dst); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	return nil
 }
