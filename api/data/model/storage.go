@@ -22,6 +22,11 @@
 package model
 
 import (
+	"errors"
+	"path"
+	"path/filepath"
+	"strings"
+
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
@@ -73,6 +78,47 @@ func (a *AiravataDataStorage) BeforeCreate(tx *gorm.DB) (err error) {
 
 func (a *AiravataDataStorage) OwnedBy() *iammodel.User {
 	return a.Owner
+}
+
+// IsOwnedBy reports whether userID owns this storage. A storage with no owner is owned
+// by nobody, so it must not match the empty principal name.
+func (a *AiravataDataStorage) IsOwnedBy(userID string) bool {
+	return a.OwnerID != nil && *a.OwnerID == userID
+}
+
+// ErrPathOutsideStorage is returned by Resolve for a path that does not name a file
+// inside the storage.
+var ErrPathOutsideStorage = errors.New("path must be relative to the storage and stay inside it")
+
+// CleanStoragePath normalises a data product path on an Airavata storage: slash
+// separated, relative to the storage root, and never climbing out of it. Leading
+// slashes are dropped, so "/inputs/a.txt" and "inputs/a.txt" name the same file.
+func CleanStoragePath(p string) (string, error) {
+	cleaned := path.Clean("/" + strings.ReplaceAll(p, "\\", "/"))
+	rel := strings.TrimPrefix(cleaned, "/")
+	if rel == "" || rel == "." {
+		return "", ErrPathOutsideStorage
+	}
+	return rel, nil
+}
+
+// Resolve turns a product path on this storage into the absolute path on the
+// Airavata host. Product paths are always relative to RootDirectory, so the host's own
+// layout is never part of what a caller registers or sees.
+func (a *AiravataDataStorage) Resolve(p string) (string, error) {
+	if a.RootDirectory == nil || *a.RootDirectory == "" {
+		return "", errors.New("airavata data storage has no root directory")
+	}
+	rel, err := CleanStoragePath(p)
+	if err != nil {
+		return "", err
+	}
+	root := filepath.Clean(*a.RootDirectory)
+	full := filepath.Join(root, filepath.FromSlash(rel))
+	if r, err := filepath.Rel(root, full); err != nil || r == "." || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+		return "", ErrPathOutsideStorage
+	}
+	return full, nil
 }
 
 // SCPDataStorage is a host and account data products can be staged through.

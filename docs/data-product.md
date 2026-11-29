@@ -19,7 +19,7 @@ Setting up data takes two steps:
 
 ## Data storage
 
-A data storage says how to reach a host. The supported storage type is **SCP**: files are copied over SSH.
+A data storage says how to reach a host. The storage type you register is **SCP**: files are copied over SSH. Each user can also have one [Airavata data storage](#airavata-data-storage) on the Airavata server itself.
 
 | Field | Required | Meaning |
 |---|---|---|
@@ -45,6 +45,32 @@ STORAGE_ID=$(curl -s -X POST localhost:9095/api/v1/scp-data-storages \
 ```
 
 A storage cannot be deleted while products are still registered on it (`409 Conflict`).
+
+### Airavata data storage
+
+If you have no storage host of your own, you can upload files to a storage on the Airavata server itself. Each user has at most one. Create it once, then register products on it with `"dataStorageType": "AIRAVATA"`:
+
+```bash
+# Returns 404 until you have one; POST creates it (409 if it already exists).
+AIRAVATA_STORAGE_ID=$(curl -s -X POST localhost:9095/api/v1/airavata-data-storage/me \
+  -H "Authorization: Bearer $TOKEN" | jq -r '.dataId')
+
+PRODUCT_ID=$(curl -s -X POST localhost:9095/api/v1/data-products \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "dataName": "input.fasta",
+    "isFile": true,
+    "path": "uploads/input.fasta",
+    "dataStorageId": "'"$AIRAVATA_STORAGE_ID"'",
+    "dataStorageType": "AIRAVATA"
+  }' | jq -r '.dataId')
+
+curl -s -X PUT localhost:9095/api/v1/data-products/$PRODUCT_ID/content \
+  -H "Authorization: Bearer $TOKEN" --data-binary @input.fasta
+```
+
+On this storage a product's `path` is relative to the storage. A path that tries to climb out of it is clamped to its root. Only you can register products on your Airavata storage; it cannot be shared, though the products on it can. The dashboard's **New process** page does all three steps when you click **Upload…** next to a file input.
 
 ---
 
