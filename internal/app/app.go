@@ -52,6 +52,7 @@ import (
 	sharingrepo "github.com/apache/airavata/api/sharing/repository"
 	sharingsvc "github.com/apache/airavata/api/sharing/service"
 	linkspan "github.com/apache/airavata/extensions/linkspan"
+	training "github.com/apache/airavata/extensions/training"
 	orchestration "github.com/apache/airavata/internal/orchestration"
 	"github.com/apache/airavata/internal/ssh"
 	"github.com/apache/airavata/internal/transport"
@@ -129,6 +130,8 @@ type Services struct {
 	// a process and its tasks, and to monitor the job until it completes.
 	Launch *processsvc.LaunchService
 	Link   *linkspan.LinkService
+	// Training runs model trainings as processes of the bash runner template.
+	Training *training.Service
 
 	ExecutionEngine *orchestration.ExecutionEngine
 }
@@ -161,6 +164,7 @@ type Repositories struct {
 	JobMonitoringTasks      *processrepo.JobMonitoringTaskRepository
 	InteractiveCommandTasks *processrepo.InteractiveCommandTaskRepository
 	Links                   *linkspan.LinkRepository
+	TrainingRuns            *training.Repository
 }
 
 func NewRepositories(db *gorm.DB) *Repositories {
@@ -192,6 +196,7 @@ func NewRepositories(db *gorm.DB) *Repositories {
 		JobMonitoringTasks:      processrepo.NewJobMonitoringTaskRepository(db),
 		InteractiveCommandTasks: processrepo.NewInteractiveCommandTaskRepository(db),
 		Links:                   linkspan.NewLinkRepository(db),
+		TrainingRuns:            training.NewRepository(db),
 	}
 }
 
@@ -267,6 +272,16 @@ func NewServices(cfg config.Config, db *gorm.DB, repos *Repositories, workflowBa
 		monitoringTasks, products, storages, repos.AiravataDataStorages, clusterConfigs, processes, deployments, templates, batchStatus, statuses, repos.TaskStatuses, processWorkflows, workflowBackend, sshContext)
 	executionEngine.StartEngine()
 
+	launchSvc := processsvc.NewLaunchService(db, processSvs, batchDeploymentSvc,
+		templateSvc, slurmClusterSvc, slurmClusterConfigSvc,
+		sshCredentialSvc, scpDataStorageSvc, dataProductSvc, statusSvc, stagingTasks, submissionTasks,
+		monitoringTasks, commandTasks, processWorkflows, executionEngine)
+
+	// GPU telemetry is mocked until jobs export DCGM; a source reading dcgm-exporter
+	// replaces MockMetrics here.
+	trainingSvc := training.NewService(repos.TrainingRuns, processes, statuses, deployments, templates,
+		processSvs, statusSvc, launchSvc, training.MockMetrics{}, cfg.TrainingTemplateID)
+
 	return &Services{
 		Config: cfg,
 		DB:     db,
@@ -317,12 +332,10 @@ func NewServices(cfg config.Config, db *gorm.DB, repos *Repositories, workflowBa
 		JobMonitoringTask:      processsvc.NewJobMonitoringTaskService(db, monitoringTasks, processes),
 		InteractiveCommandTask: processsvc.NewInteractiveCommandTaskService(db, commandTasks, processes),
 
-		Launch: processsvc.NewLaunchService(db, processSvs, batchDeploymentSvc,
-			templateSvc, slurmClusterSvc, slurmClusterConfigSvc,
-			sshCredentialSvc, scpDataStorageSvc, dataProductSvc, statusSvc, stagingTasks, submissionTasks,
-			monitoringTasks, commandTasks, processWorkflows, executionEngine),
+		Launch: launchSvc,
 
-		Link: linkSvc,
+		Link:     linkSvc,
+		Training: trainingSvc,
 
 		ExecutionEngine: executionEngine,
 	}

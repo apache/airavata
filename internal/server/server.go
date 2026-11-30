@@ -39,6 +39,7 @@ import (
 	processctl "github.com/apache/airavata/api/process/controller"
 	sharingctl "github.com/apache/airavata/api/sharing/controller"
 	linkspan "github.com/apache/airavata/extensions/linkspan"
+	training "github.com/apache/airavata/extensions/training"
 )
 
 // New builds the fully wired HTTP handler over an already-assembled object graph.
@@ -85,6 +86,7 @@ func New(cfg config.Config, svcs *app.Services, introspector auth.Introspector) 
 	processctl.NewJobMonitoringTaskController(svcs.JobMonitoringTask).Register(mux)
 	processctl.NewInteractiveCommandTaskController(svcs.InteractiveCommandTask).Register(mux)
 	linkspan.NewLinkController(svcs.Link).Register(mux)
+	training.NewController(svcs.Training).Register(mux)
 
 	auth.NewSignIn(cfg.Issuer, cfg.ClientID, cfg.ClientSecret).Register(mux)
 

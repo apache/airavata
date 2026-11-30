@@ -35,6 +35,7 @@ import (
 	processmodel "github.com/apache/airavata/api/process/model"
 	sharingmodel "github.com/apache/airavata/api/sharing/model"
 	linkspan "github.com/apache/airavata/extensions/linkspan"
+	trainingmodel "github.com/apache/airavata/extensions/training/model"
 )
 
 // Entities lists every persistent model, ordered so that a table is always created
@@ -118,6 +119,9 @@ func Entities() []any {
 		// The secrets a process's job is handed so its Linkspan can link back.
 		&linkspan.ProcessLink{},
 
+		&trainingmodel.TrainingRun{},
+		&trainingmodel.TrainingRunAttempt{},
+
 		// The append-only record of what callers did. It references nothing, so it
 		// outlives the users and resources it describes.
 		&auditmodel.Event{},
@@ -134,7 +138,11 @@ func AutoMigrate(gdb *gorm.DB) error {
 	if err := gdb.AutoMigrate(Entities()...); err != nil {
 		return err
 	}
-	return seedRolePermissions(gdb)
+	if err := seedRolePermissions(gdb); err != nil {
+		return err
+	}
+	// The same template the 0022 migration inserts, for databases AutoMigrate builds.
+	return trainingmodel.SeedTemplate(gdb)
 }
 
 // seedRolePermissions gives a fresh schema the default grants, the way migration

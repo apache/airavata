@@ -1,0 +1,97 @@
+import type { BatchJobConfig, ProcessStatusType } from "./types";
+
+// The wire types of the model training extension (extensions/training).
+
+export interface TrainingAttempt {
+  attempt: number;
+  processId: string;
+  createdAt: number;
+  status: ProcessStatusType | null;
+  statusLog: string | null;
+  statusTimestamp: number | null;
+  startedAt: number | null;
+  jobId: string | null;
+  schedulerStatus: string | null;
+}
+
+export interface TrainingRun {
+  trainingRunId: string;
+  name: string;
+  userId: string;
+  runCommand: string;
+  createdAt: number;
+  status: ProcessStatusType | null;
+  retryable: boolean;
+  deploymentId: string | null;
+  slurmClusterConfigId: string | null;
+  baseWorkDir: string | null;
+  batchJobConfig: BatchJobConfig | null;
+  nodes: number;
+  gpusPerNode: number;
+  attempts: TrainingAttempt[];
+}
+
+export interface TrainingRunCreate {
+  name: string;
+  runCommand: string;
+  deploymentId: string;
+  slurmClusterConfigId: string;
+  baseWorkDir: string | null;
+  batchJobConfig: BatchJobConfig;
+}
+
+// One GPU's readings, each named for the DCGM field it carries.
+export interface GpuSample {
+  timestamp: number;
+  gpuUtil: number; // DCGM_FI_DEV_GPU_UTIL, %
+  memCopyUtil: number; // DCGM_FI_DEV_MEM_COPY_UTIL, %
+  fbUsedMiB: number; // DCGM_FI_DEV_FB_USED
+  tempC: number; // DCGM_FI_DEV_GPU_TEMP
+  powerW: number; // DCGM_FI_DEV_POWER_USAGE
+  smClockMHz: number; // DCGM_FI_DEV_SM_CLOCK
+  tensorActive: number; // DCGM_FI_PROF_PIPE_TENSOR_ACTIVE, as %
+}
+
+export interface GpuMetrics {
+  index: number;
+  rank: number;
+  uuid: string;
+  name: string;
+  taskState: string;
+  fbTotalMiB: number;
+  powerLimitW: number;
+  xidErrors: number;
+  latest: GpuSample;
+  history: GpuSample[];
+}
+
+export interface NodeMetrics {
+  hostname: string;
+  gpus: GpuMetrics[];
+}
+
+export interface GpuMetricsResponse {
+  trainingRunId: string;
+  processId: string;
+  attempt: number;
+  source: string;
+  intervalSeconds: number;
+  live: boolean;
+  sampledAt: number;
+  nodes: NodeMetrics[];
+}
+
+// The template a deployment must be of to run training.
+export interface TrainingTemplate {
+  templateId: string;
+}
+
+export const RUN_COMMAND_EXAMPLE = `module load cuda/12.4
+source ~/venvs/train/bin/activate
+
+srun torchrun \\
+  --nnodes=$SLURM_JOB_NUM_NODES \\
+  --nproc_per_node=4 \\
+  --rdzv_backend=c10d \\
+  --rdzv_endpoint=$(hostname):29500 \\
+  train.py --config configs/finetune.yaml`;
