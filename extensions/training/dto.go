@@ -61,11 +61,16 @@ type Response struct {
 	RunCommand    string  `json:"runCommand"`
 	CreatedAt     int64   `json:"createdAt"`
 	Status        *string `json:"status"`
-	// Retryable is true when the latest attempt failed, so a retry would be accepted.
+	// Retryable is true when the latest attempt failed or was cancelled, so a retry
+	// would be accepted.
 	Retryable bool `json:"retryable"`
 	// Continuable is true when the latest attempt completed, so a continue would be
 	// accepted.
 	Continuable bool `json:"continuable"`
+	// Cancellable is true while the latest attempt has neither completed nor been
+	// cancelled, so a cancel would be accepted. A CANCELLING attempt stays cancellable:
+	// asking again reruns a cancellation that failed.
+	Cancellable bool `json:"cancellable"`
 
 	DeploymentID         *string                                `json:"deploymentId"`
 	SlurmClusterConfigID *string                                `json:"slurmClusterConfigId"`

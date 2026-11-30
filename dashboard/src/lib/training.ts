@@ -21,9 +21,12 @@ export interface TrainingRun {
   runCommand: string;
   createdAt: number;
   status: ProcessStatusType | null;
+  // The latest attempt failed or was cancelled, so it can be retried.
   retryable: boolean;
   // The latest attempt completed, so another may be submitted under the same run.
   continuable: boolean;
+  // The latest attempt has neither completed nor been cancelled, so it can be cancelled.
+  cancellable: boolean;
   deploymentId: string | null;
   slurmClusterConfigId: string | null;
   baseWorkDir: string | null;

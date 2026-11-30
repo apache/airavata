@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { GpuTelemetry } from "@/components/GpuTelemetry";
-import { Alert, Card, formatTime, Id, PageHead, StatusBadge, Table } from "@/components/ui";
+import { Alert, Card, ConfirmButton, formatTime, Id, PageHead, StatusBadge, Table } from "@/components/ui";
 import { api, errorText } from "@/lib/api";
 import { useResource } from "@/lib/hooks";
 import type { TrainingAttempt, TrainingRun } from "@/lib/training";
@@ -71,6 +71,20 @@ function TrainingRunView() {
   };
   const next = (latest?.attempt ?? 0) + 1;
 
+  // Cancels the latest attempt's process: its workflows stop, its job is cancelled on
+  // the cluster, and nothing new starts for it.
+  const cancel = async () => {
+    setError(null);
+    try {
+      await api.post(`/api/v1/training-runs/${id}/cancel`);
+      setPicked(null);
+      setLive(true);
+      await run.reload();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
   const started = shown?.startedAt;
   const ended = shown && TERMINAL.has(shown.status ?? "") ? shown.statusTimestamp : null;
 
@@ -127,14 +141,39 @@ function TrainingRunView() {
             {busy === "continue" ? "Submitting…" : `Continue as attempt ${next}`}
           </button>
         )}
+        {r?.cancellable && latest && (
+          // While CANCELLING this asks again, which reruns a cancellation that failed.
+          <ConfirmButton
+            confirmText={r.status === "CANCELLING" ? "Retry cancel?" : `Cancel attempt ${latest.attempt}?`}
+            onConfirm={cancel}
+          >
+            {r.status === "CANCELLING" ? "Cancel again" : "Cancel"}
+          </ConfirmButton>
+        )}
       </PageHead>
       <Alert>{run.error || error}</Alert>
 
-      {r?.retryable && latest && (
+      {r?.retryable && latest?.status === "FAILED" && (
         <Alert>
           <strong>Attempt {latest.attempt} failed.</strong>{" "}
           {latest.statusLog ? <span className="mono">{latest.statusLog}</span> : "The job ended without a recorded reason."}{" "}
           Retrying submits a new process; this attempt&apos;s job, logs and work directory are kept.
+        </Alert>
+      )}
+
+      {latest && (r?.status === "CANCELLING" || r?.status === "CANCELLED") && (
+        <Alert kind="warn">
+          {r.status === "CANCELLING" ? (
+            <>
+              <strong>Attempt {latest.attempt} is being cancelled.</strong> No new work will start for it; its job, if it
+              reached the scheduler, is being cancelled there.
+            </>
+          ) : (
+            <>
+              <strong>Attempt {latest.attempt} was cancelled.</strong> Retrying submits a new process; this
+              attempt&apos;s job, logs and work directory are kept.
+            </>
+          )}
         </Alert>
       )}
 

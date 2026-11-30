@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -121,22 +122,63 @@ func (s *Service) Create(ctx context.Context, req *CreateRequest) (*Response, er
 	return s.Get(ctx, run.ID)
 }
 
-// Retry submits a new attempt of a run whose latest attempt failed, cloned from it:
-// the same deployment, cluster config, work root, resources and command. Owner only.
+// Retry submits a new attempt of a run whose latest attempt failed or was cancelled,
+// cloned from it: the same deployment, cluster config, work root, resources and command.
+// Owner only. A cancelled attempt stays cancelled; the retry is a new process, which the
+// cancellation of the old one does not touch.
 func (s *Service) Retry(ctx context.Context, id string) (*Response, error) {
-	return s.resubmit(ctx, id, procmodel.ProcessStatusTypeFailed, "retry")
+	return s.resubmit(ctx, id, "retry", procmodel.ProcessStatusTypeFailed, procmodel.ProcessStatusTypeCancelled)
+}
+
+// retryableStatuses are the states of a latest attempt that Retry accepts.
+var retryableStatuses = map[string]bool{
+	string(procmodel.ProcessStatusTypeFailed):    true,
+	string(procmodel.ProcessStatusTypeCancelled): true,
 }
 
 // Continue submits a new attempt of a run whose latest attempt completed, cloned from
 // it as Retry does: the next leg of a training that checkpoints and resumes, or another
 // pass over the same command. Owner only.
 func (s *Service) Continue(ctx context.Context, id string) (*Response, error) {
-	return s.resubmit(ctx, id, procmodel.ProcessStatusTypeCompleted, "continue")
+	return s.resubmit(ctx, id, "continue", procmodel.ProcessStatusTypeCompleted)
+}
+
+// Cancel cancels a run's latest attempt: the process cancellation stops its workflows
+// and its job, and nothing new starts for it. Earlier attempts have all ended — a new one
+// is only submitted once the last has — so the latest is the only one to stop. Owner
+// only, as retry and continue are.
+func (s *Service) Cancel(ctx context.Context, id string) (*Response, error) {
+	principal, err := auth.RequireAuthenticated(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// The resubmit lock, so a cancel cannot land on an attempt that a concurrent retry
+	// is about to supersede.
+	lock, _ := s.retrying.LoadOrStore(id, &sync.Mutex{})
+	lock.(*sync.Mutex).Lock()
+	defer lock.(*sync.Mutex).Unlock()
+
+	run, err := s.runs.FindByID(ctx, id)
+	if err != nil {
+		return nil, common.NotFoundAs(err, "Training run %s not found", id)
+	}
+	if !run.OwnedBy(principal.Name) {
+		return nil, httpx.Forbidden("Only the owner of training run %s can cancel it", id)
+	}
+	if len(run.Attempts) == 0 {
+		return nil, httpx.Conflict("Training run %s has no attempt to cancel", id)
+	}
+	last := run.Attempts[len(run.Attempts)-1]
+	if _, err := s.launch.CancelProcess(ctx, last.ProcessID); err != nil {
+		return nil, err
+	}
+	slog.Info("Cancelled training run", "trainingRunId", id, "attempt", last.Attempt, "processId", last.ProcessID)
+	return s.Get(ctx, id)
 }
 
 // resubmit submits attempt n+1 of a run, cloned from attempt n, provided attempt n
-// ended as want. verb names the operation in errors and logs.
-func (s *Service) resubmit(ctx context.Context, id string, want procmodel.ProcessStatusType, verb string) (*Response, error) {
+// ended in one of want. verb names the operation in errors and logs.
+func (s *Service) resubmit(ctx context.Context, id string, verb string, want ...procmodel.ProcessStatusType) (*Response, error) {
 	principal, err := auth.RequireAuthenticated(ctx)
 	if err != nil {
 		return nil, err
@@ -161,8 +203,8 @@ func (s *Service) resubmit(ctx context.Context, id string, want procmodel.Proces
 	if err != nil {
 		return nil, err
 	}
-	if status == nil || status.Status == nil || *status.Status != want {
-		return nil, httpx.Conflict("Training run %s can only %s once its latest attempt is %s", id, verb, want)
+	if status == nil || status.Status == nil || !slices.Contains(want, *status.Status) {
+		return nil, httpx.Conflict("Training run %s can only %s once its latest attempt is %s", id, verb, joinStatuses(want))
 	}
 	previous, err := s.processes.FindByID(ctx, last.ProcessID)
 	if err != nil {
@@ -392,8 +434,10 @@ func (s *Service) render(ctx context.Context, run *runmodel.TrainingRun) (*Respo
 	}
 	if n := len(out.Attempts); n > 0 {
 		out.Status = out.Attempts[n-1].Status
-		out.Retryable = out.Status != nil && *out.Status == string(procmodel.ProcessStatusTypeFailed)
+		out.Retryable = out.Status != nil && retryableStatuses[*out.Status]
 		out.Continuable = out.Status != nil && *out.Status == string(procmodel.ProcessStatusTypeCompleted)
+		out.Cancellable = out.Status != nil && *out.Status != string(procmodel.ProcessStatusTypeCompleted) &&
+			*out.Status != string(procmodel.ProcessStatusTypeCancelled)
 	}
 	return out, nil
 }
@@ -404,6 +448,15 @@ func (s *Service) latestStatus(ctx context.Context, processID string) (*procmode
 		return nil, err
 	}
 	return &statuses[len(statuses)-1], nil
+}
+
+// joinStatuses names statuses for an error: "FAILED or CANCELLED".
+func joinStatuses(statuses []procmodel.ProcessStatusType) string {
+	names := make([]string, len(statuses))
+	for i, st := range statuses {
+		names[i] = string(st)
+	}
+	return strings.Join(names, " or ")
 }
 
 func isStatus(s *procmodel.ProcessStatus, want procmodel.ProcessStatusType) bool {
