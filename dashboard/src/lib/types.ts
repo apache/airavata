@@ -340,7 +340,14 @@ export interface DataProduct {
 
 // Processes
 
-export type ProcessStatusType = "CREATED" | "SUBMITTED" | "RUNNING" | "COMPLETED" | "FAILED";
+export type ProcessStatusType =
+  | "CREATED"
+  | "SUBMITTED"
+  | "RUNNING"
+  | "COMPLETED"
+  | "FAILED"
+  | "CANCELLING"
+  | "CANCELLED";
 
 export interface Mapping {
   templateInputMappingId?: string;
@@ -376,6 +383,8 @@ export interface Process {
   processType: "BATCH_JOB" | "CLOUD_JOB" | null;
   lastStatusId: string | null;
   lastWorkflowId: string | null;
+  // When cancellation was requested (ms since the epoch); once set, nothing new starts.
+  cancelRequestedAt: number | null;
   batchProcess: BatchProcess | null;
 }
 
@@ -397,9 +406,13 @@ export interface ProcessStatus {
   timestamp: number | null;
 }
 
-export type ProcessWorkflowType = "BATCH_JOB_SUBMISSION" | "JOB_MONITORING" | "BATCH_JOB_COMPLETION";
+export type ProcessWorkflowType =
+  | "BATCH_JOB_SUBMISSION"
+  | "JOB_MONITORING"
+  | "BATCH_JOB_COMPLETION"
+  | "BATCH_JOB_CANCELLATION";
 
-export type ProcessWorkflowStatusType = "RUNNING" | "SUCCEEDED" | "FAILED";
+export type ProcessWorkflowStatusType = "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED";
 
 // One workflow run of a process, updated in place as it moves from RUNNING to its
 // outcome. workflowId is the workflow engine's instance id.

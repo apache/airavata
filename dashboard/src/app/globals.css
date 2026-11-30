@@ -1003,6 +1003,11 @@ dl.facts dd {
   border-color: var(--danger);
   color: var(--surface);
 }
+.stepper li.cancelled .marker {
+  background: var(--warn-soft);
+  border-color: var(--warn);
+  color: var(--warn);
+}
 .stepper .step-text {
   display: flex;
   flex-direction: column;

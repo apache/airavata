@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
-import { Alert, Card, formatTime, Id, PageHead, StatusBadge, statusTone, Table, Tabs } from "@/components/ui";
+import { Alert, Card, ConfirmButton, formatTime, Id, PageHead, StatusBadge, statusTone, Table, Tabs } from "@/components/ui";
 import { api, errorText, tryGet } from "@/lib/api";
 import { useDeploymentNames } from "@/lib/catalog";
 import { useResource } from "@/lib/hooks";
@@ -21,7 +21,10 @@ import {
   type TaskType,
 } from "@/lib/types";
 
-const TERMINAL = new Set(["COMPLETED", "FAILED"]);
+const TERMINAL = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
+
+// Statuses a cancel is refused from: there is nothing left to stop.
+const UNCANCELLABLE = new Set(["COMPLETED", "CANCELLED"]);
 const POLL_MS = 5000;
 
 const TASK_KINDS: readonly { path: string; label: string; type: TaskType }[] = [
@@ -41,6 +44,7 @@ const WORKFLOW_LABELS: Record<ProcessWorkflowType, string> = {
   BATCH_JOB_SUBMISSION: "Job submission",
   JOB_MONITORING: "Job monitoring",
   BATCH_JOB_COMPLETION: "Job completion",
+  BATCH_JOB_CANCELLATION: "Job cancellation",
 };
 
 const RESOURCE_LABELS: Record<string, string> = {
@@ -62,7 +66,8 @@ const RESOURCE_LABELS: Record<string, string> = {
 // Whether a retry would be accepted, by the same rule the server applies: no workflow
 // is running, and the latest submission failed, or it succeeded and the latest
 // completion failed. The server decides; this only chooses whether to offer it.
-function canRetry(workflows: ProcessWorkflow[] | null | undefined): boolean {
+function canRetry(process: Process | undefined, workflows: ProcessWorkflow[] | null | undefined): boolean {
+  if (process?.cancelRequestedAt) return false;
   const latest = new Map<string, string | null>();
   for (const w of workflows ?? []) if (w.workflowType) latest.set(w.workflowType, w.status);
   if ([...latest.values()].includes("RUNNING")) return false;
@@ -220,7 +225,7 @@ function ProcessView() {
   const ended = latest && TERMINAL.has(latest.status ?? "") ? latest.timestamp : null;
   const elapsed = started ? duration((ended ?? Date.now()) - started) : null;
 
-  const act = async (action: "launch" | "retry") => {
+  const act = async (action: "launch" | "retry" | "cancel") => {
     setBusy(true);
     setError(null);
     try {
@@ -267,7 +272,7 @@ function ProcessView() {
             {busy ? "Launching…" : "Launch"}
           </button>
         )}
-        {canRetry(d?.workflows) && (
+        {canRetry(d?.process, d?.workflows) && (
           <button
             className="primary"
             disabled={busy}
@@ -276,6 +281,15 @@ function ProcessView() {
           >
             {busy ? "Retrying…" : "Retry"}
           </button>
+        )}
+        {d && latest && !UNCANCELLABLE.has(latest.status ?? "") && (
+          // While CANCELLING this asks again, which reruns a cancellation that failed.
+          <ConfirmButton
+            confirmText={latest.status === "CANCELLING" ? "Retry cancel?" : "Cancel run?"}
+            onConfirm={() => act("cancel")}
+          >
+            {latest.status === "CANCELLING" ? "Cancel again" : "Cancel"}
+          </ConfirmButton>
         )}
       </PageHead>
       <Alert>{detail.error || error}</Alert>
@@ -332,6 +346,18 @@ function ProcessView() {
 
           {tab === "overview" && (
             <>
+              {(latest?.status === "CANCELLING" || latest?.status === "CANCELLED") && (
+                <div className="alert warn">
+                  {latest.status === "CANCELLING" ? (
+                    <>
+                      <strong>This run is being cancelled.</strong> No new work will start; its running workflows
+                      are stopped and its job, if it reached the scheduler, is being cancelled there.
+                    </>
+                  ) : (
+                    <strong>This run was cancelled.</strong>
+                  )}
+                </div>
+              )}
               {latest?.status === "FAILED" && latest.log && (
                 <div className="alert error">
                   <strong>This run failed.</strong>
@@ -752,15 +778,20 @@ function FieldRow({ name, value }: { name: string; value: unknown }) {
   );
 }
 
-type StepState = "done" | "running" | "failed" | "pending";
+type StepState = "done" | "running" | "failed" | "cancelled" | "pending";
 
-const WORKFLOW_STATE: Record<string, StepState> = { SUCCEEDED: "done", RUNNING: "running", FAILED: "failed" };
+const WORKFLOW_STATE: Record<string, StepState> = {
+  SUCCEEDED: "done",
+  RUNNING: "running",
+  FAILED: "failed",
+  CANCELLED: "cancelled",
+};
 const TASK_STATE: Record<string, StepState> = {
   COMPLETED: "done",
   EXECUTING: "running",
   PAUSED: "running",
   FAILED: "failed",
-  CANCELED: "failed",
+  CANCELED: "cancelled",
 };
 
 // Stepper shows where the run is: submission and completion by the latest run of
@@ -790,7 +821,7 @@ function Stepper({ workflows, monitoring }: { workflows: ProcessWorkflow[]; moni
         if (state === "pending") text = "pending";
         return (
           <li key={s.type} className={state}>
-            <span className="marker">{state === "done" ? "✓" : state === "failed" ? "!" : i + 1}</span>
+            <span className="marker">{state === "done" ? "✓" : state === "failed" ? "!" : state === "cancelled" ? "×" : i + 1}</span>
             <span className="step-text">
               <span className="step-label">{s.label}</span>
               <span className="small muted">

@@ -9,7 +9,7 @@ import { api, errorText } from "@/lib/api";
 import { useResource } from "@/lib/hooks";
 import type { TrainingAttempt, TrainingRun } from "@/lib/training";
 
-const TERMINAL = new Set(["COMPLETED", "FAILED"]);
+const TERMINAL = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
 const POLL_MS = 5000;
 
 function duration(ms: number): string {
