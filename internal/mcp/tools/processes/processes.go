@@ -212,7 +212,7 @@ func status(ctx context.Context, d *tk.Deps, processID string) (statusOut, error
 		if bp.LatestBatchJobStatus != nil {
 			out.LatestJobState = string(bp.LatestBatchJobStatus.Status)
 		}
-		if out.Status != "COMPLETED" && out.Status != "FAILED" {
+		if out.Status != "COMPLETED" && out.Status != "FAILED" && out.Status != "CANCELLED" {
 			out.WaitingOnSSH = waitingOnSSH(ctx, d, bp.SlurmClusterConfigId.String())
 			if out.WaitingOnSSH {
 				out.WaitingHowTo = "Tell the user to run `airavata-mcp ssh-auth` in a terminal. Never ask for the code or password in the conversation."
@@ -296,7 +296,8 @@ func diagnose(ctx context.Context, d *tk.Deps, processID string) (*mcp.CallToolR
 	case has(jobs, client.BatchJobStatusTypeINVALIDDEPEND) != nil:
 		out.Cause = "INVALID_DEPEND"
 		out.Explanation = "Slurm reported that a job dependency can never be satisfied, so the job will not run."
-	case has(jobs, client.BatchJobStatusTypeCANCELLED) != nil || has(jobs, client.BatchJobStatusTypeCANCELLING) != nil:
+	case st.Status == string(client.ProcessStatusTypeCANCELLED) || st.Status == string(client.ProcessStatusTypeCANCELLING) ||
+		has(jobs, client.BatchJobStatusTypeCANCELLED) != nil || has(jobs, client.BatchJobStatusTypeCANCELLING) != nil:
 		out.Cause = "CANCELLED"
 		out.Explanation = "The job was cancelled, by Airavata, the user, or a cluster administrator."
 	case has(jobs, client.BatchJobStatusTypeFAIL) != nil:
