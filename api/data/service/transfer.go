@@ -70,8 +70,8 @@ type DataTransferService struct {
 	productAccess
 	db           *gorm.DB
 	clusters     *computerepo.SlurmClusterConfigRepository // TODO: Consider making this a map like storageRepos and transports for consistency
-	storageRepos *map[model.DataStorageType]repository.DataStorageRepo[any]
-	transports   *map[model.DataStorageType]transport.Transport[any]
+	storageRepos map[model.DataStorageType]repository.StorageLookup
+	transports   map[model.DataStorageType]transport.Transport[any]
 }
 
 // NewDataTransferService returns a transfer service moving bytes through transport.
@@ -79,10 +79,10 @@ func NewDataTransferService(
 	db *gorm.DB,
 	products *repository.DataProductRepository,
 	sharing *sharingrepo.Repository,
-	storageRepos *map[model.DataStorageType]repository.DataStorageRepo[any],
+	storageRepos map[model.DataStorageType]repository.StorageLookup,
 	clusters *computerepo.SlurmClusterConfigRepository,
 	members *iamrepo.GroupMemberRepository,
-	transports *map[model.DataStorageType]transport.Transport[any],
+	transports map[model.DataStorageType]transport.Transport[any],
 ) *DataTransferService {
 	return &DataTransferService{
 		productAccess: productAccess{
@@ -119,9 +119,10 @@ func (s *DataTransferService) Download(ctx context.Context, id string) (*Downloa
 	// itself: nothing else knows about it yet.
 	staged := filepath.Join(dir, "content")
 
-	if err := transport.Download(ctx, config, remotePath, staged); err != nil {
+	remotePath := *product.Path
+	if err := transport.Download(ctx, storage, remotePath, staged); err != nil {
 		os.RemoveAll(dir)
-		return nil, upstream(err, "Could not read data product %s from %s", product.ID, ep.Host)
+		return nil, upstream(err, "Could not read data product %s from storage %s", product.ID, *product.DataStorageID)
 	}
 
 	file, err := os.Open(staged)
@@ -154,7 +155,7 @@ func (s *DataTransferService) Upload(ctx context.Context, id string, content io.
 		return nil, err
 	}
 
-	remotePath, config, err := s.locateTransferConfig(ctx, product)
+	transport, storage, err := s.locateTransferConfig(ctx, product)
 	if err != nil {
 		return nil, err
 	}
@@ -168,13 +169,14 @@ func (s *DataTransferService) Upload(ctx context.Context, id string, content io.
 	// The parent directory is created first for the same reason a staging task creates
 	// it: a product may name a path under a directory that no run has made yet, and
 	// scp will not make it.
+	remotePath := *product.Path
 	if remoteDir := path.Dir(remotePath); remoteDir != "." && remoteDir != "/" {
-		if err := (*s.transports)[product.DataStorageType].MakeDirectory(ctx, ep, remoteDir); err != nil {
-			return nil, upstream(err, "Could not create %s on %s for data product %s", remoteDir, ep.Host, product.ID)
+		if err := transport.MakeDirectory(ctx, storage, remoteDir); err != nil {
+			return nil, upstream(err, "Could not create %s on storage %s for data product %s", remoteDir, *product.DataStorageID, product.ID)
 		}
 	}
-	if err := (*s.transports)[product.DataStorageType].Upload(ctx, ep, staged, remotePath); err != nil {
-		return nil, upstream(err, "Could not write data product %s to %s", product.ID, ep.Host)
+	if err := transport.Upload(ctx, storage, staged, remotePath); err != nil {
+		return nil, upstream(err, "Could not write data product %s to storage %s", product.ID, *product.DataStorageID)
 	}
 
 	return s.markProvisioned(ctx, product, held)
@@ -238,31 +240,33 @@ func (s *DataTransferService) locateTransferConfig(ctx context.Context, product 
 		return nil, nil, httpx.Conflict("Data product %s names no storage to transfer through", product.ID)
 	}
 
+	transport, ok := s.transports[product.DataStorageType]
+	if !ok || transport == nil {
+		return nil, nil, httpx.Conflict("No transport registered for data storage type %s", product.DataStorageType)
+	}
+
 	// Handle special case for HPC storage
 	if product.DataStorageType == model.DataStorageTypeHPC {
 		config, err := s.clusters.FindByID(ctx, *product.DataStorageID)
 		if err != nil {
 			return nil, nil, notFoundAs(err, "Slurm cluster config not found: %s", *product.DataStorageID)
 		}
-		transport := (*s.transports)[product.DataStorageType]
 		return transport, config, nil
 	}
 
 	// For other storage types, locate the repository and storage configuration
-	repository := (*s.storageRepos)[product.DataStorageType]
-	if repository == nil {
+	repository, ok := s.storageRepos[product.DataStorageType]
+	if !ok || repository == nil {
 		return nil, nil, httpx.Conflict("No repository found for data storage type %s", product.DataStorageType)
 	}
 	storage, err := repository.FindByID(ctx, *product.DataStorageID)
 	if err != nil {
 		return nil, nil, notFoundAs(err, "Data storage not found: %s with type %s", *product.DataStorageID, product.DataStorageType)
 	}
-
 	if storage == nil {
 		return nil, nil, httpx.Conflict("Data storage %s with type %s is not properly configured", *product.DataStorageID, product.DataStorageType)
 	}
 
-	transport := (*s.transports)[product.DataStorageType]
 	return transport, storage, nil
 }
 

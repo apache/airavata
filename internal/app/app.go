@@ -37,10 +37,12 @@ import (
 	applicationsvc "github.com/apache/airavata/api/application/service"
 	auditrepo "github.com/apache/airavata/api/audit/repository"
 	auditsvc "github.com/apache/airavata/api/audit/service"
+	computemodel "github.com/apache/airavata/api/compute/model"
 	computerepo "github.com/apache/airavata/api/compute/repository"
 	computesvc "github.com/apache/airavata/api/compute/service"
 	credentialsrepo "github.com/apache/airavata/api/credentials/repository"
 	credentialssvc "github.com/apache/airavata/api/credentials/service"
+	datamodel "github.com/apache/airavata/api/data/model"
 	datarepo "github.com/apache/airavata/api/data/repository"
 	datasvc "github.com/apache/airavata/api/data/service"
 	iamrepo "github.com/apache/airavata/api/iam/repository"
@@ -52,6 +54,7 @@ import (
 	linkspan "github.com/apache/airavata/extensions/linkspan"
 	orchestration "github.com/apache/airavata/internal/orchestration"
 	"github.com/apache/airavata/internal/ssh"
+	"github.com/apache/airavata/internal/transport"
 	"github.com/cschleiden/go-workflows/backend"
 )
 
@@ -243,7 +246,16 @@ func NewServices(cfg config.Config, db *gorm.DB, repos *Repositories, workflowBa
 
 	sshContext := ssh.NewGlobalSSHContext()
 
-	dataTransferSvc := datasvc.NewDataTransferService(db, products, shares, storages, repos.AiravataDataStorages, clusterConfigs, groupMembers, datasvc.NewSCPTransport(sshContext))
+	storageLookups := map[datamodel.DataStorageType]datarepo.StorageLookup{
+		datamodel.DataStorageTypeSCP:      datarepo.LookupOf(storages.FindByID),
+		datamodel.DataStorageTypeAiravata: datarepo.LookupOf(repos.AiravataDataStorages.FindByID),
+	}
+	transports := map[datamodel.DataStorageType]transport.Transport[any]{
+		datamodel.DataStorageTypeSCP:      transport.Erase[datamodel.SCPDataStorage](transport.NewSCPTransport(sshContext)),
+		datamodel.DataStorageTypeHPC:      transport.Erase[computemodel.SlurmClusterConfig](transport.NewHPCTransport(sshContext)),
+		datamodel.DataStorageTypeAiravata: transport.Erase[datamodel.AiravataDataStorage](&transport.AiravataTransport{}),
+	}
+	dataTransferSvc := datasvc.NewDataTransferService(db, products, shares, storageLookups, clusterConfigs, groupMembers, transports)
 	virtualDataDirectorySvc := datasvc.NewVirtualDataDirectoryService(db, virtualDirs, virtualFiles, shares, products, users, groupMembers)
 	virtualDataFileSvc := datasvc.NewVirtualDataFileService(db, virtualDirs, virtualFiles, shares, products, groupMembers)
 	virtualDataDirectorySharingSvc := datasvc.NewVirtualDataDirectorySharingService(db, virtualDirs, shares, groups, users, groupMembers)
