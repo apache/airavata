@@ -13,6 +13,9 @@ import type { TrainingAttempt, TrainingRun } from "@/lib/training";
 
 const TERMINAL = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
 const POLL_MS = 5000;
+// GPU telemetry is held back until jobs export real DCGM readings; until then the card
+// says it is coming. Set to true to show the (simulated) charts again.
+const GPU_TELEMETRY_ENABLED = false;
 
 function duration(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));
@@ -341,12 +344,18 @@ function TrainingRunView() {
             </dl>
           </section>
 
-          <Card
-            title={shownLatest ? "GPU telemetry" : `GPU telemetry — attempt ${shown.attempt}`}
-            actions={<span className="small muted">DCGM per GPU</span>}
-          >
-            <GpuTelemetry runId={id} attempt={shown.attempt} status={shown.status} />
-          </Card>
+          {GPU_TELEMETRY_ENABLED ? (
+            <Card
+              title={shownLatest ? "GPU telemetry" : `GPU telemetry — attempt ${shown.attempt}`}
+              actions={<span className="small muted">DCGM per GPU</span>}
+            >
+              <GpuTelemetry runId={id} attempt={shown.attempt} status={shown.status} />
+            </Card>
+          ) : (
+            <Card title="GPU telemetry">
+              <p className="muted">Coming soon in the next release.</p>
+            </Card>
+          )}
 
           <Card title={shownLatest ? "Job output" : `Job output — attempt ${shown.attempt}`}>
             <JobLogs key={shown.attempt} runId={id} attempt={shown.attempt} hasJob={!!shown.jobId} />
