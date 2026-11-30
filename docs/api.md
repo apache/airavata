@@ -1940,6 +1940,7 @@ Deleting the process deletes the batch section, and the mappings with it.
   "processType": "BATCH_JOB",
   "lastStatusId": "9f8e7d6c-5b4a-4392-8172-6a5b4c3d2e1f",
   "lastWorkflowId": null,
+  "cancelRequestedAt": null,
   "batchProcess": {
     "batchProcessId": "7e6d5c4b-3a29-4187-9605-4b3a2c1d0e9f",
     "deploymentId": "c3d4e5f6-a7b8-4901-a2b3-c4d5e6f7a8b9",
@@ -2121,7 +2122,60 @@ curl -s -X POST localhost:9095/api/v1/processes/"$PROCESS_ID"/retry \
 | `401 Unauthorized` | no token |
 | `403 Forbidden` | the run belongs to another user |
 | `404 Not Found` | no such process |
-| `409 Conflict` | a workflow of the run is still running; the run has not been launched; or no workflow's latest run failed |
+| `409 Conflict` | a workflow of the run is still running; the run has not been launched; no workflow's latest run failed; or the run has been cancelled |
+
+### Cancel a Process
+
+```
+POST /api/v1/processes/{processId}/cancel
+```
+
+Stops a run. Owner-scoped like launching, and takes no body.
+
+The first thing a cancel does is set the run's `cancelRequestedAt`, and from then on
+**nothing new starts for it**:
+
+- launching and retrying it are refused with `409`;
+- no new [workflow](#process-workflows) is started for it, including the job
+  completion workflow the scheduler's end-of-job mail would otherwise trigger;
+- every [task](#process-tasks) checks the flag before it begins, and one that has not
+  begun records `CANCELED` instead of running;
+- the job monitor still records what the scheduler reports about the job, so the
+  history shows it stopping, but takes no further action on it.
+
+What is already in flight is then stopped:
+
+- a run that was never launched is `CANCELLED` straight away;
+- otherwise the run records `CANCELLING`, every workflow of it still running is
+  cancelled, and a `BATCH_JOB_CANCELLATION` workflow is started. If the job reached
+  the scheduler and has not finished, that workflow runs `scancel` on it, under the
+  same login it was submitted with, and records the job `CANCELLED`. It then records
+  the run `CANCELLED`.
+
+A task that was already running when the cancel arrived finishes, but starts nothing
+after it. If the cancel lands while `sbatch` is running, the submission task cancels
+the job itself as soon as it has the job id. Workflows that end because of the cancel
+record `CANCELLED` rather than `FAILED`.
+
+If the cancellation workflow fails — the head node could not be reached, say — the run
+stays `CANCELLING`, and cancelling it again runs the cancellation again.
+
+```bash
+curl -s -X POST localhost:9095/api/v1/processes/"$PROCESS_ID"/cancel \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+**Response — `202 Accepted`**, with the process as its body and `cancelRequestedAt`
+set. Stopping the job is later work: follow the run's statuses and workflows for it.
+
+**Errors**
+
+| Status | Cause |
+|---|---|
+| `401 Unauthorized` | no token |
+| `403 Forbidden` | the run belongs to another user |
+| `404 Not Found` | no such process |
+| `409 Conflict` | the run has already `COMPLETED` or been `CANCELLED` |
 
 ## Process Statuses
 
@@ -2155,7 +2209,8 @@ Statuses come back oldest first. The newest one is also cached on the process it
 ]
 ```
 
-`status` is one of `CREATED`, `SUBMITTED`, `RUNNING`, `COMPLETED`, `FAILED`.
+`status` is one of `CREATED`, `SUBMITTED`, `RUNNING`, `COMPLETED`, `FAILED`,
+`CANCELLING`, `CANCELLED` (see [cancelling a process](#cancel-a-process)).
 
 A `statusId` from one process is not reachable through another process's path: the
 mismatch is a `404`, not another run's status.
@@ -2191,8 +2246,9 @@ as `lastWorkflowId`, which stays `null` until the first workflow is started.
 ```
 
 `workflowType` is one of `BATCH_JOB_SUBMISSION`, `JOB_MONITORING`,
-`BATCH_JOB_COMPLETION`. `status` is `RUNNING` once the workflow is started, then
-`SUCCEEDED` or `FAILED` when it finishes; it is `null` for workflows recorded before
+`BATCH_JOB_COMPLETION`, `BATCH_JOB_CANCELLATION`. `status` is `RUNNING` once the
+workflow is started, then `SUCCEEDED` or `FAILED` when it finishes, or `CANCELLED` when
+it was stopped because its process was [cancelled](#cancel-a-process); it is `null` for workflows recorded before
 the server tracked it. `timestamp` is when the workflow was started and does not
 change with its status. The `{processWorkflowId}` in the path is the entry's
 `processWorkflowId`, not the workflow engine's `workflowId`.

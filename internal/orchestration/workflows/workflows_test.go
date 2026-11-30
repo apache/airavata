@@ -29,17 +29,17 @@ import (
 // The backend refers to a workflow or activity by name alone, so each must register,
 // under the name a running instance was started with.
 func TestRegister(t *testing.T) {
-	w := New(nil, nil, nil, nil, nil, nil, nil, nil)
+	w := New(nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	r := registry.New()
 	if err := w.Register(r); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"HandleBatchJobSubmission", "HandleBatchJobCompletion"} {
+	for _, name := range []string{"HandleBatchJobSubmission", "HandleBatchJobCompletion", "HandleBatchJobCancellation"} {
 		if _, err := r.GetWorkflow(name); err != nil {
 			t.Errorf("workflow %s: %v", name, err)
 		}
 	}
-	for _, name := range []string{"CopyData", "SubmitBatchJob", "MonitorBatchJob", "CompleteProcess", "RecordWorkflowStatus"} {
+	for _, name := range []string{"CopyData", "SubmitBatchJob", "MonitorBatchJob", "CompleteProcess", "RecordWorkflowStatus", "CancelBatchJob", "FinishCancellation"} {
 		if _, err := r.GetActivity(name); err != nil {
 			t.Errorf("activity %s: %v", name, err)
 		}

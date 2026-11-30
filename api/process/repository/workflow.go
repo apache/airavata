@@ -131,6 +131,15 @@ func (r *WorkflowRepository) Record(ctx context.Context, processID, workflowID s
 	return created, nil
 }
 
+// SetExecutionID notes the engine's execution id on the workflow recorded for one
+// workflow instance of a process. Only that column is written: the workflow may already
+// have recorded its outcome by the time its starter learns the execution id.
+func (r *WorkflowRepository) SetExecutionID(ctx context.Context, processID, workflowID, executionID string) error {
+	return r.db.WithContext(ctx).Model(&model.ProcessWorkflow{}).
+		Where("workflow_id = ? AND process_id = ?", workflowID, processID).
+		Update("execution_id", executionID).Error
+}
+
 // Create inserts a process workflow row. BeforeCreate assigns its id and AfterCreate
 // repoints the owning process's LastWorkflowID at it.
 func (r *WorkflowRepository) Create(ctx context.Context, e *model.ProcessWorkflow) error {

@@ -40,6 +40,12 @@ import (
 // the real RecordWorkflowStatus activity writing to an in-memory database, and returns
 // the workflow's error and the record it left.
 func runRecorded(t *testing.T, bodyErr error) (error, model.ProcessWorkflow) {
+	return runRecordedAs(t, bodyErr, model.ProcessWorkflowTypeBatchJobSubmission, false)
+}
+
+// runRecordedAs is runRecorded for a workflow of the given type, on a process whose
+// cancellation was requested when cancelled is set.
+func runRecordedAs(t *testing.T, bodyErr error, workflowType model.ProcessWorkflowType, cancelled bool) (error, model.ProcessWorkflow) {
 	t.Helper()
 	gdb, err := gorm.Open(sqlite.Open("file::memory:?_pragma=foreign_keys(1)"), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
@@ -51,13 +57,17 @@ func runRecorded(t *testing.T, bodyErr error) (error, model.ProcessWorkflow) {
 		t.Fatalf("automigrate: %v", err)
 	}
 	proc := &model.Process{}
+	if cancelled {
+		proc.CancelRequestedAt = new(int64)
+	}
 	if err := gdb.Create(proc).Error; err != nil {
 		t.Fatalf("create process: %v", err)
 	}
 
-	w := New(nil, nil, nil, nil, nil, nil, nil, processrepo.NewWorkflowRepository(gdb))
+	w := New(nil, nil, nil, nil, nil, nil, nil, processrepo.NewWorkflowRepository(gdb),
+		processrepo.NewProcessRepository(gdb))
 	wf := func(ctx workflow.Context, processID string) error {
-		return w.recordingOutcome(ctx, processID, model.ProcessWorkflowTypeBatchJobSubmission,
+		return w.recordingOutcome(ctx, processID, workflowType,
 			func() error { return bodyErr })
 	}
 
@@ -99,6 +109,29 @@ func TestRecordingOutcomeMarksFailure(t *testing.T) {
 	if wfErr == nil {
 		t.Fatal("workflow error = nil, want the body's error passed through")
 	}
+	if rec.Status == nil || *rec.Status != model.ProcessWorkflowStatusTypeFailed {
+		t.Errorf("status = %v, want FAILED", rec.Status)
+	}
+}
+
+func TestRecordingOutcomeMarksCancelledWorkflowOfCancelledProcess(t *testing.T) {
+	_, rec := runRecordedAs(t, errors.New("stopped"), model.ProcessWorkflowTypeBatchJobSubmission, true)
+	if rec.Status == nil || *rec.Status != model.ProcessWorkflowStatusTypeCancelled {
+		t.Errorf("status = %v, want CANCELLED", rec.Status)
+	}
+}
+
+func TestRecordingOutcomeKeepsSuccessOfCancelledProcess(t *testing.T) {
+	_, rec := runRecordedAs(t, nil, model.ProcessWorkflowTypeBatchJobSubmission, true)
+	if rec.Status == nil || *rec.Status != model.ProcessWorkflowStatusTypeSucceeded {
+		t.Errorf("status = %v, want SUCCEEDED", rec.Status)
+	}
+}
+
+// When the cancellation workflow itself fails, the cancellation did: it must read as a
+// failure, not as having been cancelled.
+func TestRecordingOutcomeMarksFailedCancellationAsFailed(t *testing.T) {
+	_, rec := runRecordedAs(t, errors.New("scancel failed"), model.ProcessWorkflowTypeBatchJobCancellation, true)
 	if rec.Status == nil || *rec.Status != model.ProcessWorkflowStatusTypeFailed {
 		t.Errorf("status = %v, want FAILED", rec.Status)
 	}
