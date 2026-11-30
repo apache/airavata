@@ -101,7 +101,11 @@ export function GpuTelemetry({
       </div>
 
       {view === "cards" ? (
-        m.nodes.map((n) => <NodeGpus key={n.hostname} node={n} />)
+        <div className="gpu-nodes">
+          {m.nodes.map((n) => (
+            <NodeGpus key={n.hostname} node={n} />
+          ))}
+        </div>
       ) : (
         <GpuTable rows={gpus} />
       )}
@@ -133,9 +137,11 @@ function NodeGpus({ node }: { node: NodeMetrics }) {
   return (
     <section className="gpu-node">
       <div className="gpu-node-head">
-        <code>{node.hostname}</code>
+        <code title={node.hostname}>{node.hostname.split(".")[0]}</code>
         <span className="small muted">
-          ranks {node.gpus[0]?.rank}–{node.gpus[node.gpus.length - 1]?.rank}
+          {node.gpus.length === 1
+            ? `rank ${node.gpus[0].rank}`
+            : `ranks ${node.gpus[0]?.rank}–${node.gpus[node.gpus.length - 1]?.rank}`}
         </span>
       </div>
       <div className="gpu-grid">
