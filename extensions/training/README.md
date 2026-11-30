@@ -2,7 +2,7 @@
 
 Runs multi-GPU model training as ordinary `BATCH_JOB` processes of a bash runner
 template. A **training run** is the user's run command. Each **attempt** at it is one
-process. Retrying a failed attempt submits a *new* process cloned from it (same
+process. Retrying a failed or cancelled attempt submits a *new* process cloned from it (same
 deployment, cluster config, work root, resources and command), so every attempt keeps
 its own job, logs and work directory. Continuing a completed attempt does the same. Use
 it for the next leg of a training that checkpoints and resumes. This differs from `POST /processes/{id}/retry`,
@@ -32,8 +32,9 @@ The deployment's default resources become the starting values on the submit form
 | `GET /api/v1/training-runs/me` | the caller's runs, newest first |
 | `POST /api/v1/training-runs` | create a run and submit and launch attempt 1 |
 | `GET /api/v1/training-runs/{id}` | a run with its attempts (owner or `process:manage_any`) |
-| `POST /api/v1/training-runs/{id}/retry` | submit attempt n+1; owner only, latest attempt must be `FAILED` |
+| `POST /api/v1/training-runs/{id}/retry` | submit attempt n+1; owner only, latest attempt must be `FAILED` or `CANCELLED` |
 | `POST /api/v1/training-runs/{id}/continue` | submit attempt n+1; owner only, latest attempt must be `COMPLETED` |
+| `POST /api/v1/training-runs/{id}/cancel` | cancel the latest attempt's process (stops its workflows and `scancel`s its job); owner only, refused once it is `COMPLETED` or `CANCELLED` |
 | `GET /api/v1/training-runs/{id}/gpu-metrics[?attempt=n]` | DCGM readings per GPU while the job runs |
 
 If an attempt fails to launch, it is recorded as `FAILED` with the error as its log, so

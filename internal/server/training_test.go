@@ -172,3 +172,59 @@ func TestTrainingRunRequiresATrainingDeployment(t *testing.T) {
 		t.Errorf("blank command: status = %d: %s", rec.Code, rec.Body.String())
 	}
 }
+
+// Cancelling a run cancels its latest attempt's process. The harness has no workflow
+// backend, so stopping the job fails here, but the attempt is already flagged and
+// CANCELLING; once it is CANCELLED the run can be cancelled no more.
+func TestTrainingRunCancelCancelsTheLatestAttempt(t *testing.T) {
+	h := newHarness(t)
+	deploymentID, configID := h.seedTrainingDeployment()
+
+	run := h.mustDo(http.MethodPost, "/api/v1/training-runs", tokenAlice, trainingBody(deploymentID, configID), http.StatusCreated)
+	runPath := "/api/v1/training-runs/" + run["trainingRunId"].(string)
+	processID := run["attempts"].([]any)[0].(map[string]any)["processId"].(string)
+	if run["cancellable"] != true {
+		t.Errorf("a run whose attempt has not finished is not cancellable")
+	}
+
+	if rec := h.do(http.MethodPost, runPath+"/cancel", tokenBob, nil); rec.Code != http.StatusForbidden {
+		t.Errorf("cancel by another user: status = %d, want 403", rec.Code)
+	}
+	if rec := h.do(http.MethodPost, "/api/v1/training-runs/no-such-run/cancel", tokenAlice, nil); rec.Code != http.StatusNotFound {
+		t.Errorf("cancel unknown run: status = %d, want 404", rec.Code)
+	}
+
+	h.do(http.MethodPost, runPath+"/cancel", tokenAlice, nil)
+	proc := h.mustDo(http.MethodGet, "/api/v1/processes/"+processID, tokenAlice, nil, http.StatusOK)
+	if proc["cancelRequestedAt"] == nil {
+		t.Errorf("attempt process cancelRequestedAt = nil, want it set")
+	}
+	got := h.mustDo(http.MethodGet, runPath, tokenAlice, nil, http.StatusOK)
+	if got["status"] != "CANCELLING" || got["cancellable"] != true || got["retryable"] != false {
+		t.Errorf("cancelling run: status %v, cancellable %v, retryable %v", got["status"], got["cancellable"], got["retryable"])
+	}
+
+	cancelled, now := procmodel.ProcessStatusTypeCancelled, time.Now().UnixMilli()
+	if err := h.db.Create(&procmodel.ProcessStatus{ProcessID: &processID, Status: &cancelled, Timestamp: &now}).Error; err != nil {
+		t.Fatalf("record cancelled: %v", err)
+	}
+	if got := h.mustDo(http.MethodGet, runPath, tokenAlice, nil, http.StatusOK); got["cancellable"] != false {
+		t.Errorf("a cancelled run is cancellable")
+	}
+	if rec := h.do(http.MethodPost, runPath+"/cancel", tokenAlice, nil); rec.Code != http.StatusConflict {
+		t.Errorf("cancel of a cancelled run: status = %d, want 409", rec.Code)
+	}
+
+	// A cancelled run is retried as a new process; the cancelled one stays cancelled.
+	if got := h.mustDo(http.MethodGet, runPath, tokenAlice, nil, http.StatusOK); got["retryable"] != true {
+		t.Errorf("a cancelled run is not retryable")
+	}
+	retried := h.mustDo(http.MethodPost, runPath+"/retry", tokenAlice, nil, http.StatusAccepted)
+	attempts := retried["attempts"].([]any)
+	if len(attempts) != 2 || attempts[1].(map[string]any)["processId"] == processID {
+		t.Fatalf("after retry, attempts = %v, want a second, new process", attempts)
+	}
+	if attempts[0].(map[string]any)["status"] != "CANCELLED" {
+		t.Errorf("cancelled attempt status after retry = %v, want CANCELLED", attempts[0].(map[string]any)["status"])
+	}
+}

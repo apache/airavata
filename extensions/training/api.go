@@ -22,6 +22,7 @@ func (h *Controller) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/training-runs/{trainingRunId}", h.get)
 	mux.HandleFunc("POST /api/v1/training-runs/{trainingRunId}/retry", h.retry)
 	mux.HandleFunc("POST /api/v1/training-runs/{trainingRunId}/continue", h.continueRun)
+	mux.HandleFunc("POST /api/v1/training-runs/{trainingRunId}/cancel", h.cancel)
 	mux.HandleFunc("GET /api/v1/training-runs/{trainingRunId}/gpu-metrics", h.metrics)
 }
 
@@ -56,6 +57,12 @@ func (h *Controller) retry(w http.ResponseWriter, r *http.Request) {
 // continueRun answers 202, as retry does.
 func (h *Controller) continueRun(w http.ResponseWriter, r *http.Request) {
 	respond(w, r, http.StatusAccepted)(h.svc.Continue(r.Context(), r.PathValue("trainingRunId")))
+}
+
+// cancel answers 202, as the process cancel does: no new work starts from now on, and
+// stopping the job on the cluster is later work.
+func (h *Controller) cancel(w http.ResponseWriter, r *http.Request) {
+	respond(w, r, http.StatusAccepted)(h.svc.Cancel(r.Context(), r.PathValue("trainingRunId")))
 }
 
 // metrics reads ?attempt=n, or the latest attempt without it.
