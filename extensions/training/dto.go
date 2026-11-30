@@ -52,6 +52,26 @@ type AttemptResponse struct {
 	SchedulerStatus *string `json:"schedulerStatus"`
 }
 
+// LogResponse is one read of an attempt's stdout or stderr.
+type LogResponse struct {
+	TrainingRunID string    `json:"trainingRunId"`
+	Attempt       int32     `json:"attempt"`
+	ProcessID     string    `json:"processId"`
+	Stream        LogStream `json:"stream"`
+	// Path is the file on the cluster.
+	Path string `json:"path"`
+	// Exists is false until the job starts and Slurm creates the file.
+	Exists bool `json:"exists"`
+	// Size is the file's size in bytes when it was read.
+	Size int64 `json:"size"`
+	// Offset is the byte Data starts at; NextOffset is where to read from next.
+	Offset     int64  `json:"offset"`
+	NextOffset int64  `json:"nextOffset"`
+	Data       string `json:"data"`
+	// Live is true while the attempt has not finished, so the log may still grow.
+	Live bool `json:"live"`
+}
+
 // Response is a training run, its attempts oldest first, and what its latest attempt
 // runs with.
 type Response struct {

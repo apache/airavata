@@ -86,6 +86,26 @@ export interface GpuMetricsResponse {
   nodes: NodeMetrics[];
 }
 
+export type LogStream = "stdout" | "stderr";
+
+// One read of an attempt's stdout or stderr on its cluster. Offsets are in bytes;
+// reading from nextOffset picks up where this read stopped.
+export interface LogChunk {
+  trainingRunId: string;
+  attempt: number;
+  processId: string;
+  stream: LogStream;
+  path: string;
+  // False until the job starts and Slurm creates the file.
+  exists: boolean;
+  size: number;
+  offset: number;
+  nextOffset: number;
+  data: string;
+  // The attempt has not finished, so the log may still grow.
+  live: boolean;
+}
+
 // The template a deployment must be of to run training.
 export interface TrainingTemplate {
   templateId: string;

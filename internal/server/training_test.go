@@ -228,3 +228,37 @@ func TestTrainingRunCancelCancelsTheLatestAttempt(t *testing.T) {
 		t.Errorf("cancelled attempt status after retry = %v, want CANCELLED", attempts[0].(map[string]any)["status"])
 	}
 }
+
+// Logs are read from the cluster, which the harness has none of, so this covers what is
+// decided before a connection is opened: who may read, which logs exist, and that an
+// attempt with no job yet has none.
+func TestTrainingRunLogsBeforeTheCluster(t *testing.T) {
+	h := newHarness(t)
+	deploymentID, configID := h.seedTrainingDeployment()
+	run := h.mustDo(http.MethodPost, "/api/v1/training-runs", tokenAlice, trainingBody(deploymentID, configID), http.StatusCreated)
+	runPath := "/api/v1/training-runs/" + run["trainingRunId"].(string)
+
+	for _, path := range []string{runPath + "/logs/stdout", runPath + "/logs/stderr/download"} {
+		if rec := h.do(http.MethodGet, path, tokenAlice, nil); rec.Code != http.StatusConflict {
+			t.Errorf("GET %s with no job yet: status = %d, want 409", path, rec.Code)
+		}
+		if rec := h.do(http.MethodGet, path, tokenBob, nil); rec.Code != http.StatusForbidden {
+			t.Errorf("GET %s as another user: status = %d, want 403", path, rec.Code)
+		}
+		if rec := h.do(http.MethodGet, path, "", nil); rec.Code != http.StatusUnauthorized {
+			t.Errorf("GET %s anonymously: status = %d, want 401", path, rec.Code)
+		}
+	}
+	for path, want := range map[string]int{
+		runPath + "/logs/syslog":                    http.StatusNotFound,
+		runPath + "/logs/stdout?attempt=9":          http.StatusNotFound,
+		runPath + "/logs/stdout?attempt=0":          http.StatusBadRequest,
+		runPath + "/logs/stdout?offset=-5":          http.StatusBadRequest,
+		runPath + "/logs/stdout?limit=lots":         http.StatusBadRequest,
+		"/api/v1/training-runs/no-such/logs/stdout": http.StatusNotFound,
+	} {
+		if rec := h.do(http.MethodGet, path, tokenAlice, nil); rec.Code != want {
+			t.Errorf("GET %s: status = %d, want %d", path, rec.Code, want)
+		}
+	}
+}

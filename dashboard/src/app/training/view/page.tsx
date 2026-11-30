@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { GpuTelemetry } from "@/components/GpuTelemetry";
+import { JobLogs } from "@/components/JobLogs";
 import { Alert, Card, ConfirmButton, formatTime, Id, PageHead, StatusBadge, Table } from "@/components/ui";
 import { api, errorText } from "@/lib/api";
 import { useResource } from "@/lib/hooks";
@@ -244,6 +245,10 @@ function TrainingRunView() {
             actions={<span className="small muted">DCGM per GPU</span>}
           >
             <GpuTelemetry runId={id} attempt={shown.attempt} status={shown.status} />
+          </Card>
+
+          <Card title={shownLatest ? "Job output" : `Job output — attempt ${shown.attempt}`}>
+            <JobLogs key={shown.attempt} runId={id} attempt={shown.attempt} hasJob={!!shown.jobId} />
           </Card>
 
           <Card title="Run command">

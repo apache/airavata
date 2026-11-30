@@ -1905,3 +1905,16 @@ dl.gpu-facts dd {
     flex-basis: 78vw;
   }
 }
+
+/* An attempt's stdout or stderr, as it is followed. */
+.job-logs-bar {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.job-logs-bar .tabs {
+  margin: 0;
+}
+pre.job-log {
+  max-height: 480px;
+  overflow: auto;
+}
