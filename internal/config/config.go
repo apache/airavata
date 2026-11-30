@@ -81,6 +81,10 @@ type Config struct {
 	// AiravataDataStoragePath is the directory on this host under which each user's
 	// AiravataDataStorage directory is created.
 	AiravataDataStoragePath string
+
+	// TrainingTemplateID is the bash runner template model training runs are
+	// deployments of. Empty means the one the migrations seed.
+	TrainingTemplateID string
 }
 
 // Load reads configuration from the environment, applying the same defaults the Java
@@ -109,6 +113,7 @@ func load() (Config, error) {
 		LandingDir:                env("AIRAVATA_LANDING_DIR", ""),
 		PublicURL:                 env("AIRAVATA_PUBLIC_URL", "http://localhost:"+env("SERVER_PORT", "9095")),
 		AiravataDataStoragePath:   env("AIRAVATA_DATA_STORAGE_PATH", "/tmp/airavata/data-storage"),
+		TrainingTemplateID:        env("AIRAVATA_TRAINING_TEMPLATE_ID", ""),
 	}
 
 	// Without a root account and without CILogon credentials there is no way to

@@ -45,6 +45,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/applications/", label: "Applications", icon: "app" },
       { href: "/processes/", label: "Processes", icon: "activity" },
+      { href: "/training/", label: "Model training", icon: "gpu" },
     ],
   },
 ];

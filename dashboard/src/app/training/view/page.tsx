@@ -1,0 +1,239 @@
+"use client";
+
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useState } from "react";
+import { GpuTelemetry } from "@/components/GpuTelemetry";
+import { Alert, Card, formatTime, Id, PageHead, StatusBadge, Table } from "@/components/ui";
+import { api, errorText } from "@/lib/api";
+import { useResource } from "@/lib/hooks";
+import type { TrainingAttempt, TrainingRun } from "@/lib/training";
+
+const TERMINAL = new Set(["COMPLETED", "FAILED"]);
+const POLL_MS = 5000;
+
+function duration(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${s % 60}s`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ${m % 60}m`;
+  return `${Math.floor(h / 24)}d ${h % 24}h`;
+}
+
+export default function TrainingRunViewPage() {
+  return (
+    <Suspense fallback={<div className="muted">Loading…</div>}>
+      <TrainingRunView />
+    </Suspense>
+  );
+}
+
+function TrainingRunView() {
+  const id = useSearchParams().get("id") ?? "";
+  const [live, setLive] = useState(true);
+  const run = useResource(
+    async () => {
+      const r = await api.get<TrainingRun>(`/api/v1/training-runs/${id}`);
+      if (TERMINAL.has(r.status ?? "")) setLive(false);
+      return r;
+    },
+    [id],
+    live ? POLL_MS : undefined,
+  );
+  // The attempt whose job is shown; the latest unless one was picked.
+  const [picked, setPicked] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (!id) return <Alert>No training run id given.</Alert>;
+  const r = run.data;
+  const latest = r?.attempts[r.attempts.length - 1];
+  const shown: TrainingAttempt | undefined = r?.attempts.find((a) => a.attempt === picked) ?? latest;
+  const shownLatest = shown?.attempt === latest?.attempt;
+
+  const retry = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.post(`/api/v1/training-runs/${id}/retry`);
+      setPicked(null);
+      setLive(true);
+      await run.reload();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const started = shown?.startedAt;
+  const ended = shown && TERMINAL.has(shown.status ?? "") ? shown.statusTimestamp : null;
+
+  return (
+    <div className="stack">
+      <div>
+        <Link href="/training/" className="small muted">
+          ← All training runs
+        </Link>
+      </div>
+      <PageHead
+        title={r?.name ?? "Training run"}
+        sub={
+          <span className="row">
+            <StatusBadge status={r?.status} />
+            {r && (
+              <span className="small muted">
+                attempt {latest?.attempt ?? 0} · {r.nodes} node{r.nodes === 1 ? "" : "s"} × {r.gpusPerNode} GPU
+                {r.gpusPerNode === 1 ? "" : "s"}
+              </span>
+            )}
+            {live ? (
+              <span className="small muted row live">
+                <span className="dot ok pulse" /> Live
+              </span>
+            ) : (
+              <button className="link small" onClick={() => setLive(true)} title="Poll for changes again">
+                Resume live updates
+              </button>
+            )}
+          </span>
+        }
+      >
+        <button onClick={() => void run.reload()} disabled={run.loading} title="Refresh now">
+          ↻ Refresh
+        </button>
+        {r?.retryable && (
+          <button
+            className="primary"
+            disabled={busy}
+            title="Submit a new process with the same command, cluster and resources"
+            onClick={() => void retry()}
+          >
+            {busy ? "Resubmitting…" : `Retry as attempt ${(latest?.attempt ?? 0) + 1}`}
+          </button>
+        )}
+      </PageHead>
+      <Alert>{run.error || error}</Alert>
+
+      {r?.retryable && latest && (
+        <Alert>
+          <strong>Attempt {latest.attempt} failed.</strong>{" "}
+          {latest.statusLog ? <span className="mono">{latest.statusLog}</span> : "The job ended without a recorded reason."}{" "}
+          Retrying submits a new process; this attempt&apos;s job, logs and work directory are kept.
+        </Alert>
+      )}
+
+      {r && shown && (
+        <>
+          <section className="card summary">
+            <dl className="facts">
+              <div>
+                <dt>Attempt</dt>
+                <dd>
+                  {r.attempts.length > 1 ? (
+                    <select
+                      value={shown.attempt}
+                      onChange={(e) => setPicked(Number(e.target.value))}
+                      aria-label="Attempt shown"
+                    >
+                      {r.attempts.map((a) => (
+                        <option key={a.attempt} value={a.attempt}>
+                          #{a.attempt} — {a.status ?? "?"}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    `#${shown.attempt}`
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt>Process</dt>
+                <dd>
+                  <StatusBadge status={shown.status} />
+                </dd>
+              </div>
+              <div>
+                <dt>Scheduler</dt>
+                <dd>
+                  <StatusBadge status={shown.schedulerStatus} />
+                </dd>
+              </div>
+              <div>
+                <dt>Job ID</dt>
+                <dd className="mono">{shown.jobId ?? <span className="muted">—</span>}</dd>
+              </div>
+              <div>
+                <dt>{ended ? "Ran for" : "Running for"}</dt>
+                <dd>{started ? duration((ended ?? Date.now()) - started) : <span className="muted">—</span>}</dd>
+              </div>
+              <div>
+                <dt>Details</dt>
+                <dd>
+                  <Link href={`/processes/view/?id=${shown.processId}`}>Process tasks →</Link>
+                </dd>
+              </div>
+            </dl>
+          </section>
+
+          <Card
+            title={shownLatest ? "GPU telemetry" : `GPU telemetry — attempt ${shown.attempt}`}
+            actions={<span className="small muted">DCGM per GPU</span>}
+          >
+            <GpuTelemetry runId={id} attempt={shown.attempt} status={shown.status} />
+          </Card>
+
+          <Card title="Run command">
+            <pre className="block run-command-view">{r.runCommand}</pre>
+          </Card>
+
+          <Card title="Attempts" flush>
+            <Table
+              rows={[...r.attempts].reverse()}
+              rowKey={(a) => a.processId}
+              empty="No attempts."
+              columns={[
+                { header: "#", cell: (a) => <span className="mono">{a.attempt}</span> },
+                {
+                  header: "Process",
+                  cell: (a) => (
+                    <Link href={`/processes/view/?id=${a.processId}`}>
+                      <Id value={a.processId} />
+                    </Link>
+                  ),
+                },
+                { header: "Status", cell: (a) => <StatusBadge status={a.status} /> },
+                { header: "Scheduler", cell: (a) => <StatusBadge status={a.schedulerStatus} /> },
+                { header: "Job ID", cell: (a) => a.jobId ?? <span className="muted">—</span> },
+                { header: "Submitted", cell: (a) => <span className="small">{formatTime(a.createdAt)}</span> },
+                {
+                  header: "Last log",
+                  cell: (a) =>
+                    a.statusLog ? (
+                      <span className="small muted log-line" title={a.statusLog}>
+                        {a.statusLog.length > 80 ? `${a.statusLog.slice(0, 80)}…` : a.statusLog}
+                      </span>
+                    ) : (
+                      <span className="muted">—</span>
+                    ),
+                },
+                {
+                  header: "",
+                  className: "actions",
+                  cell: (a) =>
+                    a.attempt !== shown.attempt && (
+                      <button className="small" onClick={() => setPicked(a.attempt)}>
+                        Show
+                      </button>
+                    ),
+                },
+              ]}
+            />
+          </Card>
+        </>
+      )}
+    </div>
+  );
+}

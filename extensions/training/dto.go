@@ -1,0 +1,90 @@
+package training
+
+import (
+	"strings"
+
+	applicationdto "github.com/apache/airavata/api/application/dto"
+	"github.com/apache/airavata/internal/httpx"
+)
+
+// CreateRequest submits a training run: the command and where and with what it runs.
+type CreateRequest struct {
+	Name                 string                                `json:"name"`
+	RunCommand           string                                `json:"runCommand"`
+	DeploymentID         string                                `json:"deploymentId"`
+	SlurmClusterConfigID string                                `json:"slurmClusterConfigId"`
+	BaseWorkDir          *string                               `json:"baseWorkDir"`
+	BatchJobConfig       *applicationdto.BatchJobConfigRequest `json:"batchJobConfig"`
+}
+
+// Validate implements httpx.Validator.
+func (r *CreateRequest) Validate() []httpx.FieldError {
+	var c httpx.Constraints
+	c.NotBlank("name", "Name cannot be blank", r.Name)
+	c.NotBlank("runCommand", "Run command cannot be blank", strings.TrimSpace(r.RunCommand))
+	c.NotBlank("deploymentId", "Deployment id cannot be blank", r.DeploymentID)
+	c.NotBlank("slurmClusterConfigId", "Slurm cluster config id cannot be blank", r.SlurmClusterConfigID)
+	if r.BatchJobConfig == nil {
+		c.Add("batchJobConfig", "Batch job config cannot be null")
+	} else {
+		c.Nested("batchJobConfig", r.BatchJobConfig)
+	}
+	return c.Fields()
+}
+
+// TemplateResponse names the template training runs are deployments of.
+type TemplateResponse struct {
+	TemplateID string `json:"templateId"`
+}
+
+// AttemptResponse is one process submitted for a run, with where it stands.
+type AttemptResponse struct {
+	Attempt   int32  `json:"attempt"`
+	ProcessID string `json:"processId"`
+	CreatedAt int64  `json:"createdAt"`
+	// The process's latest status and its log, if any.
+	Status          *string `json:"status"`
+	StatusLog       *string `json:"statusLog"`
+	StatusTimestamp *int64  `json:"statusTimestamp"`
+	// When the process was first recorded RUNNING, if it has been.
+	StartedAt       *int64  `json:"startedAt"`
+	JobID           *string `json:"jobId"`
+	SchedulerStatus *string `json:"schedulerStatus"`
+}
+
+// Response is a training run, its attempts oldest first, and what its latest attempt
+// runs with.
+type Response struct {
+	TrainingRunID string  `json:"trainingRunId"`
+	Name          string  `json:"name"`
+	UserID        string  `json:"userId"`
+	RunCommand    string  `json:"runCommand"`
+	CreatedAt     int64   `json:"createdAt"`
+	Status        *string `json:"status"`
+	// Retryable is true when the latest attempt failed, so a retry would be accepted.
+	Retryable bool `json:"retryable"`
+
+	DeploymentID         *string                                `json:"deploymentId"`
+	SlurmClusterConfigID *string                                `json:"slurmClusterConfigId"`
+	BaseWorkDir          *string                                `json:"baseWorkDir"`
+	BatchJobConfig       *applicationdto.BatchJobConfigResponse `json:"batchJobConfig"`
+	// The node and per-node GPU counts the latest attempt asked for.
+	Nodes       int `json:"nodes"`
+	GPUsPerNode int `json:"gpusPerNode"`
+
+	Attempts []AttemptResponse `json:"attempts"`
+}
+
+// MetricsResponse is the GPU telemetry of one attempt's job.
+type MetricsResponse struct {
+	TrainingRunID string `json:"trainingRunId"`
+	ProcessID     string `json:"processId"`
+	Attempt       int32  `json:"attempt"`
+	// Source says where readings come from; "mock" until jobs export DCGM.
+	Source          string `json:"source"`
+	IntervalSeconds int    `json:"intervalSeconds"`
+	// Live is true while the job runs. A job that is not running has no readings.
+	Live      bool          `json:"live"`
+	SampledAt int64         `json:"sampledAt"`
+	Nodes     []NodeMetrics `json:"nodes"`
+}

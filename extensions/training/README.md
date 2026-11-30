@@ -1,0 +1,48 @@
+# Model training
+
+Runs multi-GPU model training as ordinary `BATCH_JOB` processes of a bash runner
+template. A **training run** is the user's run command. Each **attempt** at it is one
+process. Retrying a failed attempt submits a *new* process cloned from it (same
+deployment, cluster config, work root, resources and command), so every attempt keeps
+its own job, logs and work directory. This differs from `POST /processes/{id}/retry`,
+which re-runs the failed workflow of the same process.
+
+## Setup
+
+Migration `0022_training_runs.sql` (or `training.SeedTemplate` under AutoMigrate) seeds
+the **Bash Runner** template, `8f0c6a8e-6b0e-4c55-9a43-7e2d1c0b7a11`. It has one
+required `STRING` input, `run_command`. To use a different template, set
+`AIRAVATA_TRAINING_TEMPLATE_ID`. That template must declare a `run_command` input.
+
+An administrator deploys the template on each GPU cluster (Applications → Deployments)
+with this run section:
+
+```
+{{ inputs.run_command[0] }}
+```
+
+The deployment's default resources become the starting values on the submit form.
+
+## API
+
+| Route | |
+|---|---|
+| `GET /api/v1/training-runs/template` | the template training deployments must be of |
+| `GET /api/v1/training-runs/me` | the caller's runs, newest first |
+| `POST /api/v1/training-runs` | create a run and submit and launch attempt 1 |
+| `GET /api/v1/training-runs/{id}` | a run with its attempts (owner or `process:manage_any`) |
+| `POST /api/v1/training-runs/{id}/retry` | submit attempt n+1; owner only, latest attempt must be `FAILED` |
+| `GET /api/v1/training-runs/{id}/gpu-metrics[?attempt=n]` | DCGM readings per GPU while the job runs |
+
+If an attempt fails to launch, it is recorded as `FAILED` with the error as its log, so
+the run can be retried.
+
+## GPU telemetry
+
+`MetricsSource` supplies the per-GPU readings. Each field is named for the DCGM field it
+carries (`DCGM_FI_DEV_GPU_UTIL`, `DCGM_FI_DEV_FB_USED`, `DCGM_FI_PROF_PIPE_TENSOR_ACTIVE`,
+…). For now, `internal/app` wires in `MockMetrics`. It returns simulated readings that
+depend only on the process, the GPU and the time, for the node × GPU topology the
+attempt requested. The dashboard labels these readings "Simulated data". To use real
+telemetry, replace it with a source that reads dcgm-exporter from the job's nodes. The
+API and the dashboard stay the same.

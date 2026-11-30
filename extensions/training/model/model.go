@@ -1,0 +1,75 @@
+// Package model holds the training extension's entities and the bash runner template it
+// seeds. It is apart from package training so internal/db can migrate and seed it
+// without importing the process services the training service is built on.
+package model
+
+import (
+	iammodel "github.com/apache/airavata/api/iam/model"
+	procmodel "github.com/apache/airavata/api/process/model"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// DefaultTemplateID is the bash runner template the 0022 migration (and, under
+// AutoMigrate, SeedTemplate) installs. A training run is a process of a deployment of
+// this template unless AIRAVATA_TRAINING_TEMPLATE_ID names another.
+const DefaultTemplateID = "8f0c6a8e-6b0e-4c55-9a43-7e2d1c0b7a11"
+
+// defaultRunCommandInputID is the seeded template's one input.
+const defaultRunCommandInputID = "8f0c6a8e-6b0e-4c55-9a43-7e2d1c0b7a12"
+
+// RunCommandInput is the name of the template input that carries the training
+// command. A deployment of the template runs it with {{ inputs.run_command[0] }}.
+const RunCommandInput = "run_command"
+
+// TrainingRun is one model training a user asked for: a run command and the
+// processes submitted to carry it out. The first process is submitted with the run;
+// each retry of a failed one submits another, cloned from the last, so every attempt
+// keeps its own job, work directory and history.
+//
+// What an attempt runs with — deployment, cluster config, resources — lives on its
+// process. The run keeps only what is its own: its name, owner and command.
+type TrainingRun struct {
+	ID string `gorm:"column:training_run_id;primaryKey;type:varchar(36)"`
+
+	OwnerID string         `gorm:"column:user_id;type:varchar(255);not null;index"`
+	Owner   *iammodel.User `gorm:"references:ID;constraint:OnDelete:RESTRICT,OnUpdate:CASCADE"`
+
+	Name       string `gorm:"column:name;type:varchar(255);not null"`
+	RunCommand string `gorm:"column:run_command;type:text;not null"`
+
+	// When the run was created, in milliseconds since the epoch.
+	CreatedAt int64 `gorm:"column:created_at;not null"`
+
+	Attempts []TrainingRunAttempt `gorm:"foreignKey:TrainingRunID;references:ID;constraint:OnDelete:CASCADE,OnUpdate:CASCADE"`
+}
+
+// TableName returns the table backing TrainingRun.
+func (TrainingRun) TableName() string { return "training_runs" }
+
+// BeforeCreate assigns a UUID when none was supplied.
+func (r *TrainingRun) BeforeCreate(*gorm.DB) error {
+	if r.ID == "" {
+		r.ID = uuid.NewString()
+	}
+	return nil
+}
+
+// OwnedBy reports whether userID created the run.
+func (r *TrainingRun) OwnedBy(userID string) bool { return r.OwnerID == userID }
+
+// TrainingRunAttempt is one process submitted for a training run, numbered from 1.
+// It goes with its process: deleting the process deletes the attempt.
+type TrainingRunAttempt struct {
+	ProcessID string             `gorm:"column:process_id;primaryKey;type:varchar(36)"`
+	Process   *procmodel.Process `gorm:"references:ID;constraint:OnDelete:CASCADE,OnUpdate:CASCADE"`
+
+	TrainingRunID string `gorm:"column:training_run_id;type:varchar(36);not null;uniqueIndex:uk_training_run_attempt"`
+	Attempt       int32  `gorm:"column:attempt;not null;uniqueIndex:uk_training_run_attempt"`
+
+	// When the attempt was submitted, in milliseconds since the epoch.
+	CreatedAt int64 `gorm:"column:created_at;not null"`
+}
+
+// TableName returns the table backing TrainingRunAttempt.
+func (TrainingRunAttempt) TableName() string { return "training_run_attempts" }
