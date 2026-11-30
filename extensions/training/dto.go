@@ -63,6 +63,9 @@ type Response struct {
 	Status        *string `json:"status"`
 	// Retryable is true when the latest attempt failed, so a retry would be accepted.
 	Retryable bool `json:"retryable"`
+	// Continuable is true when the latest attempt completed, so a continue would be
+	// accepted.
+	Continuable bool `json:"continuable"`
 
 	DeploymentID         *string                                `json:"deploymentId"`
 	SlurmClusterConfigID *string                                `json:"slurmClusterConfigId"`

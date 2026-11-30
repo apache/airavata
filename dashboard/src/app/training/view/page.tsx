@@ -44,7 +44,7 @@ function TrainingRunView() {
   );
   // The attempt whose job is shown; the latest unless one was picked.
   const [picked, setPicked] = useState<number | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"retry" | "continue" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   if (!id) return <Alert>No training run id given.</Alert>;
@@ -53,20 +53,23 @@ function TrainingRunView() {
   const shown: TrainingAttempt | undefined = r?.attempts.find((a) => a.attempt === picked) ?? latest;
   const shownLatest = shown?.attempt === latest?.attempt;
 
-  const retry = async () => {
-    setBusy(true);
+  // Both submit the next attempt as a new process cloned from the latest: retry after a
+  // failure, continue after a completion.
+  const resubmit = async (action: "retry" | "continue") => {
+    setBusy(action);
     setError(null);
     try {
-      await api.post(`/api/v1/training-runs/${id}/retry`);
+      await api.post(`/api/v1/training-runs/${id}/${action}`);
       setPicked(null);
       setLive(true);
       await run.reload();
     } catch (e) {
       setError(errorText(e));
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
+  const next = (latest?.attempt ?? 0) + 1;
 
   const started = shown?.startedAt;
   const ended = shown && TERMINAL.has(shown.status ?? "") ? shown.statusTimestamp : null;
@@ -107,11 +110,21 @@ function TrainingRunView() {
         {r?.retryable && (
           <button
             className="primary"
-            disabled={busy}
+            disabled={!!busy}
             title="Submit a new process with the same command, cluster and resources"
-            onClick={() => void retry()}
+            onClick={() => void resubmit("retry")}
           >
-            {busy ? "Resubmitting…" : `Retry as attempt ${(latest?.attempt ?? 0) + 1}`}
+            {busy === "retry" ? "Resubmitting…" : `Retry as attempt ${next}`}
+          </button>
+        )}
+        {r?.continuable && (
+          <button
+            className="primary"
+            disabled={!!busy}
+            title="Submit another process under this run with the same command, cluster and resources"
+            onClick={() => void resubmit("continue")}
+          >
+            {busy === "continue" ? "Submitting…" : `Continue as attempt ${next}`}
           </button>
         )}
       </PageHead>
@@ -122,6 +135,15 @@ function TrainingRunView() {
           <strong>Attempt {latest.attempt} failed.</strong>{" "}
           {latest.statusLog ? <span className="mono">{latest.statusLog}</span> : "The job ended without a recorded reason."}{" "}
           Retrying submits a new process; this attempt&apos;s job, logs and work directory are kept.
+        </Alert>
+      )}
+
+      {r?.continuable && latest && (
+        <Alert kind="info">
+          <strong>Attempt {latest.attempt} completed.</strong> Continue to submit attempt {next} under this run with the
+          same command, cluster and resources. For example, a script that resumes from its latest checkpoint picks up where
+          this attempt stopped. Each attempt runs in its own work directory, so point the command at a checkpoint
+          path outside it.
         </Alert>
       )}
 

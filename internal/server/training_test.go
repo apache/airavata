@@ -126,6 +126,30 @@ func TestTrainingRunRetrySubmitsANewProcess(t *testing.T) {
 	if rec := h.do(http.MethodPost, runPath+"/retry", tokenAlice, nil); rec.Code != http.StatusConflict {
 		t.Errorf("retry of a running run: status = %d, want 409", rec.Code)
 	}
+	if rec := h.do(http.MethodPost, runPath+"/continue", tokenAlice, nil); rec.Code != http.StatusConflict {
+		t.Errorf("continue of a running run: status = %d, want 409", rec.Code)
+	}
+
+	// Once it completes, the run continues with a third process; a completed run is not
+	// retried.
+	completed, later := procmodel.ProcessStatusTypeCompleted, now+1
+	if err := h.db.Create(&procmodel.ProcessStatus{ProcessID: &secondID, Status: &completed, Timestamp: &later}).Error; err != nil {
+		t.Fatalf("record completed: %v", err)
+	}
+	done := h.mustDo(http.MethodGet, runPath, tokenAlice, nil, http.StatusOK)
+	if done["continuable"] != true || done["retryable"] != false {
+		t.Errorf("completed run: continuable %v, retryable %v, want true, false", done["continuable"], done["retryable"])
+	}
+	if rec := h.do(http.MethodPost, runPath+"/retry", tokenAlice, nil); rec.Code != http.StatusConflict {
+		t.Errorf("retry of a completed run: status = %d, want 409", rec.Code)
+	}
+	if rec := h.do(http.MethodPost, runPath+"/continue", tokenBob, nil); rec.Code != http.StatusForbidden {
+		t.Errorf("continue by another user: status = %d, want 403", rec.Code)
+	}
+	continued := h.mustDo(http.MethodPost, runPath+"/continue", tokenAlice, nil, http.StatusAccepted)
+	if attempts := continued["attempts"].([]any); len(attempts) != 3 || attempts[2].(map[string]any)["processId"] == secondID {
+		t.Errorf("after continue, attempts = %v, want a third, new process", attempts)
+	}
 }
 
 // A deployment of some other template is not a training deployment.
