@@ -159,8 +159,10 @@ func (s *Service) Update(ctx context.Context, id string, req *UpdateRequest) (*R
 // cloned from it: the same deployment, cluster config, work root, resources and command.
 // Owner only. A cancelled attempt stays cancelled; the retry is a new process, which the
 // cancellation of the old one does not touch.
-func (s *Service) Retry(ctx context.Context, id string) (*Response, error) {
-	return s.resubmit(ctx, id, "retry", procmodel.ProcessStatusTypeFailed, procmodel.ProcessStatusTypeCancelled)
+//
+// changes, when given, override what is cloned: see ResubmitRequest.
+func (s *Service) Retry(ctx context.Context, id string, changes *ResubmitRequest) (*Response, error) {
+	return s.resubmit(ctx, id, "retry", changes, procmodel.ProcessStatusTypeFailed, procmodel.ProcessStatusTypeCancelled)
 }
 
 // retryableStatuses are the states of a latest attempt that Retry accepts.
@@ -171,9 +173,9 @@ var retryableStatuses = map[string]bool{
 
 // Continue submits a new attempt of a run whose latest attempt completed, cloned from
 // it as Retry does: the next leg of a training that checkpoints and resumes, or another
-// pass over the same command. Owner only.
-func (s *Service) Continue(ctx context.Context, id string) (*Response, error) {
-	return s.resubmit(ctx, id, "continue", procmodel.ProcessStatusTypeCompleted)
+// pass over the same command. Owner only. changes override what is cloned, as for Retry.
+func (s *Service) Continue(ctx context.Context, id string, changes *ResubmitRequest) (*Response, error) {
+	return s.resubmit(ctx, id, "continue", changes, procmodel.ProcessStatusTypeCompleted)
 }
 
 // Cancel cancels a run's latest attempt: the process cancellation stops its workflows
@@ -209,9 +211,12 @@ func (s *Service) Cancel(ctx context.Context, id string) (*Response, error) {
 	return s.Get(ctx, id)
 }
 
-// resubmit submits attempt n+1 of a run, cloned from attempt n, provided attempt n
-// ended in one of want. verb names the operation in errors and logs.
-func (s *Service) resubmit(ctx context.Context, id string, verb string, want ...procmodel.ProcessStatusType) (*Response, error) {
+// resubmit submits attempt n+1 of a run, cloned from attempt n with changes applied,
+// provided attempt n ended in one of want. verb names the operation in errors and logs.
+func (s *Service) resubmit(ctx context.Context, id string, verb string, changes *ResubmitRequest, want ...procmodel.ProcessStatusType) (*Response, error) {
+	if changes == nil {
+		changes = &ResubmitRequest{}
+	}
 	principal, err := auth.RequireAuthenticated(ctx)
 	if err != nil {
 		return nil, err
@@ -251,18 +256,42 @@ func (s *Service) resubmit(ctx context.Context, id string, verb string, want ...
 	if err != nil {
 		return nil, err
 	}
-	configID := bp.SlurmClusterConfigID
+	configID, baseWorkDir, jobConfig := bp.SlurmClusterConfigID, bp.BaseWorkDir, configRequest(bp.BatchJobConfig)
+	if changes.SlurmClusterConfigID != nil {
+		configID = strings.TrimSpace(*changes.SlurmClusterConfigID)
+	}
+	if changes.BaseWorkDir != nil {
+		if dir := strings.TrimSpace(*changes.BaseWorkDir); dir != "" {
+			baseWorkDir = &dir
+		} else {
+			baseWorkDir = nil
+		}
+	}
+	if changes.BatchJobConfig != nil {
+		jobConfig = changes.BatchJobConfig
+	}
+	command := run.RunCommand
+	if changes.RunCommand != nil {
+		command = *changes.RunCommand
+	}
 	// Output mappings are not carried over: a tracked output was swapped for the data
 	// product it registered when the previous attempt launched, and a second attempt
 	// collecting into that product would overwrite it.
 	if err := s.submit(ctx, run, last.Attempt+1, &processdto.BatchProcessRequest{
 		DeploymentID:         *bp.DeploymentID,
 		SlurmClusterConfigID: &configID,
-		BaseWorkDir:          bp.BaseWorkDir,
-		BatchJobConfig:       configRequest(bp.BatchJobConfig),
-		InputMappings:        []processdto.InputMapping{runCommandMapping(runCommandInput, run.RunCommand)},
+		BaseWorkDir:          baseWorkDir,
+		BatchJobConfig:       jobConfig,
+		InputMappings:        []processdto.InputMapping{runCommandMapping(runCommandInput, command)},
 	}); err != nil {
 		return nil, err
+	}
+	// The run's command is what later attempts submit, so a changed one is kept, once
+	// the process carrying it exists.
+	if command != run.RunCommand {
+		if err := s.runs.UpdateRunCommand(ctx, id, command); err != nil {
+			return nil, err
+		}
 	}
 	slog.Info("Resubmitted training run", "trainingRunId", id, "operation", verb, "attempt", last.Attempt+1)
 	return s.Get(ctx, id)

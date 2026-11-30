@@ -1,7 +1,10 @@
 package training
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -63,14 +66,44 @@ func (h *Controller) update(w http.ResponseWriter, r *http.Request) {
 }
 
 // retry answers 202, as the process launch does: the new attempt is submitted, and
-// running it is later work.
+// running it is later work. Its body, which may be empty, holds changes from the
+// previous attempt.
 func (h *Controller) retry(w http.ResponseWriter, r *http.Request) {
-	respond(w, r, http.StatusAccepted)(h.svc.Retry(r.Context(), r.PathValue("trainingRunId")))
+	changes, err := bindResubmit(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	respond(w, r, http.StatusAccepted)(h.svc.Retry(r.Context(), r.PathValue("trainingRunId"), changes))
 }
 
 // continueRun answers 202, as retry does.
 func (h *Controller) continueRun(w http.ResponseWriter, r *http.Request) {
-	respond(w, r, http.StatusAccepted)(h.svc.Continue(r.Context(), r.PathValue("trainingRunId")))
+	changes, err := bindResubmit(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	respond(w, r, http.StatusAccepted)(h.svc.Continue(r.Context(), r.PathValue("trainingRunId"), changes))
+}
+
+// bindResubmit reads a retry's or continue's changes. No body asks for none, so a
+// plain POST clones the previous attempt as it was.
+func bindResubmit(r *http.Request) (*ResubmitRequest, error) {
+	var req ResubmitRequest
+	if r.Body == nil {
+		return &req, nil
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if errors.Is(err, io.EOF) {
+			return &req, nil
+		}
+		return nil, httpx.BadRequest("Malformed JSON request body")
+	}
+	if fields := req.Validate(); len(fields) > 0 {
+		return nil, httpx.Invalid(fields)
+	}
+	return &req, nil
 }
 
 // cancel answers 202, as the process cancel does: no new work starts from now on, and

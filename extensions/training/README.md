@@ -37,6 +37,23 @@ The deployment's default resources become the starting values on the submit form
 | `PATCH /api/v1/training-runs/{id}` | `{"runCommand": "..."}` replaces the run's command; owner only. Attempts already submitted keep theirs; the next retry or continue submits the new one |
 | `POST /api/v1/training-runs/{id}/retry` | submit attempt n+1; owner only, latest attempt must be `FAILED` or `CANCELLED` |
 | `POST /api/v1/training-runs/{id}/continue` | submit attempt n+1; owner only, latest attempt must be `COMPLETED` |
+
+Retry and continue clone the latest attempt. An optional body changes what is cloned.
+Each field is optional, and a field that is left out or `null` keeps the previous value:
+
+```json
+{
+  "slurmClusterConfigId": "...",
+  "baseWorkDir": "/scratch/jdoe/runs",
+  "batchJobConfig": { "wallTimeMinutes": 240, "allocation": "...", "nodes": 1, "gpusPerNode": 8 },
+  "runCommand": "..."
+}
+```
+
+A blank `baseWorkDir` falls back to the cluster config's work root. `batchJobConfig`
+replaces all the resources. A changed `runCommand` also becomes the run's command. In the
+dashboard, **Retry** and **Continue** ask whether to run with the same configuration or
+open a form to change it.
 | `POST /api/v1/training-runs/{id}/cancel` | cancel the latest attempt's process (stops its workflows and `scancel`s its job); owner only, refused once it is `COMPLETED` or `CANCELLED` |
 | `GET /api/v1/training-runs/{id}/logs/{stdout\|stderr}` | a chunk of an attempt's `stdout.txt` / `stderr.txt`, read from its working directory over SSH; `?attempt=n` (latest by default), `?offset=` (the tail without it), `?limit=` bytes (64 KiB default, 1 MiB max). Follow a running job by reading from `nextOffset` while `live` is true. Owner or `process:manage_any`; `409` before the attempt has a job |
 | `GET /api/v1/training-runs/{id}/logs/{stdout\|stderr}/download` | the whole file, streamed as a `text/plain` attachment |

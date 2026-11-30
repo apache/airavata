@@ -45,6 +45,36 @@ func (r *UpdateRequest) Validate() []httpx.FieldError {
 	return c.Fields()
 }
 
+// ResubmitRequest is what a retry or continue changes from the attempt it clones. Every
+// field is optional, and an absent body or field keeps the previous attempt's value.
+type ResubmitRequest struct {
+	// SlurmClusterConfigID is the login the new attempt runs as. It must be on the
+	// deployment's cluster, as at creation.
+	SlurmClusterConfigID *string `json:"slurmClusterConfigId"`
+	// BaseWorkDir replaces the work root; a blank one falls back to the cluster
+	// config's.
+	BaseWorkDir *string `json:"baseWorkDir"`
+	// BatchJobConfig replaces the resources as a whole.
+	BatchJobConfig *applicationdto.BatchJobConfigRequest `json:"batchJobConfig"`
+	// RunCommand becomes the run's command, as an edit of the run would.
+	RunCommand *string `json:"runCommand"`
+}
+
+// Validate implements httpx.Validator.
+func (r *ResubmitRequest) Validate() []httpx.FieldError {
+	var c httpx.Constraints
+	if r.SlurmClusterConfigID != nil {
+		c.NotBlank("slurmClusterConfigId", "Slurm cluster config id cannot be blank", *r.SlurmClusterConfigID)
+	}
+	if r.RunCommand != nil {
+		c.NotBlank("runCommand", "Run command cannot be blank", strings.TrimSpace(*r.RunCommand))
+	}
+	if r.BatchJobConfig != nil {
+		c.Nested("batchJobConfig", r.BatchJobConfig)
+	}
+	return c.Fields()
+}
+
 // TemplateResponse names the template training runs are deployments of.
 type TemplateResponse struct {
 	TemplateID string `json:"templateId"`
