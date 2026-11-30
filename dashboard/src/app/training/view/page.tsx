@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { GpuTelemetry } from "@/components/GpuTelemetry";
 import { JobLogs } from "@/components/JobLogs";
+import { type ResubmitAction, TrainingResubmitDialog } from "@/components/TrainingResubmit";
 import { Alert, Card, ConfirmButton, formatTime, Id, PageHead, StatusBadge, Table } from "@/components/ui";
 import { api, errorText } from "@/lib/api";
 import { useResource } from "@/lib/hooks";
@@ -149,7 +150,9 @@ function TrainingRunView() {
   );
   // The attempt whose job is shown; the latest unless one was picked.
   const [picked, setPicked] = useState<number | null>(null);
-  const [busy, setBusy] = useState<"retry" | "continue" | null>(null);
+  // The retry or continue being asked about: the dialog offers the previous attempt's
+  // configuration or a changed one.
+  const [resubmitting, setResubmitting] = useState<ResubmitAction | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   if (!id) return <Alert>No training run id given.</Alert>;
@@ -158,21 +161,13 @@ function TrainingRunView() {
   const shown: TrainingAttempt | undefined = r?.attempts.find((a) => a.attempt === picked) ?? latest;
   const shownLatest = shown?.attempt === latest?.attempt;
 
-  // Both submit the next attempt as a new process cloned from the latest: retry after a
-  // failure, continue after a completion.
-  const resubmit = async (action: "retry" | "continue") => {
-    setBusy(action);
-    setError(null);
-    try {
-      await api.post(`/api/v1/training-runs/${id}/${action}`);
-      setPicked(null);
-      setLive(true);
-      await run.reload();
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setBusy(null);
-    }
+  // Both submit the next attempt as a new process cloned from the latest, changed or not:
+  // retry after a failure, continue after a completion. Once the dialog has submitted it,
+  // show the new attempt.
+  const resubmitted = async () => {
+    setPicked(null);
+    setLive(true);
+    await run.reload();
   };
   const next = (latest?.attempt ?? 0) + 1;
 
@@ -229,21 +224,19 @@ function TrainingRunView() {
         {r?.retryable && (
           <button
             className="primary"
-            disabled={!!busy}
-            title="Submit a new process with the same command, cluster and resources"
-            onClick={() => void resubmit("retry")}
+            title="Submit a new process, with the same configuration or a changed one"
+            onClick={() => setResubmitting("retry")}
           >
-            {busy === "retry" ? "Resubmitting…" : `Retry as attempt ${next}`}
+            {`Retry as attempt ${next}…`}
           </button>
         )}
         {r?.continuable && (
           <button
             className="primary"
-            disabled={!!busy}
-            title="Submit another process under this run with the same command, cluster and resources"
-            onClick={() => void resubmit("continue")}
+            title="Submit another process under this run, with the same configuration or a changed one"
+            onClick={() => setResubmitting("continue")}
           >
-            {busy === "continue" ? "Submitting…" : `Continue as attempt ${next}`}
+            {`Continue as attempt ${next}…`}
           </button>
         )}
         {r?.cancellable && latest && (
@@ -257,6 +250,14 @@ function TrainingRunView() {
         )}
       </PageHead>
       <Alert>{run.error || error}</Alert>
+      {r && resubmitting && (
+        <TrainingResubmitDialog
+          run={r}
+          action={resubmitting}
+          onClose={() => setResubmitting(null)}
+          onDone={resubmitted}
+        />
+      )}
 
       {r?.retryable && latest?.status === "FAILED" && (
         <Alert>
@@ -284,8 +285,8 @@ function TrainingRunView() {
 
       {r?.continuable && latest && (
         <Alert kind="info">
-          <strong>Attempt {latest.attempt} completed.</strong> Continue to submit attempt {next} under this run with the
-          same command, cluster and resources. For example, a script that resumes from its latest checkpoint picks up where
+          <strong>Attempt {latest.attempt} completed.</strong> Continue to submit attempt {next} under this run, with the
+          same command, cluster and resources or changed ones. For example, a script that resumes from its latest checkpoint picks up where
           this attempt stopped. Each attempt runs in its own work directory, so point the command at a checkpoint
           path outside it.
         </Alert>

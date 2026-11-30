@@ -39,6 +39,16 @@ export interface TrainingRun {
   attempts: TrainingAttempt[];
 }
 
+// What a retry or continue changes from the attempt it clones; an absent or null field
+// keeps the previous attempt's value. A blank baseWorkDir falls back to the cluster
+// config's work root.
+export interface TrainingResubmit {
+  slurmClusterConfigId?: string | null;
+  baseWorkDir?: string | null;
+  batchJobConfig?: BatchJobConfig | null;
+  runCommand?: string | null;
+}
+
 export interface TrainingRunCreate {
   name: string;
   runCommand: string;

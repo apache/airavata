@@ -191,6 +191,46 @@ func TestTrainingRunEditCommand(t *testing.T) {
 	}
 }
 
+// A retry may change the resources, work root and command of the attempt it clones;
+// what it leaves out is cloned as before.
+func TestTrainingRunRetryWithChanges(t *testing.T) {
+	h := newHarness(t)
+	deploymentID, configID := h.seedTrainingDeployment()
+	run := h.mustDo(http.MethodPost, "/api/v1/training-runs", tokenAlice, trainingBody(deploymentID, configID), http.StatusCreated)
+	runPath := "/api/v1/training-runs/" + run["trainingRunId"].(string)
+	first := run["attempts"].([]any)[0].(map[string]any)["processId"].(string)
+	if run["status"] != string(procmodel.ProcessStatusTypeFailed) {
+		h.mustDo(http.MethodPost, "/api/v1/processes/"+first+"/statuses", tokenAdmin,
+			map[string]any{"status": "FAILED", "log": "OOM"}, http.StatusCreated)
+	}
+
+	if rec := h.do(http.MethodPost, runPath+"/retry", tokenAlice, map[string]any{"runCommand": " "}); rec.Code != http.StatusBadRequest {
+		t.Errorf("retry with a blank command: status = %d, want 400", rec.Code)
+	}
+	changed := "python train.py --batch-size 8"
+	retried := h.mustDo(http.MethodPost, runPath+"/retry", tokenAlice, map[string]any{
+		"baseWorkDir":    "/scratch/jdoe/runs",
+		"runCommand":     changed,
+		"batchJobConfig": map[string]any{"wallTimeMinutes": 240, "allocation": "ALLOC2", "nodes": 1, "gpusPerNode": 8},
+	}, http.StatusAccepted)
+	if retried["runCommand"] != changed || retried["nodes"] != float64(1) || retried["gpusPerNode"] != float64(8) {
+		t.Errorf("after retry with changes: command %v, topology %v×%v", retried["runCommand"], retried["nodes"], retried["gpusPerNode"])
+	}
+	second := retried["attempts"].([]any)[1].(map[string]any)
+	if second["runCommand"] != changed {
+		t.Errorf("attempt 2 runCommand = %v, want %q", second["runCommand"], changed)
+	}
+	clone := h.mustDo(http.MethodGet, "/api/v1/processes/"+second["processId"].(string), tokenAlice, nil, http.StatusOK)
+	bp := clone["batchProcess"].(map[string]any)
+	cfg := bp["batchJobConfig"].(map[string]any)
+	if cfg["allocation"] != "ALLOC2" || cfg["wallTimeMinutes"] != float64(240) {
+		t.Errorf("attempt 2 resources = %v, want the changed ones", cfg)
+	}
+	if bp["baseWorkDir"] != "/scratch/jdoe/runs" || bp["slurmClusterConfigId"] != configID {
+		t.Errorf("attempt 2 work root %v, config %v; want the changed root and the same config", bp["baseWorkDir"], bp["slurmClusterConfigId"])
+	}
+}
+
 // A deployment of some other template is not a training deployment.
 func TestTrainingRunRequiresATrainingDeployment(t *testing.T) {
 	h := newHarness(t)
