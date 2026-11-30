@@ -21,6 +21,7 @@ func (h *Controller) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/training-runs", h.create)
 	mux.HandleFunc("GET /api/v1/training-runs/{trainingRunId}", h.get)
 	mux.HandleFunc("POST /api/v1/training-runs/{trainingRunId}/retry", h.retry)
+	mux.HandleFunc("POST /api/v1/training-runs/{trainingRunId}/continue", h.continueRun)
 	mux.HandleFunc("GET /api/v1/training-runs/{trainingRunId}/gpu-metrics", h.metrics)
 }
 
@@ -50,6 +51,11 @@ func (h *Controller) get(w http.ResponseWriter, r *http.Request) {
 // running it is later work.
 func (h *Controller) retry(w http.ResponseWriter, r *http.Request) {
 	respond(w, r, http.StatusAccepted)(h.svc.Retry(r.Context(), r.PathValue("trainingRunId")))
+}
+
+// continueRun answers 202, as retry does.
+func (h *Controller) continueRun(w http.ResponseWriter, r *http.Request) {
+	respond(w, r, http.StatusAccepted)(h.svc.Continue(r.Context(), r.PathValue("trainingRunId")))
 }
 
 // metrics reads ?attempt=n, or the latest attempt without it.

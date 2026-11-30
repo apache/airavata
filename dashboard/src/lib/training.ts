@@ -22,6 +22,8 @@ export interface TrainingRun {
   createdAt: number;
   status: ProcessStatusType | null;
   retryable: boolean;
+  // The latest attempt completed, so another may be submitted under the same run.
+  continuable: boolean;
   deploymentId: string | null;
   slurmClusterConfigId: string | null;
   baseWorkDir: string | null;

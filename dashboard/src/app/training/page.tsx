@@ -53,7 +53,7 @@ export default function TrainingRunsPage() {
               cell: (r) => (
                 <div className="row" style={{ justifyContent: "flex-end" }}>
                   <Link href={`/training/view/?id=${r.trainingRunId}`} className={`btn small${r.retryable ? " primary" : ""}`}>
-                    {r.retryable ? "Review & retry" : "Monitor"}
+                    {r.retryable ? "Review & retry" : r.continuable ? "Review & continue" : "Monitor"}
                   </Link>
                 </div>
               ),

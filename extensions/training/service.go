@@ -124,10 +124,24 @@ func (s *Service) Create(ctx context.Context, req *CreateRequest) (*Response, er
 // Retry submits a new attempt of a run whose latest attempt failed, cloned from it:
 // the same deployment, cluster config, work root, resources and command. Owner only.
 func (s *Service) Retry(ctx context.Context, id string) (*Response, error) {
+	return s.resubmit(ctx, id, procmodel.ProcessStatusTypeFailed, "retry")
+}
+
+// Continue submits a new attempt of a run whose latest attempt completed, cloned from
+// it as Retry does: the next leg of a training that checkpoints and resumes, or another
+// pass over the same command. Owner only.
+func (s *Service) Continue(ctx context.Context, id string) (*Response, error) {
+	return s.resubmit(ctx, id, procmodel.ProcessStatusTypeCompleted, "continue")
+}
+
+// resubmit submits attempt n+1 of a run, cloned from attempt n, provided attempt n
+// ended as want. verb names the operation in errors and logs.
+func (s *Service) resubmit(ctx context.Context, id string, want procmodel.ProcessStatusType, verb string) (*Response, error) {
 	principal, err := auth.RequireAuthenticated(ctx)
 	if err != nil {
 		return nil, err
 	}
+	// One lock for both operations: they race over the same next attempt number.
 	lock, _ := s.retrying.LoadOrStore(id, &sync.Mutex{})
 	lock.(*sync.Mutex).Lock()
 	defer lock.(*sync.Mutex).Unlock()
@@ -137,34 +151,34 @@ func (s *Service) Retry(ctx context.Context, id string) (*Response, error) {
 		return nil, common.NotFoundAs(err, "Training run %s not found", id)
 	}
 	if !run.OwnedBy(principal.Name) {
-		return nil, httpx.Forbidden("Only the owner of training run %s can retry it", id)
+		return nil, httpx.Forbidden("Only the owner of training run %s can %s it", id, verb)
 	}
 	if len(run.Attempts) == 0 {
-		return nil, httpx.Conflict("Training run %s has no attempt to retry", id)
+		return nil, httpx.Conflict("Training run %s has no attempt to %s", id, verb)
 	}
 	last := run.Attempts[len(run.Attempts)-1]
 	status, err := s.latestStatus(ctx, last.ProcessID)
 	if err != nil {
 		return nil, err
 	}
-	if status == nil || status.Status == nil || *status.Status != procmodel.ProcessStatusTypeFailed {
-		return nil, httpx.Conflict("Training run %s can only be retried once its latest attempt has failed", id)
+	if status == nil || status.Status == nil || *status.Status != want {
+		return nil, httpx.Conflict("Training run %s can only %s once its latest attempt is %s", id, verb, want)
 	}
-	failed, err := s.processes.FindByID(ctx, last.ProcessID)
+	previous, err := s.processes.FindByID(ctx, last.ProcessID)
 	if err != nil {
 		return nil, common.NotFoundAs(err, "Process %s of training run %s not found", last.ProcessID, id)
 	}
-	if failed.BatchProcess == nil || failed.BatchProcess.DeploymentID == nil || failed.BatchProcess.BatchJobConfig == nil {
+	if previous.BatchProcess == nil || previous.BatchProcess.DeploymentID == nil || previous.BatchProcess.BatchJobConfig == nil {
 		return nil, httpx.Conflict("Process %s of training run %s carries no batch job to clone", last.ProcessID, id)
 	}
-	bp := failed.BatchProcess
+	bp := previous.BatchProcess
 	runCommandInput, err := s.runCommandInput(ctx, *bp.DeploymentID)
 	if err != nil {
 		return nil, err
 	}
 	configID := bp.SlurmClusterConfigID
 	// Output mappings are not carried over: a tracked output was swapped for the data
-	// product it registered when the failed attempt launched, and a second attempt
+	// product it registered when the previous attempt launched, and a second attempt
 	// collecting into that product would overwrite it.
 	if err := s.submit(ctx, run, last.Attempt+1, &processdto.BatchProcessRequest{
 		DeploymentID:         *bp.DeploymentID,
@@ -175,7 +189,7 @@ func (s *Service) Retry(ctx context.Context, id string) (*Response, error) {
 	}); err != nil {
 		return nil, err
 	}
-	slog.Info("Retried training run", "trainingRunId", id, "attempt", last.Attempt+1)
+	slog.Info("Resubmitted training run", "trainingRunId", id, "operation", verb, "attempt", last.Attempt+1)
 	return s.Get(ctx, id)
 }
 
@@ -379,6 +393,7 @@ func (s *Service) render(ctx context.Context, run *runmodel.TrainingRun) (*Respo
 	if n := len(out.Attempts); n > 0 {
 		out.Status = out.Attempts[n-1].Status
 		out.Retryable = out.Status != nil && *out.Status == string(procmodel.ProcessStatusTypeFailed)
+		out.Continuable = out.Status != nil && *out.Status == string(procmodel.ProcessStatusTypeCompleted)
 	}
 	return out, nil
 }
