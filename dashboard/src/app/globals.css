@@ -1757,26 +1757,45 @@ pre.run-command-view {
   color: var(--text);
 }
 
+/* Every node side by side in one strip that scrolls sideways, each node's GPUs in a row
+   under its hostname, so a job reads left to right in rank order. */
+.gpu-nodes {
+  display: flex;
+  gap: 16px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  padding-bottom: 8px;
+}
 .gpu-node {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+.gpu-node + .gpu-node {
+  padding-left: 16px;
+  border-left: 1px solid var(--border);
 }
 .gpu-node-head {
   display: flex;
   align-items: baseline;
   gap: 10px;
+  white-space: nowrap;
 }
+/* A node's GPUs in a row; the strip around the nodes does the scrolling. */
 .gpu-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  display: flex;
   gap: 10px;
 }
 .gpu-card {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  flex: 0 0 240px;
   min-width: 0;
+  scroll-snap-align: start;
   padding: 12px 14px;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -1877,7 +1896,7 @@ dl.gpu-facts dd {
 }
 
 @media (max-width: 600px) {
-  .gpu-grid {
-    grid-template-columns: 1fr;
+  .gpu-card {
+    flex-basis: 78vw;
   }
 }
