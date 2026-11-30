@@ -152,6 +152,45 @@ func TestTrainingRunRetrySubmitsANewProcess(t *testing.T) {
 	}
 }
 
+// Editing a run's command changes what the next attempt submits; the attempts already
+// submitted keep the command they ran.
+func TestTrainingRunEditCommand(t *testing.T) {
+	h := newHarness(t)
+	deploymentID, configID := h.seedTrainingDeployment()
+	run := h.mustDo(http.MethodPost, "/api/v1/training-runs", tokenAlice, trainingBody(deploymentID, configID), http.StatusCreated)
+	runPath := "/api/v1/training-runs/" + run["trainingRunId"].(string)
+	first := run["attempts"].([]any)[0].(map[string]any)
+	original := "torchrun --nproc_per_node=4 train.py \\\n  --epochs 3"
+	if first["runCommand"] != original {
+		t.Errorf("attempt 1 runCommand = %v, want the submitted command", first["runCommand"])
+	}
+
+	edited := "torchrun --nproc_per_node=4 train.py --epochs 5 --resume"
+	if rec := h.do(http.MethodPatch, runPath, tokenBob, map[string]any{"runCommand": edited}); rec.Code != http.StatusForbidden {
+		t.Errorf("edit by another user: status = %d, want 403", rec.Code)
+	}
+	if rec := h.do(http.MethodPatch, runPath, tokenAlice, map[string]any{"runCommand": "  "}); rec.Code != http.StatusBadRequest {
+		t.Errorf("blank command: status = %d, want 400", rec.Code)
+	}
+	got := h.mustDo(http.MethodPatch, runPath, tokenAlice, map[string]any{"runCommand": edited}, http.StatusOK)
+	if got["runCommand"] != edited {
+		t.Errorf("runCommand after edit = %v", got["runCommand"])
+	}
+	if a := got["attempts"].([]any)[0].(map[string]any); a["runCommand"] != original {
+		t.Errorf("attempt 1 runCommand after edit = %v, want unchanged", a["runCommand"])
+	}
+
+	if got["status"] != string(procmodel.ProcessStatusTypeFailed) {
+		h.mustDo(http.MethodPost, "/api/v1/processes/"+first["processId"].(string)+"/statuses", tokenAdmin,
+			map[string]any{"status": "FAILED", "log": "OOM"}, http.StatusCreated)
+	}
+	retried := h.mustDo(http.MethodPost, runPath+"/retry", tokenAlice, nil, http.StatusAccepted)
+	second := retried["attempts"].([]any)[1].(map[string]any)
+	if second["runCommand"] != edited {
+		t.Errorf("attempt 2 runCommand = %v, want the edited command", second["runCommand"])
+	}
+}
+
 // A deployment of some other template is not a training deployment.
 func TestTrainingRunRequiresATrainingDeployment(t *testing.T) {
 	h := newHarness(t)

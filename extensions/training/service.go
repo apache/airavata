@@ -127,6 +127,34 @@ func (s *Service) Create(ctx context.Context, req *CreateRequest) (*Response, er
 	return s.Get(ctx, run.ID)
 }
 
+// Update replaces a run's command. Attempts already submitted keep theirs, since a
+// process's inputs are fixed once it exists; the next retry or continue submits the new
+// one. Owner only, as resubmitting is.
+func (s *Service) Update(ctx context.Context, id string, req *UpdateRequest) (*Response, error) {
+	principal, err := auth.RequireAuthenticated(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// The resubmit lock, so a retry under way submits either the old command or the new
+	// one, never a run read before the edit landed.
+	lock, _ := s.retrying.LoadOrStore(id, &sync.Mutex{})
+	lock.(*sync.Mutex).Lock()
+	defer lock.(*sync.Mutex).Unlock()
+
+	run, err := s.runs.FindByID(ctx, id)
+	if err != nil {
+		return nil, common.NotFoundAs(err, "Training run %s not found", id)
+	}
+	if !run.OwnedBy(principal.Name) {
+		return nil, httpx.Forbidden("Only the owner of training run %s can edit it", id)
+	}
+	if err := s.runs.UpdateRunCommand(ctx, id, req.RunCommand); err != nil {
+		return nil, err
+	}
+	slog.Info("Edited training run command", "trainingRunId", id)
+	return s.Get(ctx, id)
+}
+
 // Retry submits a new attempt of a run whose latest attempt failed or was cancelled,
 // cloned from it: the same deployment, cluster config, work root, resources and command.
 // Owner only. A cancelled attempt stays cancelled; the retry is a new process, which the
@@ -431,6 +459,7 @@ func (s *Service) render(ctx context.Context, run *runmodel.TrainingRun) (*Respo
 				scheduler := string(bp.BatchJobStatuses[n-1].Status)
 				attempt.SchedulerStatus = &scheduler
 			}
+			attempt.RunCommand = mappedCommand(bp.InputMappings)
 			if i == len(run.Attempts)-1 {
 				out.DeploymentID = bp.DeploymentID
 				configID := bp.SlurmClusterConfigID
@@ -489,6 +518,23 @@ func runCommandMapping(input *appmodel.TemplateInput, command string) processdto
 	raw, _ := json.Marshal(map[string]string{"value": command})
 	value := string(raw)
 	return processdto.InputMapping{TemplateInputID: input.ID, Value: &value}
+}
+
+// mappedCommand reads the command back out of a training process's inputs. A training
+// process has the one input, the run command, so the single scalar mapping is it.
+func mappedCommand(mappings []*procmodel.TemplateInputMapping) *string {
+	for _, m := range mappings {
+		if m == nil || m.Value == nil {
+			continue
+		}
+		var doc struct {
+			Value *string `json:"value"`
+		}
+		if json.Unmarshal([]byte(*m.Value), &doc) == nil && doc.Value != nil {
+			return doc.Value
+		}
+	}
+	return nil
 }
 
 // configRequest copies a stored resource request back into the form a new process
