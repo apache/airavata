@@ -29,7 +29,6 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/storages/", label: "Storages", icon: "database" },
       { href: "/data/", label: "Data products", icon: "file" },
       { href: "/groups/", label: "Groups", icon: "users" },
-      { href: "/notebooks/", label: "Notebooks", icon: "notebook" },
     ],
   },
   {
@@ -45,6 +44,12 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/applications/", label: "Applications", icon: "app" },
       { href: "/processes/", label: "Processes", icon: "activity" },
+    ],
+  },
+  {
+    heading: "Extensions",
+    items: [
+      { href: "/notebooks/", label: "Notebooks", icon: "notebook" },
       { href: "/training/", label: "Model training", icon: "gpu" },
     ],
   },
