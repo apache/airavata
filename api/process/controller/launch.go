@@ -45,6 +45,19 @@ func NewLaunchController(svc *service.LaunchService) *LaunchController {
 func (h *LaunchController) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/processes/{processId}/launch", h.launch)
 	mux.HandleFunc("POST /api/v1/processes/{processId}/retry", h.retry)
+	mux.HandleFunc("POST /api/v1/processes/{processId}/cancel", h.cancel)
+}
+
+// cancel answers 202: the cancellation is recorded here and no new work starts from
+// now on, but stopping the batch job on the cluster is the cancellation workflow's later
+// work. The body is the process as it now stands, with cancelRequestedAt set.
+func (h *LaunchController) cancel(w http.ResponseWriter, r *http.Request) {
+	proc, err := h.svc.CancelProcess(r.Context(), r.PathValue("processId"))
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusAccepted, proc)
 }
 
 // launch answers 202 rather than 200: the tasks are recorded here, and carrying them

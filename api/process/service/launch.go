@@ -22,6 +22,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"time"
@@ -132,6 +133,9 @@ func (s *LaunchService) LaunchProcess(ctx context.Context, processID string) (*d
 	if err := s.requireOwnership(ctx, proc); err != nil {
 		return nil, err
 	}
+	if err := requireNotCancelled(proc); err != nil {
+		return nil, err
+	}
 	if err := s.requireNotLaunched(ctx, proc.ProcessID); err != nil {
 		return nil, err
 	}
@@ -152,13 +156,27 @@ func (s *LaunchService) LaunchProcess(ctx context.Context, processID string) (*d
 // requireOwnership allows the run's owner and platform admins. A process with no owner
 // belongs to nobody, so it must not match the empty principal name.
 func (s *LaunchService) requireOwnership(ctx context.Context, proc *dto.Response) error {
+	return requireOwnershipTo(ctx, proc, "launch")
+}
+
+// requireOwnershipTo is requireOwnership for an action named in the refusal.
+func requireOwnershipTo(ctx context.Context, proc *dto.Response, action string) error {
 	principal, err := auth.RequireAuthenticated(ctx)
 	if err != nil {
 		return err
 	}
 	owned := proc.UserID != nil && *proc.UserID == principal.Name
 	if !owned && !principal.Can(permission.ProcessManageAny) {
-		return httpx.Forbidden("Access denied: you may only launch your own processes")
+		return httpx.Forbidden("Access denied: you may only %s your own processes", action)
+	}
+	return nil
+}
+
+// requireNotCancelled reports a conflict for a process whose cancellation was requested:
+// such a process starts no new work, whether by launch or by retry.
+func requireNotCancelled(proc *dto.Response) error {
+	if proc.CancelRequestedAt != nil {
+		return httpx.Conflict("Process %s has been cancelled", proc.ProcessID)
 	}
 	return nil
 }
@@ -280,6 +298,9 @@ func (s *LaunchService) launchBatchProcess(ctx context.Context, process *dto.Res
 	slog.Info("Created tasks for process. Now launching those", "processId", process.ProcessID)
 	workflowId, err := s.executionEngine.LaunchBatchJobSubmission(ctx, process.ProcessID)
 
+	if errors.Is(err, orchestration.ErrProcessCancelled) {
+		return httpx.Conflict("Process %s was cancelled while it was being launched", process.ProcessID)
+	}
 	if err != nil {
 		slog.Error("Failed to launch batch job submission", "processId", process.ProcessID, "error", err)
 		return err

@@ -25,6 +25,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/cschleiden/go-workflows/workflow"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -47,7 +48,7 @@ func newTracker(t *testing.T) (*execution.TaskTracker, *processrepo.TaskStatusRe
 		t.Fatalf("automigrate: %v", err)
 	}
 	statuses := processrepo.NewTaskStatusRepository(gdb)
-	return execution.NewTaskTracker(statuses), statuses, gdb
+	return execution.NewTaskTracker(statuses, processrepo.NewProcessRepository(gdb)), statuses, gdb
 }
 
 func statusesOf(t *testing.T, repo *processrepo.TaskStatusRepository, taskID string) []model.TaskStatusType {
@@ -195,5 +196,35 @@ func TestTrackSkipsCompletedTask(t *testing.T) {
 	}
 	if !ran {
 		t.Error("a failed task was skipped")
+	}
+}
+
+func TestTrackRefusesTaskOfCancelledProcess(t *testing.T) {
+	tracker, repo, gdb := newTracker(t)
+	proc := &model.Process{}
+	if err := gdb.Create(proc).Error; err != nil {
+		t.Fatalf("create process: %v", err)
+	}
+	if _, err := processrepo.NewProcessRepository(gdb).RequestCancel(context.Background(), proc.ID, 1); err != nil {
+		t.Fatalf("request cancel: %v", err)
+	}
+
+	ran := false
+	_, err := tracker.Track(context.Background(), proc.ID, "task-1", model.TaskTypeDataStaging, nil,
+		func() (*execution.Context, error) { ran = true; return nil, nil })
+	// The error is wrapped as a permanent workflow error, which carries the message but
+	// not the sentinel itself.
+	if err == nil || err.Error() != execution.ErrProcessCancelled.Error() {
+		t.Fatalf("track error = %v, want ErrProcessCancelled", err)
+	}
+	if workflow.CanRetry(err) {
+		t.Error("refusal is retryable, want permanent so the activity is not retried")
+	}
+	if ran {
+		t.Error("task ran although its process was cancelled")
+	}
+	got := statusesOf(t, repo, "task-1")
+	if len(got) != 1 || got[0] != model.TaskStatusTypeCanceled {
+		t.Errorf("statuses = %v, want [CANCELED]", got)
 	}
 }

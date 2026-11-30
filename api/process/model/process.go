@@ -112,6 +112,12 @@ type Process struct {
 	// ProcessWorkflow.AfterCreate.
 	LastWorkflowID *string `gorm:"column:last_workflow_id;type:varchar(36);index" json:"lastWorkflowId,omitempty"`
 
+	// When cancellation of this process was first requested, in milliseconds since the
+	// epoch, or nil if it never was. Once set it is never cleared: it is the flag every
+	// step of the run checks before doing more work, so it lives on the process row
+	// rather than in the status history, where a later status could bury it.
+	CancelRequestedAt *int64 `gorm:"column:cancel_requested_at" json:"cancelRequestedAt,omitempty"`
+
 	// BatchProcess is present exactly when ProcessType is BATCH_JOB. It is owned by
 	// the process, not shared with it: deleting the process deletes it too.
 	BatchProcess *BatchJobProcess `gorm:"foreignKey:ProcessID;references:ID;constraint:OnDelete:CASCADE,OnUpdate:CASCADE" json:"batchProcess,omitempty"`
@@ -199,7 +205,14 @@ const (
 	ProcessStatusTypeRunning   ProcessStatusType = "RUNNING"
 	ProcessStatusTypeCompleted ProcessStatusType = "COMPLETED"
 	ProcessStatusTypeFailed    ProcessStatusType = "FAILED"
+	// Cancellation was requested and is being carried out: no new work starts, and the
+	// running workflows and batch job are being stopped.
+	ProcessStatusTypeCancelling ProcessStatusType = "CANCELLING"
+	ProcessStatusTypeCancelled  ProcessStatusType = "CANCELLED"
 )
+
+// CancelRequested reports whether cancellation of this process has been requested.
+func (p *Process) CancelRequested() bool { return p.CancelRequestedAt != nil }
 
 type ProcessStatus struct {
 	ID string `gorm:"column:process_status_id;primaryKey;type:varchar(36)" json:"processStatusId"`
@@ -239,6 +252,9 @@ const (
 	ProcessWorkflowTypeBatchJobSubmission ProcessWorkflowType = "BATCH_JOB_SUBMISSION"
 	ProcessWorkflowTypeJobMonitoring      ProcessWorkflowType = "JOB_MONITORING"
 	ProcessWorkflowTypeJobCompletion      ProcessWorkflowType = "BATCH_JOB_COMPLETION"
+	// Stops the batch job of a process whose cancellation was requested. It is the one
+	// workflow that may still start once a process is cancelling.
+	ProcessWorkflowTypeBatchJobCancellation ProcessWorkflowType = "BATCH_JOB_CANCELLATION"
 )
 
 type ProcessWorkflowStatusType string
@@ -247,6 +263,8 @@ const (
 	ProcessWorkflowStatusTypeRunning   ProcessWorkflowStatusType = "RUNNING"
 	ProcessWorkflowStatusTypeSucceeded ProcessWorkflowStatusType = "SUCCEEDED"
 	ProcessWorkflowStatusTypeFailed    ProcessWorkflowStatusType = "FAILED"
+	// The workflow was stopped because its process was cancelled.
+	ProcessWorkflowStatusTypeCancelled ProcessWorkflowStatusType = "CANCELLED"
 )
 
 // ProcessWorkflow records one workflow run started on behalf of a process — the job
@@ -261,7 +279,11 @@ type ProcessWorkflow struct {
 	WorkflowID   string               `gorm:"column:workflow_id;type:varchar(36)" json:"workflowId"`
 	WorkflowType *ProcessWorkflowType `gorm:"column:workflow_type;type:varchar(255)" json:"workflowType,omitempty"`
 
-	// Where the run stands: RUNNING once started, then SUCCEEDED or FAILED.
+	// The workflow engine's id for this execution of the instance. The engine needs it,
+	// alongside the instance id, to cancel the workflow.
+	ExecutionID *string `gorm:"column:execution_id;type:varchar(36)" json:"executionId,omitempty"`
+
+	// Where the run stands: RUNNING once started, then SUCCEEDED, FAILED or CANCELLED.
 	Status *ProcessWorkflowStatusType `gorm:"column:status;type:varchar(255)" json:"status,omitempty"`
 
 	// The time the workflow was recorded, in milliseconds since the epoch.

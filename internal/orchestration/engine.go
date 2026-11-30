@@ -53,11 +53,12 @@ import (
 // ExecutionEngine runs the workflows that carry out a process, and starts them when a
 // process is launched or the scheduler reports its job has finished.
 type ExecutionEngine struct {
-	workflows     *workflows.Workflows
-	orchestrator  *worker.WorkflowOrchestrator
-	processes     *processrepo.ProcessRepository
-	batchStatus   *processrepo.BatchJobStatusRepository
-	processStatus *processrepo.StatusRepository
+	workflows        *workflows.Workflows
+	orchestrator     *worker.WorkflowOrchestrator
+	processes        *processrepo.ProcessRepository
+	batchStatus      *processrepo.BatchJobStatusRepository
+	processStatus    *processrepo.StatusRepository
+	processWorkflows *processrepo.WorkflowRepository
 }
 
 // NewExecutionEngine returns the workflow set scheduling acts.
@@ -86,7 +87,7 @@ func NewExecutionEngine(dataStagingTasks *processrepo.DataStagingTaskRepository,
 		orchestrator = worker.NewWorkflowOrchestrator(workflowBackend, nil)
 	}
 
-	tracker := execution.NewTaskTracker(taskStatus)
+	tracker := execution.NewTaskTracker(taskStatus, processes)
 
 	return &ExecutionEngine{
 		workflows: workflows.New(
@@ -94,12 +95,13 @@ func NewExecutionEngine(dataStagingTasks *processrepo.DataStagingTaskRepository,
 			batch.New(processes, jobSubmissionTasks, slurmClusterConfigs, batchDeployments, templates, batchStatus, sshContext, tracker),
 			monitoring.New(processes, jobMonitoringTasks, tracker),
 			dataStagingTasks, jobSubmissionTasks, jobMonitoringTasks, processStatus,
-			processWorkflows,
+			processWorkflows, processes,
 		),
-		orchestrator:  orchestrator,
-		processes:     processes,
-		batchStatus:   batchStatus,
-		processStatus: processStatus,
+		orchestrator:     orchestrator,
+		processes:        processes,
+		batchStatus:      batchStatus,
+		processStatus:    processStatus,
+		processWorkflows: processWorkflows,
 	}
 }
 
@@ -142,11 +144,14 @@ func (w *ExecutionEngine) HandleBatchJobEmailResponse(ctx context.Context, email
 
 	slog.Info("Found process", "processID", process.ID)
 
-	if process == nil {
-		slog.Error("Processing batch email: Process is nil", "processID", parsed.JobName)
+	if process == nil || process.BatchProcess == nil {
+		slog.Error("Processing batch email: Process has no batch section", "processID", parsed.JobName)
 		return nil
 	}
 
+	// What the scheduler reports is recorded even for a cancelled process — it is how
+	// the run's history shows the job actually stopped — but nothing further is done for
+	// the job: no completion workflow is started and the process status is left alone.
 	err = w.batchStatus.Create(ctx, &model.BatchJobStatus{
 		BatchProcessID: process.BatchProcess.ID,
 		Status:         parsed.Status,
@@ -158,6 +163,12 @@ func (w *ExecutionEngine) HandleBatchJobEmailResponse(ctx context.Context, email
 		return nil
 	}
 
+	if process.CancelRequested() {
+		slog.Info("Process cancellation was requested; taking no further action on its job",
+			"processID", process.ID, "jobID", parsed.JobID, "status", parsed.Status)
+		return nil
+	}
+
 	triggeringStatus := map[model.BatchJobStatusType]struct{}{
 		model.BatchJobStatusFailed: {},
 		model.BatchJobStatusEnded:  {},
@@ -166,22 +177,12 @@ func (w *ExecutionEngine) HandleBatchJobEmailResponse(ctx context.Context, email
 	// Trigger actions for specific batch job statuses (failed or ended)
 	if _, ok := triggeringStatus[parsed.Status]; ok {
 		slog.Info("Triggering action for batch job status", "status", parsed.Status)
-
-		if w.orchestrator == nil {
-			slog.Error("Cannot run batch job completion workflow", "error", ErrNoWorkflowBackend)
+		if workflowID, err := w.LaunchBatchJobCompletion(ctx, process.ID); err != nil {
+			slog.Error("Failed to create workflow instance for batch job completion", "processID", process.ID, "error", err)
 			return nil
+		} else {
+			slog.Info("Launched batch job completion", "processID", process.ID, "workflowId", workflowID)
 		}
-
-		workflowId := uuid.NewString()
-
-		_, err := w.orchestrator.CreateWorkflowInstance(ctx, client.WorkflowInstanceOptions{
-			InstanceID: workflowId,
-		}, w.workflows.HandleBatchJobCompletion, process.ID)
-		if err != nil {
-			slog.Error("Failed to create workflow instance for batch job completion", "error", err)
-			return nil
-		}
-
 	}
 
 	if parsed.Status == model.BatchJobStatusBegin {
@@ -214,25 +215,118 @@ func (w *ExecutionEngine) LaunchBatchJobCompletion(ctx context.Context, processI
 	return workflowID, w.LaunchWorkflow(ctx, workflowID, processID, model.ProcessWorkflowTypeJobCompletion)
 }
 
+// ErrProcessCancelled is returned when a workflow is asked to start for a process whose
+// cancellation was requested.
+var ErrProcessCancelled = execution.ErrProcessCancelled
+
 // LaunchWorkflow starts the workflow of the given type for a process under an instance
 // id the caller chose, so a caller can record the workflow before it starts.
+//
+// The workflow is recorded RUNNING before the instance is created — never after, where
+// it could land on top of a fast workflow's outcome — and the engine's execution id is
+// noted on it afterwards, which is what lets CancelProcess cancel it later. A process
+// whose cancellation was requested starts no workflow but its cancellation.
 func (w *ExecutionEngine) LaunchWorkflow(ctx context.Context, workflowID, processID string,
 	workflowType model.ProcessWorkflowType) error {
 
-	if w.orchestrator == nil {
-		return ErrNoWorkflowBackend
-	}
 	var wf workflow.Workflow
 	switch workflowType {
 	case model.ProcessWorkflowTypeBatchJobSubmission:
 		wf = w.workflows.HandleBatchJobSubmission
 	case model.ProcessWorkflowTypeJobCompletion:
 		wf = w.workflows.HandleBatchJobCompletion
+	case model.ProcessWorkflowTypeBatchJobCancellation:
+		wf = w.workflows.HandleBatchJobCancellation
 	default:
 		return fmt.Errorf("no workflow runs %s", workflowType)
 	}
-	_, err := w.orchestrator.CreateWorkflowInstance(ctx, client.WorkflowInstanceOptions{
+
+	if workflowType != model.ProcessWorkflowTypeBatchJobCancellation {
+		cancelled, err := execution.CancelRequested(ctx, w.processes, processID)
+		if err != nil {
+			return err
+		}
+		if cancelled {
+			slog.Info("Not starting workflow of a cancelled process", "processId", processID, "workflowType", workflowType)
+			return ErrProcessCancelled
+		}
+	}
+
+	if _, err := w.processWorkflows.Record(ctx, processID, workflowID, workflowType,
+		model.ProcessWorkflowStatusTypeRunning); err != nil {
+		return err
+	}
+	instance, err := w.createInstance(ctx, workflowID, wf, processID)
+	if err != nil {
+		if _, recErr := w.processWorkflows.Record(context.WithoutCancel(ctx), processID, workflowID, workflowType,
+			model.ProcessWorkflowStatusTypeFailed); recErr != nil {
+			slog.Error("Failed to record process workflow", "processId", processID, "workflowId", workflowID, "error", recErr)
+		}
+		return err
+	}
+	if err := w.processWorkflows.SetExecutionID(context.WithoutCancel(ctx), processID, workflowID, instance.ExecutionID); err != nil {
+		// The workflow runs regardless; only cancelling it in the engine is lost.
+		slog.Error("Failed to record workflow execution id", "processId", processID, "workflowId", workflowID, "error", err)
+	}
+	return nil
+}
+
+// createInstance creates the workflow instance in the engine, or fails with
+// ErrNoWorkflowBackend when there is no engine to create it in.
+func (w *ExecutionEngine) createInstance(ctx context.Context, workflowID string, wf workflow.Workflow,
+	processID string) (*workflow.Instance, error) {
+
+	if w.orchestrator == nil {
+		return nil, ErrNoWorkflowBackend
+	}
+	return w.orchestrator.CreateWorkflowInstance(ctx, client.WorkflowInstanceOptions{
 		InstanceID: workflowID,
 	}, wf, processID)
-	return err
+}
+
+// CancelProcess stops the work in flight for a process whose cancellation flag has
+// already been set: it cancels every workflow of the process still running in the engine
+// and starts the cancellation workflow, which stops the batch job and marks the process
+// CANCELLED. It returns the id of the cancellation workflow.
+//
+// Cancelling a workflow in the engine stops it from scheduling anything further, but an
+// activity already running finishes; each task checks the cancellation flag before it
+// starts, and the submission task checks it again once sbatch returns, so nothing that
+// finishes late goes on to start more work.
+func (w *ExecutionEngine) CancelProcess(ctx context.Context, processID string) (string, error) {
+	recorded, err := w.processWorkflows.FindByProcessID(ctx, processID)
+	if err != nil {
+		return "", err
+	}
+	for _, pw := range recorded {
+		if pw.Status == nil || *pw.Status != model.ProcessWorkflowStatusTypeRunning {
+			continue
+		}
+		if pw.WorkflowType != nil && *pw.WorkflowType == model.ProcessWorkflowTypeBatchJobCancellation {
+			continue
+		}
+		if w.orchestrator == nil {
+			// Nothing to cancel it in; the cancellation workflow below fails the same way.
+			continue
+		}
+		if pw.ExecutionID == nil || *pw.ExecutionID == "" {
+			// Started before execution ids were recorded. Its tasks still refuse to start
+			// once the flag is set, so it winds down on its own at the next step.
+			slog.Warn("Running workflow has no execution id; leaving it to stop at its next task",
+				"processId", processID, "workflowId", pw.WorkflowID)
+			continue
+		}
+		instance := &workflow.Instance{InstanceID: pw.WorkflowID, ExecutionID: *pw.ExecutionID}
+		if err := w.orchestrator.Client.CancelWorkflowInstance(ctx, instance); err != nil {
+			if errors.Is(err, backend.ErrInstanceNotFound) {
+				continue
+			}
+			slog.Error("Failed to cancel workflow", "processId", processID, "workflowId", pw.WorkflowID, "error", err)
+			return "", err
+		}
+		slog.Info("Cancelled workflow", "processId", processID, "workflowId", pw.WorkflowID)
+	}
+
+	workflowID := uuid.NewString()
+	return workflowID, w.LaunchWorkflow(ctx, workflowID, processID, model.ProcessWorkflowTypeBatchJobCancellation)
 }

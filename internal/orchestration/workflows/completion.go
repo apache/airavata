@@ -25,6 +25,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/cschleiden/go-workflows/workflow"
+
 	model "github.com/apache/airavata/api/process/model"
 	"github.com/apache/airavata/internal/orchestration/execution"
 	internalptr "github.com/apache/airavata/internal/ptr"
@@ -34,6 +36,17 @@ import (
 // complete once its outputs are staged.
 func (a *Workflows) CompleteProcess(ctx context.Context, executionContext *execution.Context, processID string) (*execution.Context, error) {
 	slog.Info("Completing process", "processID", processID)
+
+	// The outputs may have been staged while cancellation was requested; a cancelled
+	// process is left for its cancellation workflow to finish rather than marked complete.
+	cancelled, err := execution.CancelRequested(ctx, a.processes, processID)
+	if err != nil {
+		return nil, err
+	}
+	if cancelled {
+		slog.Info("Not completing a cancelled process", "processID", processID)
+		return nil, workflow.NewPermanentError(execution.ErrProcessCancelled)
+	}
 
 	runningStatus := model.ProcessStatusTypeCompleted
 	if err := a.processStatus.Create(ctx, &model.ProcessStatus{

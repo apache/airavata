@@ -2246,12 +2246,43 @@ paths:
         the job submission, or, once that succeeded, the job completion — and skips
         every task that has already completed, so the run picks up at the step that
         failed. Refused with `409` while a workflow is still running, before the
-        process is launched, or when no workflow's latest run failed. Answers `202`
+        process is launched, when no workflow's latest run failed, or once the process
+        has been cancelled. Answers `202`
         with the process as it now stands.
       operationId: retryProcess
       responses:
         "202":
           description: The retry was accepted; the process is returned as it now stands.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProcessResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  /api/v1/processes/{processId}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/ProcessId"
+    post:
+      tags: [Processes]
+      summary: Cancel a process
+      description: |
+        Owner only. Takes no body. Sets the process's `cancelRequestedAt`, after which
+        nothing new starts for it: launch and retry are refused, no workflow but the
+        cancellation is started, every task checks the flag before it begins, and the
+        job monitor takes no further action on the job. A process never launched is
+        `CANCELLED` at once; otherwise it is `CANCELLING`, its running workflows are
+        cancelled, and a `BATCH_JOB_CANCELLATION` workflow runs `scancel` on the job if
+        it is still queued or running, then marks the process `CANCELLED`. Cancelling a
+        `CANCELLING` process runs the cancellation again. Refused with `409` once the
+        process has `COMPLETED` or been `CANCELLED`. Answers `202` with the process as
+        it now stands.
+      operationId: cancelProcess
+      responses:
+        "202":
+          description: The cancellation was accepted; the process is returned as it now stands.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ProcessResponse" }
@@ -3383,13 +3414,13 @@ components:
       enum: [BATCH_JOB, CLOUD_JOB]
     ProcessStatusType:
       type: string
-      enum: [CREATED, SUBMITTED, RUNNING, COMPLETED, FAILED]
+      enum: [CREATED, SUBMITTED, RUNNING, COMPLETED, FAILED, CANCELLING, CANCELLED]
     ProcessWorkflowType:
       type: string
-      enum: [BATCH_JOB_SUBMISSION, JOB_MONITORING, BATCH_JOB_COMPLETION]
+      enum: [BATCH_JOB_SUBMISSION, JOB_MONITORING, BATCH_JOB_COMPLETION, BATCH_JOB_CANCELLATION]
     ProcessWorkflowStatusType:
       type: string
-      enum: [RUNNING, SUCCEEDED, FAILED]
+      enum: [RUNNING, SUCCEEDED, FAILED, CANCELLED]
     OnFailureAction:
       type: string
       enum: [RETRY, SKIP, EXIT]
@@ -4285,6 +4316,12 @@ components:
           type: [string, "null"]
           format: uuid
           description: The newest recorded workflow's `processWorkflowId`, if any.
+        cancelRequestedAt:
+          type: [integer, "null"]
+          format: int64
+          description: |
+            When cancellation of the process was requested, in milliseconds since the
+            epoch, or null if it never was. Once set, nothing new starts for the process.
         batchProcess:
           oneOf:
             - { $ref: "#/components/schemas/BatchProcessResponse" }

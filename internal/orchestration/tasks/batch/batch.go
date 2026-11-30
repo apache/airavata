@@ -32,6 +32,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cschleiden/go-workflows/workflow"
+
 	applicationmodel "github.com/apache/airavata/api/application/model"
 	applicationrepo "github.com/apache/airavata/api/application/repository"
 	computerepo "github.com/apache/airavata/api/compute/repository"
@@ -50,7 +52,7 @@ type Tasks struct {
 	templates           *applicationrepo.TemplateRepository
 	batchStatus         *processrepo.BatchJobStatusRepository
 	sshContext          *ssh.GlobalSSHContext
-	tracker             *execution.TaskTracker ``
+	tracker             *execution.TaskTracker
 }
 
 // New returns the batch tasks over the given repositories.
@@ -220,6 +222,27 @@ func (a *Tasks) submitBatchJob(ctx context.Context, executionContext *execution.
 		return nil, err
 	}
 
+	// Cancellation may have been requested while sbatch was running, after the
+	// cancellation workflow looked for a job id and found none. The id is recorded above
+	// before this check, so between the two the job is always cancelled by someone: by the
+	// cancellation workflow if it read the id, otherwise here, since the flag was set
+	// before that workflow started.
+	if cancelled, err := execution.CancelRequested(ctx, a.processes, processID); err != nil {
+		slog.Error("Failed to read cancellation of process after submitting batch job", "taskId", taskID, "processId", processID, "error", err)
+	} else if cancelled {
+		slog.Info("Process was cancelled while its job was being submitted; cancelling the job", "taskId", taskID, "processId", processID, "jobId", jobID)
+		if err := a.scancel(ctx, process, jobID); err != nil {
+			slog.Error("Failed to cancel batch job submitted after cancellation was requested", "taskId", taskID, "processId", processID, "jobId", jobID, "error", err)
+		} else if err := a.batchStatus.Create(ctx, &model.BatchJobStatus{
+			BatchProcessID: process.BatchProcess.ID,
+			Status:         model.BatchJobStatusCancelled,
+			UpdatedAt:      time.Now(),
+		}); err != nil {
+			slog.Error("Failed to record cancelled batch job status", "taskId", taskID, "processId", processID, "jobId", jobID, "error", err)
+		}
+		return nil, workflow.NewPermanentError(execution.ErrProcessCancelled)
+	}
+
 	slog.Info("Completed submitting batch job", "taskId", taskID, "processId", processID, "deploymentId", process.BatchProcess.DeploymentID, "JST Id", jst.ID, "jobId", jobID)
 	return executionContext, nil
 }
@@ -269,6 +292,13 @@ func (a *Tasks) slurmScript(ctx context.Context, process *model.Process, globalJ
 	return buildSlurmScript(process, deployment, template, clusterConfig, globalJobConfigs)
 }
 
+// CancelBatchJob stops the scheduler job of a process whose cancellation was requested,
+// then records it CANCELLED. A process that never reached the scheduler, or whose job the
+// scheduler already reported finished, has nothing to stop. taskID names the process's
+// job submission task, which carries the job id.
+//
+// It is deliberately not run through the task tracker: the tracker refuses every task of
+// a cancelled process, and this is the one task that exists for exactly such a process.
 func (a *Tasks) CancelBatchJob(ctx context.Context, executionContext *execution.Context, processID string, taskID string) (*execution.Context, error) {
 	slog.Info("Starting to cancel batch job", "taskId", taskID, "processId", processID)
 	process, err := execution.FindBatchProcess(ctx, a.processes, processID)
@@ -276,11 +306,96 @@ func (a *Tasks) CancelBatchJob(ctx context.Context, executionContext *execution.
 		slog.Error("Failed to retrieve process for cancelling batch job", "taskId", taskID, "processId", processID, "error", err)
 		return nil, err
 	}
-	jst, err := a.jobSubmissionTasks.FindByIDAndProcessID(ctx, taskID, processID)
-	if err != nil {
-		slog.Error("Failed to retrieve job submission task for cancelling batch job", "taskId", taskID, "processId", processID, "error", err)
+
+	jobID := process.BatchProcess.JobID
+	if jobID == nil || strings.TrimSpace(*jobID) == "" {
+		// The submission task records the id there too, and is the first to have it.
+		jst, err := a.jobSubmissionTasks.FindByIDAndProcessID(ctx, taskID, processID)
+		if err != nil {
+			slog.Error("Failed to retrieve job submission task for cancelling batch job", "taskId", taskID, "processId", processID, "error", err)
+			return nil, err
+		}
+		jobID = jst.JobId
+	}
+	if jobID == nil || strings.TrimSpace(*jobID) == "" {
+		slog.Info("Batch job was never submitted; nothing to cancel on the cluster", "taskId", taskID, "processId", processID)
+		return executionContext, nil
+	}
+
+	latest, err := a.batchStatus.FindLatestByBatchProcessID(ctx, process.BatchProcess.ID)
+	if err == nil && jobFinished(latest.Status) {
+		slog.Info("Batch job already finished; nothing to cancel on the cluster", "taskId", taskID,
+			"processId", processID, "jobId", *jobID, "status", latest.Status)
+		return executionContext, nil
+	}
+
+	if err := a.scancel(ctx, process, *jobID); err != nil {
+		slog.Error("Failed to cancel batch job", "taskId", taskID, "processId", processID, "jobId", *jobID, "error", err)
 		return nil, err
 	}
-	slog.Info("Completed cancelling batch job", "taskId", taskID, "processId", processID, "jobId", process.BatchProcess.JobID, "JST Id", jst.ID)
+
+	if err := a.batchStatus.Create(ctx, &model.BatchJobStatus{
+		BatchProcessID: process.BatchProcess.ID,
+		Status:         model.BatchJobStatusCancelled,
+		UpdatedAt:      time.Now(),
+	}); err != nil {
+		slog.Error("Failed to record cancelled batch job status", "taskId", taskID, "processId", processID, "jobId", *jobID, "error", err)
+		return nil, err
+	}
+	slog.Info("Completed cancelling batch job", "taskId", taskID, "processId", processID, "jobId", *jobID)
 	return executionContext, nil
+}
+
+// jobFinished reports whether a scheduler state means the job is no longer queued or
+// running, so there is nothing left on the cluster to cancel.
+func jobFinished(status model.BatchJobStatusType) bool {
+	switch status {
+	case model.BatchJobStatusEnded, model.BatchJobStatusFailed, model.BatchJobStatusTimeLimit,
+		model.BatchJobStatusCancelled, model.BatchJobStatusSubmissionFailed:
+		return true
+	}
+	return false
+}
+
+// scancelGone matches what scancel prints for a job the scheduler no longer holds:
+// one that has finished, or has aged out of its memory. Either way it is not running,
+// which is all a cancellation asks for.
+var scancelGone = regexp.MustCompile(`(?i)already completing or completed|invalid job id`)
+
+// scancel asks the cluster's scheduler to cancel one job, over SSH under the identity
+// the process submitted it with.
+func (a *Tasks) scancel(ctx context.Context, process *model.Process, jobID string) error {
+	clusterConfig, err := a.slurmClusterConfigs.FindByID(ctx, process.BatchProcess.SlurmClusterConfigID)
+	if err != nil {
+		return fmt.Errorf("cluster config %s of process %s could not be read: %w",
+			process.BatchProcess.SlurmClusterConfigID, process.ID, err)
+	}
+	if process.OwnerID == nil || clusterConfig.SSHCredential == nil {
+		return fmt.Errorf("process %s has no owner or credential to cancel its job under", process.ID)
+	}
+	dialConfig := ssh.NewSSHDialConfig(
+		clusterConfig.SlurmCluster.HeadnodeHost,
+		clusterConfig.SlurmCluster.HeadnodePort,
+		clusterConfig.LoginUser,
+		*clusterConfig.SSHCredential,
+		*process.OwnerID,
+	)
+
+	scancelPath := "scancel"
+	if clusterConfig.SlurmCluster.SlurmHome != nil && strings.TrimSpace(*clusterConfig.SlurmCluster.SlurmHome) != "" {
+		scancelPath = path.Join(*clusterConfig.SlurmCluster.SlurmHome, "scancel")
+	}
+	command := ssh.ShellQuote(scancelPath) + " " + ssh.ShellQuote(jobID)
+
+	stdout, stderr, err := ssh.RunSSHCommand(ctx, dialConfig, a.sshContext, command,
+		fmt.Sprintf("ssh scancel %s@%s:%s", clusterConfig.LoginUser, clusterConfig.SlurmCluster.HeadnodeHost, jobID))
+	if err != nil {
+		if scancelGone.MatchString(stderr) || scancelGone.MatchString(stdout) {
+			slog.Info("Scheduler no longer holds the job; treating it as cancelled", "processId", process.ID,
+				"jobId", jobID, "stderr", strings.TrimSpace(stderr))
+			return nil
+		}
+		return err
+	}
+	return nil
 }

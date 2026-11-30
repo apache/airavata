@@ -22,11 +22,13 @@ package service
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 
 	"github.com/google/uuid"
 
 	"github.com/apache/airavata/internal/httpx"
+	"github.com/apache/airavata/internal/orchestration"
 	"github.com/apache/airavata/internal/ptr"
 
 	"github.com/apache/airavata/api/process/dto"
@@ -50,6 +52,9 @@ func (s *LaunchService) RetryProcess(ctx context.Context, processID string) (*dt
 	if err := s.requireOwnership(ctx, proc); err != nil {
 		return nil, err
 	}
+	if err := requireNotCancelled(proc); err != nil {
+		return nil, err
+	}
 
 	recorded, err := s.processWorkflows.FindByProcessID(ctx, processID)
 	if err != nil {
@@ -60,19 +65,13 @@ func (s *LaunchService) RetryProcess(ctx context.Context, processID string) (*dt
 		return nil, err
 	}
 
-	// The new workflow is recorded RUNNING before it starts, so a second retry arriving
-	// meanwhile sees it running and is refused. The workflow records RUNNING again when
-	// it begins, which changes nothing, and then its outcome.
+	// LaunchWorkflow records the new workflow RUNNING before it starts, so a second retry
+	// arriving meanwhile sees it running and is refused.
 	workflowID := uuid.NewString()
-	if _, err := s.processWorkflows.Record(ctx, processID, workflowID, workflowType,
-		procmodel.ProcessWorkflowStatusTypeRunning); err != nil {
-		return nil, err
-	}
 	if err := s.executionEngine.LaunchWorkflow(ctx, workflowID, processID, workflowType); err != nil {
 		slog.Error("Failed to start retried workflow", "processId", processID, "workflowId", workflowID, "error", err)
-		if _, recErr := s.processWorkflows.Record(ctx, processID, workflowID, workflowType,
-			procmodel.ProcessWorkflowStatusTypeFailed); recErr != nil {
-			slog.Error("Failed to record process workflow", "processId", processID, "workflowId", workflowID, "error", recErr)
+		if errors.Is(err, orchestration.ErrProcessCancelled) {
+			return nil, httpx.Conflict("Process %s has been cancelled", processID)
 		}
 		return nil, err
 	}

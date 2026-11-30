@@ -93,6 +93,41 @@ func (r *ProcessRepository) FindByID(ctx context.Context, id string) (*model.Pro
 	return &out, nil
 }
 
+// RequestCancel records that cancellation of a process was requested at ts, unless it
+// already was. It reports whether this call was the one that set the flag, and returns
+// gorm.ErrRecordNotFound if no process has that id.
+func (r *ProcessRepository) RequestCancel(ctx context.Context, id string, ts int64) (bool, error) {
+	res := r.db.WithContext(ctx).Model(&model.Process{}).
+		Where("process_id = ? AND cancel_requested_at IS NULL", id).
+		Update("cancel_requested_at", ts)
+	if res.Error != nil {
+		return false, res.Error
+	}
+	if res.RowsAffected > 0 {
+		return true, nil
+	}
+	var n int64
+	if err := r.db.WithContext(ctx).Model(&model.Process{}).Where("process_id = ?", id).Count(&n).Error; err != nil {
+		return false, err
+	}
+	if n == 0 {
+		return false, gorm.ErrRecordNotFound
+	}
+	return false, nil
+}
+
+// CancelRequested reports whether cancellation of a process has been requested. It reads
+// the one column rather than the whole process, since every step of a run asks it.
+func (r *ProcessRepository) CancelRequested(ctx context.Context, id string) (bool, error) {
+	var p model.Process
+	err := r.db.WithContext(ctx).Select("process_id", "cancel_requested_at").
+		First(&p, "process_id = ?", id).Error
+	if err != nil {
+		return false, err
+	}
+	return p.CancelRequested(), nil
+}
+
 // Save writes the process row alone, leaving its sections to the calls below. Writing
 // them separately is what keeps an update from silently upserting a half-populated
 // association GORM inferred from the struct.

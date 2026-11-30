@@ -25,6 +25,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/cschleiden/go-workflows/workflow"
+
 	model "github.com/apache/airavata/api/process/model"
 	processrepo "github.com/apache/airavata/api/process/repository"
 	internalptr "github.com/apache/airavata/internal/ptr"
@@ -32,12 +34,16 @@ import (
 
 // TaskTracker records the status history of the tasks an activity carries out.
 type TaskTracker struct {
-	statuses *processrepo.TaskStatusRepository
+	statuses  *processrepo.TaskStatusRepository
+	processes *processrepo.ProcessRepository
 }
 
 // NewTaskTracker returns a tracker writing to statuses.
-func NewTaskTracker(statuses *processrepo.TaskStatusRepository) *TaskTracker {
-	return &TaskTracker{statuses: statuses}
+//
+// processes is where the tracker reads whether a process's cancellation was requested;
+// with nil, no task is ever refused for it.
+func NewTaskTracker(statuses *processrepo.TaskStatusRepository, processes *processrepo.ProcessRepository) *TaskTracker {
+	return &TaskTracker{statuses: statuses, processes: processes}
 }
 
 // Track runs one attempt of a task between an EXECUTING status and the status its
@@ -62,6 +68,23 @@ func (t *TaskTracker) Track(ctx context.Context, processID, taskID string, taskT
 	if t.completed(ctx, processID, taskID) {
 		slog.Info("Skipping task that has already completed", "taskId", taskID, "processId", processID, "taskType", taskType)
 		return in, nil
+	}
+
+	// A process whose cancellation was requested starts no further task. The error is
+	// permanent so the activity's retry policy does not run the check again and again.
+	if t.processes != nil {
+		// A flag that cannot be read is logged and the task let through, like a status
+		// that cannot be written: the task reads the same process itself and fails
+		// properly if it is really gone.
+		cancelled, err := CancelRequested(ctx, t.processes, processID)
+		if err != nil {
+			slog.Error("Failed to read cancellation of process", "taskId", taskID, "processId", processID, "error", err)
+		}
+		if cancelled {
+			slog.Info("Not starting task of a cancelled process", "taskId", taskID, "processId", processID, "taskType", taskType)
+			t.Record(ctx, processID, taskID, taskType, model.TaskStatusTypeCanceled, internalptr.To(ErrProcessCancelled.Error()))
+			return in, workflow.NewPermanentError(ErrProcessCancelled)
+		}
 	}
 
 	t.Record(ctx, processID, taskID, taskType, model.TaskStatusTypeExecuting, nil)

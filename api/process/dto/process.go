@@ -196,17 +196,22 @@ type Response struct {
 	LastStatusID   *string            `json:"lastStatusId"`
 	LastWorkflowID *string            `json:"lastWorkflowId"`
 
+	// When cancellation of the process was requested, in milliseconds since the epoch,
+	// or null if it never was.
+	CancelRequestedAt *int64 `json:"cancelRequestedAt"`
+
 	BatchProcess *BatchProcessResponse `json:"batchProcess"`
 }
 
 func ToResponse(p *model.Process) Response {
 	return Response{
-		ProcessID:      p.ID,
-		UserID:         p.OwnerID,
-		ProcessType:    p.ProcessType,
-		LastStatusID:   p.LastStatusID,
-		LastWorkflowID: p.LastWorkflowID,
-		BatchProcess:   ToBatchProcessResponse(p.BatchProcess),
+		ProcessID:         p.ID,
+		UserID:            p.OwnerID,
+		ProcessType:       p.ProcessType,
+		LastStatusID:      p.LastStatusID,
+		LastWorkflowID:    p.LastWorkflowID,
+		CancelRequestedAt: p.CancelRequestedAt,
+		BatchProcess:      ToBatchProcessResponse(p.BatchProcess),
 	}
 }
 

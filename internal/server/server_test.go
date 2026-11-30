@@ -2789,3 +2789,84 @@ func TestRetryingAProcessRunsItsFailedWorkflow(t *testing.T) {
 		t.Errorf("retried workflow status = %v, want FAILED since it could not start here", retried["status"])
 	}
 }
+
+// Cancelling a process that was never launched cancels it at once, and from then on
+// nothing new starts for it: launch and retry are refused, as is a second cancel.
+func TestCancellingAnUnlaunchedProcess(t *testing.T) {
+	h := newHarness(t)
+	processID := h.seedProcess("cancel", tokenAlice)
+	path := "/api/v1/processes/" + processID + "/cancel"
+
+	if rec := h.do(http.MethodPost, path, tokenBob, nil); rec.Code != http.StatusForbidden {
+		t.Errorf("cancel as another user: status = %d, want 403", rec.Code)
+	}
+	if rec := h.do(http.MethodPost, path, "", nil); rec.Code != http.StatusUnauthorized {
+		t.Errorf("cancel anonymously: status = %d, want 401", rec.Code)
+	}
+	if rec := h.do(http.MethodPost, "/api/v1/processes/no-such-process/cancel", tokenAlice, nil); rec.Code != http.StatusNotFound {
+		t.Errorf("cancel unknown process: status = %d, want 404", rec.Code)
+	}
+
+	proc := h.mustDo(http.MethodPost, path, tokenAlice, nil, http.StatusAccepted)
+	if proc["cancelRequestedAt"] == nil {
+		t.Errorf("cancelRequestedAt = nil, want it set: %v", proc)
+	}
+	statuses := h.list("/api/v1/processes/"+processID+"/statuses", tokenAlice)
+	if last := statuses[len(statuses)-1]; last["status"] != "CANCELLED" {
+		t.Errorf("latest status = %v, want CANCELLED", last["status"])
+	}
+
+	for _, action := range []string{"launch", "retry", "cancel"} {
+		if rec := h.do(http.MethodPost, "/api/v1/processes/"+processID+"/"+action, tokenAlice, nil); rec.Code != http.StatusConflict {
+			t.Errorf("%s after cancel: status = %d, want 409", action, rec.Code)
+		}
+	}
+}
+
+// Cancelling a launched process sets the flag and marks it CANCELLING before anything
+// else, so whatever is in flight stops at its next step. Stopping the job is the
+// cancellation workflow's, which this harness has no backend for: it shows up recorded
+// and then failed, and the process stays CANCELLING, so cancelling again is accepted.
+func TestCancellingALaunchedProcess(t *testing.T) {
+	h := newHarness(t)
+	processID := h.seedProcess("cancel-launched", tokenAlice)
+	ctx := context.Background()
+	path := "/api/v1/processes/" + processID + "/cancel"
+
+	if _, err := h.svcs.ProcessStatus.Record(ctx, processID, "SUBMITTED", nil); err != nil {
+		t.Fatalf("record submitted: %v", err)
+	}
+	if _, err := h.svcs.ProcessWorkflow.Record(ctx, processID, "submission-1", "BATCH_JOB_SUBMISSION", "SUCCEEDED"); err != nil {
+		t.Fatalf("record submission: %v", err)
+	}
+
+	if rec := h.do(http.MethodPost, path, tokenAlice, nil); rec.Code != http.StatusInternalServerError {
+		t.Errorf("cancel without a workflow backend: status = %d, want 500", rec.Code)
+	}
+
+	proc := h.mustDo(http.MethodGet, "/api/v1/processes/"+processID, tokenAlice, nil, http.StatusOK)
+	if proc["cancelRequestedAt"] == nil {
+		t.Errorf("cancelRequestedAt = nil, want it set before the job is stopped")
+	}
+	statuses := h.list("/api/v1/processes/"+processID+"/statuses", tokenAlice)
+	if last := statuses[len(statuses)-1]; last["status"] != "CANCELLING" {
+		t.Errorf("latest status = %v, want CANCELLING", last["status"])
+	}
+	workflows := h.list("/api/v1/processes/"+processID+"/workflows", tokenAlice)
+	if len(workflows) != 2 || workflows[1]["workflowType"] != "BATCH_JOB_CANCELLATION" || workflows[1]["status"] != "FAILED" {
+		t.Errorf("workflows = %v, want the submission and a cancellation that could not start", workflows)
+	}
+
+	if rec := h.do(http.MethodPost, "/api/v1/processes/"+processID+"/retry", tokenAlice, nil); rec.Code != http.StatusConflict {
+		t.Errorf("retry while cancelling: status = %d, want 409", rec.Code)
+	}
+
+	// Asking again runs the cancellation again, without a second CANCELLING status.
+	h.do(http.MethodPost, path, tokenAlice, nil)
+	if again := h.list("/api/v1/processes/"+processID+"/statuses", tokenAlice); len(again) != len(statuses) {
+		t.Errorf("statuses after a second cancel = %d, want %d", len(again), len(statuses))
+	}
+	if again := h.list("/api/v1/processes/"+processID+"/workflows", tokenAlice); len(again) != 3 {
+		t.Errorf("workflows after a second cancel = %d, want another cancellation attempt", len(again))
+	}
+}
