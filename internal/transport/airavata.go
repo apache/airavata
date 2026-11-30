@@ -40,7 +40,9 @@ func (t *AiravataTransport) Upload(ctx context.Context, storage storagemodel.Air
 	}
 	defer src.Close()
 
-	dst, err := os.Create(fullPath)
+	// Readable only by the server's own account, as the storage directory is: an
+	// uploaded file may carry secrets, such as a notebook session's link config.
+	dst, err := os.OpenFile(fullPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return fmt.Errorf("creating destination file %s: %w", fullPath, err)
 	}

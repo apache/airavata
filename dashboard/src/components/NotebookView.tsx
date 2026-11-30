@@ -6,14 +6,16 @@ import type { INotebookContent } from "@jupyterlab/nbformat";
 import type { NotebookModel } from "@jupyterlab/notebook";
 import { ServerConnection, ServiceManager } from "@jupyterlab/services";
 import type { Contents } from "@jupyterlab/services";
+import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { API_BASE, api, ApiError, errorText, getToken } from "@/lib/api";
 import { latestStatus, useDeploymentNames, withStatuses } from "@/lib/catalog";
 import { useResource } from "@/lib/hooks";
-import type { JupyterServer, Process } from "@/lib/types";
+import { NOTEBOOK_PROCESS_PARAM, NOTEBOOK_SOURCE_KEY } from "@/lib/notebook";
+import type { JupyterServer, Process, ProcessStatus } from "@/lib/types";
 import { Icon } from "./Icons";
 import { isNotebook, NotebookFiles } from "./NotebookFiles";
-import { Alert } from "./ui";
+import { Alert, ConfirmButton, StatusBadge } from "./ui";
 
 // jupyter-react's lite server registers a service worker at the origin root, which would
 // sit in front of every request to the API server. It only syncs files between the
@@ -26,7 +28,7 @@ PageConfig.Extension.disabled.push("@jupyterlite/server-extension:service-worker
 type Source = { kind: "browser" } | { kind: "process"; processId: string };
 
 // The source chosen last, and the notebook open last in each (per-browser conveniences).
-const SOURCE_KEY = "airavata.notebook.source";
+const SOURCE_KEY = NOTEBOOK_SOURCE_KEY;
 const LAST_OPEN_KEY = "airavata.notebook.open";
 // Whether the files panel is open, and how wide it was dragged to.
 const FILES_OPEN_KEY = "airavata.notebook.files-open";
@@ -106,7 +108,14 @@ function writeStored(key: string, value: string | null) {
   } catch {}
 }
 
+// The process named in the address (a launch navigates here with ?process=), else the
+// source chosen last.
 function readSource(): Source {
+  const fromUrl = new URLSearchParams(window.location.search).get(NOTEBOOK_PROCESS_PARAM);
+  if (fromUrl) {
+    writeStored(SOURCE_KEY, fromUrl);
+    return { kind: "process", processId: fromUrl };
+  }
   const id = readStored(SOURCE_KEY);
   return id ? { kind: "process", processId: id } : { kind: "browser" };
 }
@@ -204,7 +213,7 @@ export default function NotebookView() {
       {source.kind === "browser" ? (
         <BrowserWorkspace key="browser" />
       ) : (
-        <ProcessWorkspace key={source.processId} processId={source.processId} />
+        <ProcessSession key={source.processId} processId={source.processId} />
       )}
     </div>
   );
@@ -263,6 +272,66 @@ function BrowserWorkspace() {
   if (error) return <Alert>The Python kernel did not start: {error}</Alert>;
   if (!serviceManager || !kernel) return <p className="muted">Starting the Python kernel…</p>;
   return <Workspace serviceManager={serviceManager} kernel={kernel} storeKey={LAST_OPEN_KEY} welcome />;
+}
+
+// Statuses a process's job can no longer link from.
+const ENDED = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
+const STATUS_POLL_MS = 10_000;
+
+// ProcessSession is a process's notebook session: where its job stands, a way to stop
+// it, and its Jupyter Server while the job can still link. A job that has ended shows
+// why rather than waiting on a link that will not come.
+function ProcessSession({ processId }: { processId: string }) {
+  const statuses = useResource(
+    () => api.get<ProcessStatus[]>(`/api/v1/processes/${processId}/statuses`),
+    [processId],
+    STATUS_POLL_MS,
+  );
+  const [stopError, setStopError] = useState<string | null>(null);
+  const latest = statuses.data?.length ? statuses.data[statuses.data.length - 1] : null;
+  const status = latest?.status ?? null;
+  const ended = ENDED.has(status ?? "");
+
+  const stop = async () => {
+    setStopError(null);
+    try {
+      await api.post(`/api/v1/processes/${processId}/cancel`);
+      await statuses.reload();
+    } catch (e) {
+      setStopError(errorText(e));
+    }
+  };
+
+  return (
+    <>
+      <div className="nb-session">
+        <span className="small muted">Process</span>
+        <Link href={`/processes/view/?id=${processId}`} className="small">
+          {processId.slice(0, 8)}
+        </Link>
+        {status && <StatusBadge status={status} />}
+        {status && !ended && (
+          // While CANCELLING this asks again, which reruns a cancellation that failed.
+          <ConfirmButton
+            confirmText={status === "CANCELLING" ? "Stop again?" : "Stop this session?"}
+            onConfirm={() => stop()}
+          >
+            {status === "CANCELLING" ? "Stop again" : "Stop session"}
+          </ConfirmButton>
+        )}
+      </div>
+      <Alert>{stopError}</Alert>
+      {ended ? (
+        <Alert kind={status === "COMPLETED" ? "info" : "warn"}>
+          This session&apos;s job has {status === "COMPLETED" ? "finished" : status === "CANCELLED" ? "been stopped" : "failed"}
+          {latest?.log ? `: ${latest.log}` : "."} Launch another to keep working; files it saved stay in its work
+          directory on the cluster.
+        </Alert>
+      ) : (
+        <ProcessWorkspace processId={processId} />
+      )}
+    </>
+  );
 }
 
 // ProcessWorkspace opens the Jupyter Server of a process's job once its Linkspan has

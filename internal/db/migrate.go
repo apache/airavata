@@ -141,8 +141,12 @@ func AutoMigrate(gdb *gorm.DB) error {
 	if err := seedRolePermissions(gdb); err != nil {
 		return err
 	}
-	// The same template the 0022 migration inserts, for databases AutoMigrate builds.
-	return trainingmodel.SeedTemplate(gdb)
+	// The same templates the 0022 and 0024 migrations insert, for databases AutoMigrate
+	// builds.
+	if err := trainingmodel.SeedTemplate(gdb); err != nil {
+		return err
+	}
+	return linkspan.SeedNotebookTemplate(gdb)
 }
 
 // seedRolePermissions gives a fresh schema the default grants, the way migration

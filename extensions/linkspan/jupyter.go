@@ -4,13 +4,15 @@ import (
 	"context"
 	"crypto/subtle"
 	"net/url"
+	"sort"
 	"strconv"
-
-	"github.com/apache/airavata/internal/auth"
-	"github.com/apache/airavata/internal/httpx"
+	"strings"
 	"time"
 
+	"github.com/apache/airavata/internal/auth"
 	"github.com/apache/airavata/internal/common"
+	"github.com/apache/airavata/internal/httpx"
+	"github.com/apache/airavata/internal/ssh"
 )
 
 type JupyterServerResponse struct {
@@ -80,6 +82,22 @@ func (i *JupyterLinkConfig) Env() map[string]string {
 		"LINKSPAN_LINK_TOKEN": i.LinkToken,
 		"JUPYTER_TOKEN":       i.JupyterToken,
 	}
+}
+
+// EnvFile renders Env as a shell file of exports, sorted by name, for a job to source.
+func (i *JupyterLinkConfig) EnvFile() string {
+	env := i.Env()
+	names := make([]string, 0, len(env))
+	for name := range env {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	b.WriteString("# Written by Airavata for this job's Linkspan. Do not share.\n")
+	for _, name := range names {
+		b.WriteString("export " + name + "=" + ssh.ShellQuote(env[name]) + "\n")
+	}
+	return b.String()
 }
 
 // Issue mints the link and Jupyter tokens for a submission of the process, replacing
