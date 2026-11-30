@@ -252,20 +252,30 @@ func intializeScpSession(ctx context.Context, dialConfig SSHDialConfig, sshConte
 // worse off than before. The streams are returned as the command wrote them, trailing
 // newline included; a caller parsing them should trim.
 func RunSSHCommand(ctx context.Context, dialConfig SSHDialConfig, sshContext *GlobalSSHContext, command, target string) (string, string, error) {
+	var stdout bytes.Buffer
+	stderr, err := StreamSSHCommand(ctx, dialConfig, sshContext, command, target, &stdout)
+	return stdout.String(), stderr, err
+}
+
+// StreamSSHCommand runs one command on the host, copying what it writes to stdout into
+// w as it arrives rather than holding it in memory — for output too large to buffer,
+// such as a whole job log handed straight to an HTTP response. What went to stderr is
+// returned, and folded into the error as RunSSHCommand does.
+func StreamSSHCommand(ctx context.Context, dialConfig SSHDialConfig, sshContext *GlobalSSHContext, command, target string, w io.Writer) (string, error) {
 	client, err := dialSSH(ctx, dialConfig, sshContext)
 	if err != nil {
-		return "", "", fmt.Errorf("%s: %w", target, err)
+		return "", fmt.Errorf("%s: %w", target, err)
 	}
 	defer client.Close()
 
 	session, err := client.NewSession()
 	if err != nil {
-		return "", "", fmt.Errorf("%s: opening session: %w", target, err)
+		return "", fmt.Errorf("%s: opening session: %w", target, err)
 	}
 	defer session.Close()
 
-	var stdout, stderr bytes.Buffer
-	session.Stdout = &stdout
+	var stderr bytes.Buffer
+	session.Stdout = w
 	session.Stderr = &stderr
 
 	done := make(chan struct{})
@@ -280,14 +290,14 @@ func RunSSHCommand(ctx context.Context, dialConfig SSHDialConfig, sshContext *Gl
 
 	if err := session.Run(command); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return stdout.String(), stderr.String(), fmt.Errorf("%s: %w", target, ctxErr)
+			return stderr.String(), fmt.Errorf("%s: %w", target, ctxErr)
 		}
 		if remote := strings.TrimSpace(stderr.String()); remote != "" {
-			return stdout.String(), stderr.String(), fmt.Errorf("%s: %w (remote: %s)", target, err, remote)
+			return stderr.String(), fmt.Errorf("%s: %w (remote: %s)", target, err, remote)
 		}
-		return stdout.String(), stderr.String(), fmt.Errorf("%s: %w", target, err)
+		return stderr.String(), fmt.Errorf("%s: %w", target, err)
 	}
-	return stdout.String(), stderr.String(), nil
+	return stderr.String(), nil
 }
 
 func (t *scpTransfer) close() {

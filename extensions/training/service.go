@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -44,6 +47,7 @@ type Service struct {
 	status      *processsvc.StatusService
 	launch      *processsvc.LaunchService
 	metrics     MetricsSource
+	logs        LogSource
 	templateID  string
 
 	// retrying holds a lock per run, so two retries of one failure arriving together
@@ -63,6 +67,7 @@ func NewService(
 	status *processsvc.StatusService,
 	launch *processsvc.LaunchService,
 	metrics MetricsSource,
+	logs LogSource,
 	templateID string,
 ) *Service {
 	if strings.TrimSpace(templateID) == "" {
@@ -71,7 +76,7 @@ func NewService(
 	return &Service{
 		runs: runs, processes: processes, statuses: statuses, deployments: deployments,
 		templates: templates, process: process, status: status, launch: launch,
-		metrics: metrics, templateID: templateID,
+		metrics: metrics, logs: logs, templateID: templateID,
 	}
 }
 
@@ -319,20 +324,9 @@ func (s *Service) Metrics(ctx context.Context, id string, attempt int32) (*Metri
 	if err != nil {
 		return nil, err
 	}
-	if len(run.Attempts) == 0 {
-		return nil, httpx.NotFound("Training run %s has no attempts", id)
-	}
-	target := run.Attempts[len(run.Attempts)-1]
-	if attempt > 0 {
-		found := false
-		for _, a := range run.Attempts {
-			if a.Attempt == attempt {
-				target, found = a, true
-			}
-		}
-		if !found {
-			return nil, httpx.NotFound("Training run %s has no attempt %d", id, attempt)
-		}
+	target, err := attemptOf(run, attempt)
+	if err != nil {
+		return nil, err
 	}
 	now := time.Now()
 	out := &MetricsResponse{
@@ -370,6 +364,22 @@ func (s *Service) Metrics(ctx context.Context, id string, attempt int32) (*Metri
 	}
 	out.Live, out.Nodes = true, sampled
 	return out, nil
+}
+
+// attemptOf returns attempt n of a run, or its latest when n is 0.
+func attemptOf(run *runmodel.TrainingRun, n int32) (runmodel.TrainingRunAttempt, error) {
+	if len(run.Attempts) == 0 {
+		return runmodel.TrainingRunAttempt{}, httpx.NotFound("Training run %s has no attempts", run.ID)
+	}
+	if n <= 0 {
+		return run.Attempts[len(run.Attempts)-1], nil
+	}
+	for _, a := range run.Attempts {
+		if a.Attempt == n {
+			return a, nil
+		}
+	}
+	return runmodel.TrainingRunAttempt{}, httpx.NotFound("Training run %s has no attempt %d", run.ID, n)
 }
 
 func (s *Service) readable(ctx context.Context, id string) (*runmodel.TrainingRun, error) {
@@ -507,4 +517,96 @@ func configRequest(c *appmodel.BatchJobConfig) *applicationdto.BatchJobConfigReq
 		Partition:       c.Partition,
 		QOS:             c.QOS,
 	}
+}
+
+// Logs reads a chunk of an attempt's stdout or stderr from its cluster: the latest
+// attempt's when attempt is 0, from offset, or its last limit bytes when offset is
+// negative. Its owner or a holder of process:manage_any, as reading the run is.
+//
+// A caller following a running job reads from nextOffset each time; live says whether
+// there may be more to come.
+func (s *Service) Logs(ctx context.Context, id string, attempt int32, stream LogStream, offset, limit int64) (*LogResponse, error) {
+	target, proc, err := s.logTarget(ctx, id, attempt, stream)
+	if err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
+		limit = DefaultLogChunk
+	}
+	limit = min(limit, MaxLogChunk)
+	chunk, err := s.logs.Read(ctx, LogTarget{Process: proc, Stream: stream}, offset, limit)
+	if err != nil {
+		return nil, logError(err, id, target.Attempt)
+	}
+	live, err := s.attemptLive(ctx, proc.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &LogResponse{
+		TrainingRunID: id, Attempt: target.Attempt, ProcessID: proc.ID, Stream: stream,
+		Path: chunk.Path, Exists: chunk.Exists, Size: chunk.Size,
+		Offset: chunk.Offset, NextOffset: chunk.NextOffset, Data: chunk.Data, Live: live,
+	}, nil
+}
+
+// LogDownload resolves an attempt's log for download and returns its file name and a
+// function that copies the whole file to w. The resolution happens up front so a
+// missing run or a job never submitted is answered with a proper status before any of
+// the file is written.
+func (s *Service) LogDownload(ctx context.Context, id string, attempt int32, stream LogStream) (string, func(w io.Writer) error, error) {
+	target, proc, err := s.logTarget(ctx, id, attempt, stream)
+	if err != nil {
+		return "", nil, err
+	}
+	logTarget := LogTarget{Process: proc, Stream: stream}
+	if _, err := s.logs.Path(ctx, logTarget); err != nil {
+		return "", nil, logError(err, id, target.Attempt)
+	}
+	name := fmt.Sprintf("training-%s-attempt-%d-%s", id, target.Attempt, stream.FileName())
+	return name, func(w io.Writer) error { return s.logs.Copy(ctx, logTarget, w) }, nil
+}
+
+func (s *Service) logTarget(ctx context.Context, id string, attempt int32, stream LogStream) (runmodel.TrainingRunAttempt, *procmodel.Process, error) {
+	run, err := s.readable(ctx, id)
+	if err != nil {
+		return runmodel.TrainingRunAttempt{}, nil, err
+	}
+	target, err := attemptOf(run, attempt)
+	if err != nil {
+		return runmodel.TrainingRunAttempt{}, nil, err
+	}
+	proc, err := s.processes.FindByID(ctx, target.ProcessID)
+	if err != nil {
+		return runmodel.TrainingRunAttempt{}, nil, common.NotFoundAs(err, "Process %s of training run %s not found", target.ProcessID, id)
+	}
+	// Slurm creates the files only once it has the job, so an attempt that never got a
+	// job id has nothing to read, and no reason to open a connection to find that out.
+	if proc.BatchProcess == nil || proc.BatchProcess.JobID == nil || *proc.BatchProcess.JobID == "" {
+		return runmodel.TrainingRunAttempt{}, nil, httpx.Conflict("Attempt %d of training run %s has no job yet, so it has no %s", target.Attempt, id, stream.FileName())
+	}
+	return target, proc, nil
+}
+
+// attemptLive says whether an attempt's job may still write to its logs: it has not
+// reached a final status.
+func (s *Service) attemptLive(ctx context.Context, processID string) (bool, error) {
+	latest, err := s.latestStatus(ctx, processID)
+	if err != nil || latest == nil || latest.Status == nil {
+		return latest != nil, err
+	}
+	switch *latest.Status {
+	case procmodel.ProcessStatusTypeCompleted, procmodel.ProcessStatusTypeFailed, procmodel.ProcessStatusTypeCancelled:
+		return false, nil
+	}
+	return true, nil
+}
+
+func logError(err error, id string, attempt int32) error {
+	if errors.Is(err, ErrNoLogs) {
+		return httpx.Conflict("Attempt %d of training run %s has no logs: %v", attempt, id, err)
+	}
+	// Anything else is the cluster failing to answer: the head node unreachable, the
+	// login refused.
+	return &httpx.Error{Status: http.StatusBadGateway,
+		Message: fmt.Sprintf("Reading the logs of attempt %d of training run %s failed", attempt, id), Err: err}
 }

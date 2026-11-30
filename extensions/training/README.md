@@ -35,6 +35,8 @@ The deployment's default resources become the starting values on the submit form
 | `POST /api/v1/training-runs/{id}/retry` | submit attempt n+1; owner only, latest attempt must be `FAILED` or `CANCELLED` |
 | `POST /api/v1/training-runs/{id}/continue` | submit attempt n+1; owner only, latest attempt must be `COMPLETED` |
 | `POST /api/v1/training-runs/{id}/cancel` | cancel the latest attempt's process (stops its workflows and `scancel`s its job); owner only, refused once it is `COMPLETED` or `CANCELLED` |
+| `GET /api/v1/training-runs/{id}/logs/{stdout\|stderr}` | a chunk of an attempt's `stdout.txt` / `stderr.txt`, read from its working directory over SSH; `?attempt=n` (latest by default), `?offset=` (the tail without it), `?limit=` bytes (64 KiB default, 1 MiB max). Follow a running job by reading from `nextOffset` while `live` is true. Owner or `process:manage_any`; `409` before the attempt has a job |
+| `GET /api/v1/training-runs/{id}/logs/{stdout\|stderr}/download` | the whole file, streamed as a `text/plain` attachment |
 | `GET /api/v1/training-runs/{id}/gpu-metrics[?attempt=n]` | DCGM readings per GPU while the job runs |
 
 If an attempt fails to launch, it is recorded as `FAILED` with the error as its log, so

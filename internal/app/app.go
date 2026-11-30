@@ -280,7 +280,8 @@ func NewServices(cfg config.Config, db *gorm.DB, repos *Repositories, workflowBa
 	// GPU telemetry is mocked until jobs export DCGM; a source reading dcgm-exporter
 	// replaces MockMetrics here.
 	trainingSvc := training.NewService(repos.TrainingRuns, processes, statuses, deployments, templates,
-		processSvs, statusSvc, launchSvc, training.MockMetrics{}, cfg.TrainingTemplateID)
+		processSvs, statusSvc, launchSvc, training.MockMetrics{},
+		training.NewSSHLogSource(clusterConfigs, submissionTasks, sshContext), cfg.TrainingTemplateID)
 
 	return &Services{
 		Config: cfg,

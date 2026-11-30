@@ -182,6 +182,24 @@ export const api = {
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   },
 
+  // Opens a text file in a new tab, fetched with the bearer token as download is. The
+  // tab is opened before the fetch, while the click still counts as a user gesture, so
+  // a popup blocker lets it through.
+  async openInTab(path: string) {
+    const tab = window.open("", "_blank");
+    try {
+      const res = await raw("GET", path);
+      const blob = new Blob([await res.arrayBuffer()], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      if (tab) tab.location.href = url;
+      else window.open(url, "_blank");
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (e) {
+      tab?.close();
+      throw e;
+    }
+  },
+
   async upload<T>(path: string, file: File): Promise<T> {
     const form = new FormData();
     form.append("file", file);

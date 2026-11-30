@@ -1,6 +1,8 @@
 package training
 
 import (
+	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 
@@ -24,6 +26,8 @@ func (h *Controller) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/training-runs/{trainingRunId}/continue", h.continueRun)
 	mux.HandleFunc("POST /api/v1/training-runs/{trainingRunId}/cancel", h.cancel)
 	mux.HandleFunc("GET /api/v1/training-runs/{trainingRunId}/gpu-metrics", h.metrics)
+	mux.HandleFunc("GET /api/v1/training-runs/{trainingRunId}/logs/{stream}", h.logs)
+	mux.HandleFunc("GET /api/v1/training-runs/{trainingRunId}/logs/{stream}/download", h.downloadLog)
 }
 
 func (h *Controller) template(w http.ResponseWriter, r *http.Request) {
@@ -76,6 +80,65 @@ func (h *Controller) metrics(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	respond(w, r, http.StatusOK)(h.svc.Metrics(r.Context(), r.PathValue("trainingRunId"), int32(attempt)))
+}
+
+// logs reads ?attempt=n (the latest without it), ?offset=o (the tail without it) and
+// ?limit=bytes.
+func (h *Controller) logs(w http.ResponseWriter, r *http.Request) {
+	stream, attempt, err := logParams(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	offset, limit := int64(-1), int64(0)
+	for name, dst := range map[string]*int64{"offset": &offset, "limit": &limit} {
+		if raw := r.URL.Query().Get(name); raw != "" {
+			v, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || v < 0 {
+				httpx.WriteError(w, r, httpx.BadRequest("%s must be a non-negative integer", name))
+				return
+			}
+			*dst = v
+		}
+	}
+	respond(w, r, http.StatusOK)(h.svc.Logs(r.Context(), r.PathValue("trainingRunId"), attempt, stream, offset, limit))
+}
+
+// downloadLog streams the whole log as a text attachment. Once the first byte is
+// written the status is fixed, so a connection that fails part way through ends the
+// body early rather than turning into an error response.
+func (h *Controller) downloadLog(w http.ResponseWriter, r *http.Request) {
+	stream, attempt, err := logParams(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	name, copyTo, err := h.svc.LogDownload(r.Context(), r.PathValue("trainingRunId"), attempt, stream)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
+	w.Header().Set("Cache-Control", "no-store")
+	if err := copyTo(w); err != nil {
+		slog.Error("Failed to stream training log", "trainingRunId", r.PathValue("trainingRunId"), "stream", stream, "error", err)
+	}
+}
+
+func logParams(r *http.Request) (LogStream, int32, error) {
+	stream, ok := ParseLogStream(r.PathValue("stream"))
+	if !ok {
+		return "", 0, httpx.NotFound("No log %q: the logs are stdout and stderr", r.PathValue("stream"))
+	}
+	var attempt int64
+	if raw := r.URL.Query().Get("attempt"); raw != "" {
+		var err error
+		if attempt, err = strconv.ParseInt(raw, 10, 32); err != nil || attempt < 1 {
+			return "", 0, httpx.BadRequest("attempt must be a positive integer")
+		}
+	}
+	return stream, int32(attempt), nil
 }
 
 // respond writes a service call's result: respond(w, r, 200)(svc.Get(ctx, id)).
