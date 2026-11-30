@@ -1389,6 +1389,13 @@ dd.chips {
   width: auto;
   max-width: 100%;
 }
+/* A process's notebook session: its id, status and stop button. */
+.nb-session {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
 .nb-workspace {
   display: flex;
   align-items: flex-start;

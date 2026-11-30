@@ -52,6 +52,7 @@ import (
 	sharingrepo "github.com/apache/airavata/api/sharing/repository"
 	sharingsvc "github.com/apache/airavata/api/sharing/service"
 	linkspan "github.com/apache/airavata/extensions/linkspan"
+	notebook "github.com/apache/airavata/extensions/linkspan/notebook"
 	training "github.com/apache/airavata/extensions/training"
 	orchestration "github.com/apache/airavata/internal/orchestration"
 	"github.com/apache/airavata/internal/ssh"
@@ -130,6 +131,9 @@ type Services struct {
 	// a process and its tasks, and to monitor the job until it completes.
 	Launch *processsvc.LaunchService
 	Link   *linkspan.LinkService
+	// Notebook launches notebook sessions: processes of the Jupyter Notebook template
+	// whose job links back through Link.
+	Notebook *notebook.Service
 	// Training runs model trainings as processes of the bash runner template.
 	Training *training.Service
 
@@ -283,6 +287,9 @@ func NewServices(cfg config.Config, db *gorm.DB, repos *Repositories, workflowBa
 		processSvs, statusSvc, launchSvc, training.MockMetrics{},
 		training.NewSSHLogSource(clusterConfigs, submissionTasks, sshContext), cfg.TrainingTemplateID)
 
+	notebookSvc := notebook.NewService(linkSvc, deployments, templates, processSvs, statusSvc, launchSvc,
+		airavataDataStorageSvc, dataProductSvc, dataTransferSvc, cfg.NotebookTemplateID)
+
 	return &Services{
 		Config: cfg,
 		DB:     db,
@@ -336,6 +343,7 @@ func NewServices(cfg config.Config, db *gorm.DB, repos *Repositories, workflowBa
 		Launch: launchSvc,
 
 		Link:     linkSvc,
+		Notebook: notebookSvc,
 		Training: trainingSvc,
 
 		ExecutionEngine: executionEngine,

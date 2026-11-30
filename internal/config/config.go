@@ -85,6 +85,10 @@ type Config struct {
 	// TrainingTemplateID is the bash runner template model training runs are
 	// deployments of. Empty means the one the migrations seed.
 	TrainingTemplateID string
+
+	// NotebookTemplateID is the Jupyter Notebook template notebook sessions are
+	// deployments of. Empty means the one the migrations seed.
+	NotebookTemplateID string
 }
 
 // Load reads configuration from the environment, applying the same defaults the Java
@@ -114,6 +118,7 @@ func load() (Config, error) {
 		PublicURL:                 env("AIRAVATA_PUBLIC_URL", "http://localhost:"+env("SERVER_PORT", "9095")),
 		AiravataDataStoragePath:   env("AIRAVATA_DATA_STORAGE_PATH", "/tmp/airavata/data-storage"),
 		TrainingTemplateID:        env("AIRAVATA_TRAINING_TEMPLATE_ID", ""),
+		NotebookTemplateID:        env("AIRAVATA_NOTEBOOK_TEMPLATE_ID", ""),
 	}
 
 	// Without a root account and without CILogon credentials there is no way to
