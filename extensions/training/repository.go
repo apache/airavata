@@ -46,6 +46,12 @@ func (r *Repository) Delete(ctx context.Context, run *runmodel.TrainingRun) erro
 	return r.db.WithContext(ctx).Select("Attempts").Delete(run).Error
 }
 
+// UpdateRunCommand replaces the command a run's next attempts are submitted with.
+func (r *Repository) UpdateRunCommand(ctx context.Context, id, command string) error {
+	return r.db.WithContext(ctx).Model(&runmodel.TrainingRun{}).
+		Where("training_run_id = ?", id).Update("run_command", command).Error
+}
+
 // CreateAttempt records a process submitted for a run.
 func (r *Repository) CreateAttempt(ctx context.Context, attempt *runmodel.TrainingRunAttempt) error {
 	return r.db.WithContext(ctx).Create(attempt).Error

@@ -32,6 +32,19 @@ func (r *CreateRequest) Validate() []httpx.FieldError {
 	return c.Fields()
 }
 
+// UpdateRequest edits a run. The new command is what its next attempts run; attempts
+// already submitted keep the command they were submitted with.
+type UpdateRequest struct {
+	RunCommand string `json:"runCommand"`
+}
+
+// Validate implements httpx.Validator.
+func (r *UpdateRequest) Validate() []httpx.FieldError {
+	var c httpx.Constraints
+	c.NotBlank("runCommand", "Run command cannot be blank", strings.TrimSpace(r.RunCommand))
+	return c.Fields()
+}
+
 // TemplateResponse names the template training runs are deployments of.
 type TemplateResponse struct {
 	TemplateID string `json:"templateId"`
@@ -50,6 +63,9 @@ type AttemptResponse struct {
 	StartedAt       *int64  `json:"startedAt"`
 	JobID           *string `json:"jobId"`
 	SchedulerStatus *string `json:"schedulerStatus"`
+	// RunCommand is the command this attempt was submitted with, which differs from
+	// the run's when the run was edited after it.
+	RunCommand *string `json:"runCommand"`
 }
 
 // LogResponse is one read of an attempt's stdout or stderr.
@@ -75,12 +91,13 @@ type LogResponse struct {
 // Response is a training run, its attempts oldest first, and what its latest attempt
 // runs with.
 type Response struct {
-	TrainingRunID string  `json:"trainingRunId"`
-	Name          string  `json:"name"`
-	UserID        string  `json:"userId"`
-	RunCommand    string  `json:"runCommand"`
-	CreatedAt     int64   `json:"createdAt"`
-	Status        *string `json:"status"`
+	TrainingRunID string `json:"trainingRunId"`
+	Name          string `json:"name"`
+	UserID        string `json:"userId"`
+	// RunCommand is what the next retry or continue submits.
+	RunCommand string  `json:"runCommand"`
+	CreatedAt  int64   `json:"createdAt"`
+	Status     *string `json:"status"`
 	// Retryable is true when the latest attempt failed or was cancelled, so a retry
 	// would be accepted.
 	Retryable bool `json:"retryable"`

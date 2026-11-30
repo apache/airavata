@@ -8,6 +8,7 @@ import { JobLogs } from "@/components/JobLogs";
 import { Alert, Card, ConfirmButton, formatTime, Id, PageHead, StatusBadge, Table } from "@/components/ui";
 import { api, errorText } from "@/lib/api";
 import { useResource } from "@/lib/hooks";
+import { useSession } from "@/lib/session";
 import type { TrainingAttempt, TrainingRun } from "@/lib/training";
 
 const TERMINAL = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
@@ -23,6 +24,105 @@ function duration(ms: number): string {
   return `${Math.floor(h / 24)}d ${h % 24}h`;
 }
 
+// The run's command, which its owner can edit. An edit applies from the next retry or
+// continue: each attempt keeps the command it was submitted with, and when the attempt
+// shown ran a different one, that is shown beside it.
+function RunCommand({
+  run,
+  shown,
+  editable,
+  onSaved,
+}: {
+  run: TrainingRun;
+  shown: TrainingAttempt;
+  editable: boolean;
+  onSaved: () => Promise<void>;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async () => {
+    if (draft === null) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await api.patch(`/api/v1/training-runs/${run.trainingRunId}`, { runCommand: draft });
+      await onSaved();
+      setDraft(null);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const ranOther = shown.runCommand != null && shown.runCommand !== run.runCommand;
+  const editing = draft !== null;
+
+  return (
+    <Card
+      title="Run command"
+      actions={
+        editable && !editing ? (
+          <button className="small" onClick={() => setDraft(run.runCommand)} title="Change what the next attempt runs">
+            Edit
+          </button>
+        ) : (
+          <span className="small muted">used by the next retry or continue</span>
+        )
+      }
+    >
+      <div className="stack">
+        {editing ? (
+          <>
+            <textarea
+              className="run-command"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              rows={12}
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+              autoFocus
+            />
+            <p className="small muted">
+              Attempts already submitted keep the command they ran. The next retry or continue submits this one.
+            </p>
+            <Alert>{error}</Alert>
+            <div className="row">
+              <button
+                className="primary"
+                disabled={saving || !draft.trim() || draft === run.runCommand}
+                onClick={() => void save()}
+              >
+                {saving ? "Saving…" : "Save command"}
+              </button>
+              <button
+                disabled={saving}
+                onClick={() => {
+                  setDraft(null);
+                  setError(null);
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </>
+        ) : (
+          <pre className="block run-command-view">{run.runCommand}</pre>
+        )}
+        {ranOther && (
+          <div className="stack">
+            <span className="small muted">Attempt {shown.attempt} ran:</span>
+            <pre className="block run-command-view">{shown.runCommand}</pre>
+          </div>
+        )}
+      </div>
+    </Card>
+  );
+}
+
 export default function TrainingRunViewPage() {
   return (
     <Suspense fallback={<div className="muted">Loading…</div>}>
@@ -33,6 +133,7 @@ export default function TrainingRunViewPage() {
 
 function TrainingRunView() {
   const id = useSearchParams().get("id") ?? "";
+  const { me } = useSession();
   const [live, setLive] = useState(true);
   const run = useResource(
     async () => {
@@ -251,9 +352,14 @@ function TrainingRunView() {
             <JobLogs key={shown.attempt} runId={id} attempt={shown.attempt} hasJob={!!shown.jobId} />
           </Card>
 
-          <Card title="Run command">
-            <pre className="block run-command-view">{r.runCommand}</pre>
-          </Card>
+          <RunCommand
+            run={r}
+            shown={shown}
+            editable={r.userId === me?.userId}
+            onSaved={async () => {
+              await run.reload();
+            }}
+          />
 
           <Card title="Attempts" flush>
             <Table

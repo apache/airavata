@@ -5,7 +5,9 @@ template. A **training run** is the user's run command. Each **attempt** at it i
 process. Retrying a failed or cancelled attempt submits a *new* process cloned from it (same
 deployment, cluster config, work root, resources and command), so every attempt keeps
 its own job, logs and work directory. Continuing a completed attempt does the same. Use
-it for the next leg of a training that checkpoints and resumes. This differs from `POST /processes/{id}/retry`,
+it for the next leg of a training that checkpoints and resumes. The owner can edit the
+run's command at any time, for example to fix a failed attempt's script before retrying
+it. The edit applies from the next attempt on. This differs from `POST /processes/{id}/retry`,
 which re-runs the failed workflow of the same process.
 
 ## Setup
@@ -31,7 +33,8 @@ The deployment's default resources become the starting values on the submit form
 | `GET /api/v1/training-runs/template` | the template training deployments must be of |
 | `GET /api/v1/training-runs/me` | the caller's runs, newest first |
 | `POST /api/v1/training-runs` | create a run and submit and launch attempt 1 |
-| `GET /api/v1/training-runs/{id}` | a run with its attempts (owner or `process:manage_any`) |
+| `GET /api/v1/training-runs/{id}` | a run with its attempts (owner or `process:manage_any`); each attempt carries the `runCommand` it was submitted with |
+| `PATCH /api/v1/training-runs/{id}` | `{"runCommand": "..."}` replaces the run's command; owner only. Attempts already submitted keep theirs; the next retry or continue submits the new one |
 | `POST /api/v1/training-runs/{id}/retry` | submit attempt n+1; owner only, latest attempt must be `FAILED` or `CANCELLED` |
 | `POST /api/v1/training-runs/{id}/continue` | submit attempt n+1; owner only, latest attempt must be `COMPLETED` |
 | `POST /api/v1/training-runs/{id}/cancel` | cancel the latest attempt's process (stops its workflows and `scancel`s its job); owner only, refused once it is `COMPLETED` or `CANCELLED` |

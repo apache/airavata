@@ -22,6 +22,7 @@ func (h *Controller) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/training-runs/me", h.listMine)
 	mux.HandleFunc("POST /api/v1/training-runs", h.create)
 	mux.HandleFunc("GET /api/v1/training-runs/{trainingRunId}", h.get)
+	mux.HandleFunc("PATCH /api/v1/training-runs/{trainingRunId}", h.update)
 	mux.HandleFunc("POST /api/v1/training-runs/{trainingRunId}/retry", h.retry)
 	mux.HandleFunc("POST /api/v1/training-runs/{trainingRunId}/continue", h.continueRun)
 	mux.HandleFunc("POST /api/v1/training-runs/{trainingRunId}/cancel", h.cancel)
@@ -50,6 +51,15 @@ func (h *Controller) create(w http.ResponseWriter, r *http.Request) {
 
 func (h *Controller) get(w http.ResponseWriter, r *http.Request) {
 	respond(w, r, http.StatusOK)(h.svc.Get(r.Context(), r.PathValue("trainingRunId")))
+}
+
+func (h *Controller) update(w http.ResponseWriter, r *http.Request) {
+	var req UpdateRequest
+	if err := httpx.Bind(r, &req); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	respond(w, r, http.StatusOK)(h.svc.Update(r.Context(), r.PathValue("trainingRunId"), &req))
 }
 
 // retry answers 202, as the process launch does: the new attempt is submitted, and

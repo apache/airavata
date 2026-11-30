@@ -163,6 +163,7 @@ export const api = {
   get: <T>(path: string) => json<T>("GET", path),
   post: <T>(path: string, body?: unknown) => json<T>("POST", path, body),
   put: <T>(path: string, body?: unknown) => json<T>("PUT", path, body),
+  patch: <T>(path: string, body?: unknown) => json<T>("PATCH", path, body),
   del: (path: string) => json<void>("DELETE", path),
 
   // Saves a file product's content through the browser. The download needs the bearer

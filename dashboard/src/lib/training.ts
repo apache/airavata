@@ -12,12 +12,15 @@ export interface TrainingAttempt {
   startedAt: number | null;
   jobId: string | null;
   schedulerStatus: string | null;
+  // The command this attempt was submitted with; the run's may have been edited since.
+  runCommand: string | null;
 }
 
 export interface TrainingRun {
   trainingRunId: string;
   name: string;
   userId: string;
+  // What the next retry or continue submits. The owner may edit it.
   runCommand: string;
   createdAt: number;
   status: ProcessStatusType | null;
