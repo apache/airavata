@@ -10,10 +10,12 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 )
 
-// poolIdleTimeout is how long a connection nobody is using stays open for the next
-// caller. Long enough to carry a burst of staging activities for one process, short
-// enough that an abandoned host does not hold a login session for good.
-const poolIdleTimeout = 5 * time.Minute
+// DefaultPoolIdleTimeout is how long a connection nobody is using stays open for the
+// next caller, unless AIRAVATA_SSH_IDLE_TIMEOUT says otherwise. Long enough that a user
+// who answered an interactive login (password, OTP) is not asked again between the
+// steps of a process or while following a job, short enough that an abandoned host
+// does not hold a login session for good.
+const DefaultPoolIdleTimeout = 30 * time.Minute
 
 // poolKeepaliveInterval paces the probe that notices a connection the network dropped
 // without a reset, which would otherwise sit in the pool looking healthy.
@@ -57,12 +59,26 @@ type poolEntry struct {
 type SSHConnectionPool struct {
 	entries map[poolKey]*poolEntry
 	lock    sync.Mutex
+	// idleTimeout is how long an unused connection stays open.
+	idleTimeout time.Duration
 }
 
 func newSSHConnectionPool() *SSHConnectionPool {
 	return &SSHConnectionPool{
-		entries: make(map[poolKey]*poolEntry),
+		entries:     make(map[poolKey]*poolEntry),
+		idleTimeout: DefaultPoolIdleTimeout,
 	}
+}
+
+// SetIdleTimeout changes how long an unused connection stays open. It applies to
+// connections released from now on; a non-positive d keeps the current timeout.
+func (p *SSHConnectionPool) SetIdleTimeout(d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	p.lock.Lock()
+	defer p.lock.Unlock()
+	p.idleTimeout = d
 }
 
 // pooledClient is a borrowed connection. Close hands it back to the pool rather than
@@ -187,7 +203,7 @@ func keepalive(client *gossh.Client, timeout time.Duration) bool {
 }
 
 // release returns one reference. The last one out leaves the connection open for
-// poolIdleTimeout in case another caller wants it.
+// the pool's idle timeout in case another caller wants it.
 func (p *SSHConnectionPool) release(key poolKey, entry *poolEntry) {
 	p.lock.Lock()
 	defer p.lock.Unlock()
@@ -197,7 +213,7 @@ func (p *SSHConnectionPool) release(key poolKey, entry *poolEntry) {
 		return
 	}
 	var timer *time.Timer
-	timer = time.AfterFunc(poolIdleTimeout, func() {
+	timer = time.AfterFunc(p.idleTimeout, func() {
 		p.lock.Lock()
 		defer p.lock.Unlock()
 		// A caller may have taken the entry, and perhaps released it again under a
