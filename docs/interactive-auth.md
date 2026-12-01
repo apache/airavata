@@ -46,7 +46,7 @@ If the host asks again, for example a Duo prompt after the password, that is a *
 
 ### Answer once per login
 
-An authenticated connection is kept and reused by every operation that logs in with the same host, login user and credential on behalf of the same user. For one run, that covers stage-in, submission, monitoring and stage-out. You answer once, and the steps that follow use the same connection. The connection is closed after five minutes without use, and the next login asks again.
+An authenticated connection is kept and reused by every operation that logs in with the same host, login user and credential on behalf of the same user. For one run, that covers stage-in, submission, monitoring and stage-out. You answer once, and the steps that follow use the same connection. The connection is closed after 30 minutes without use, and the next login asks again. An administrator can change that window with `AIRAVATA_SSH_IDLE_TIMEOUT` (see [INSTALL.md](https://github.com/apache/airavata/blob/master/INSTALL.md#server)).
 
 ---
 

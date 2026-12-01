@@ -254,6 +254,7 @@ func NewServices(cfg config.Config, db *gorm.DB, repos *Repositories, workflowBa
 	dataProductSharingSvc := datasvc.NewDataProductSharingService(db, products, shares, groups, users, groupMembers)
 
 	sshContext := ssh.NewGlobalSSHContext()
+	sshContext.ConnectionPool.SetIdleTimeout(cfg.SSHIdleTimeout)
 
 	storageLookups := map[datamodel.DataStorageType]datarepo.StorageLookup{
 		datamodel.DataStorageTypeSCP:      datarepo.LookupOf(storages.FindByID),
