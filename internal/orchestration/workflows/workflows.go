@@ -32,6 +32,7 @@ import (
 
 	model "github.com/apache/airavata/api/process/model"
 	processrepo "github.com/apache/airavata/api/process/repository"
+	"github.com/apache/airavata/internal/orchestration/events"
 	"github.com/apache/airavata/internal/orchestration/execution"
 	"github.com/apache/airavata/internal/orchestration/tasks/batch"
 	"github.com/apache/airavata/internal/orchestration/tasks/data"
@@ -57,10 +58,11 @@ type Workflows struct {
 	processStatus      *processrepo.StatusRepository
 	processWorkflows   *processrepo.WorkflowRepository
 	processes          *processrepo.ProcessRepository
+	events             *events.Bus
 }
 
 // New returns the workflows over the given tasks and the repositories they are
-// planned from.
+// planned from. bus is told when a process completes or fails; it may be nil.
 func New(data *data.Tasks, batch *batch.Tasks, monitoring *monitoring.Tasks,
 	dataStagingTasks *processrepo.DataStagingTaskRepository,
 	jobSubmissionTasks *processrepo.JobSubmissionTaskRepository,
@@ -68,6 +70,7 @@ func New(data *data.Tasks, batch *batch.Tasks, monitoring *monitoring.Tasks,
 	processStatus *processrepo.StatusRepository,
 	processWorkflows *processrepo.WorkflowRepository,
 	processes *processrepo.ProcessRepository,
+	bus *events.Bus,
 ) *Workflows {
 	return &Workflows{
 		data:               data,
@@ -79,6 +82,7 @@ func New(data *data.Tasks, batch *batch.Tasks, monitoring *monitoring.Tasks,
 		processStatus:      processStatus,
 		processWorkflows:   processWorkflows,
 		processes:          processes,
+		events:             bus,
 	}
 }
 

@@ -27,6 +27,7 @@ import (
 	workflow "github.com/cschleiden/go-workflows/workflow"
 
 	model "github.com/apache/airavata/api/process/model"
+	"github.com/apache/airavata/internal/orchestration/events"
 	"github.com/apache/airavata/internal/orchestration/execution"
 )
 
@@ -90,6 +91,18 @@ func (w *Workflows) RecordWorkflowStatus(ctx context.Context, processID, workflo
 			status = model.ProcessWorkflowStatusTypeCancelled
 		}
 	}
-	_, err := w.processWorkflows.Record(ctx, processID, workflowID, workflowType, status)
-	return err
+	if _, err := w.processWorkflows.Record(ctx, processID, workflowID, workflowType, status); err != nil {
+		return err
+	}
+	// Published only once the failure is recorded, so a retry of this activity after a
+	// failed write does not publish twice, and a replay reads the activity's result
+	// from history without running it again. A failed cancellation is the cancellation
+	// failing, not the process.
+	if status == model.ProcessWorkflowStatusTypeFailed && workflowType != model.ProcessWorkflowTypeBatchJobCancellation {
+		w.events.Publish(ctx, events.Event{
+			Type:      events.ProcessFailed,
+			ProcessID: processID,
+		})
+	}
+	return nil
 }
