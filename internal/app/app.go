@@ -55,6 +55,7 @@ import (
 	notebook "github.com/apache/airavata/extensions/linkspan/notebook"
 	training "github.com/apache/airavata/extensions/training"
 	orchestration "github.com/apache/airavata/internal/orchestration"
+	"github.com/apache/airavata/internal/orchestration/events"
 	"github.com/apache/airavata/internal/ssh"
 	"github.com/apache/airavata/internal/transport"
 	"github.com/cschleiden/go-workflows/backend"
@@ -138,6 +139,9 @@ type Services struct {
 	Training *training.Service
 
 	ExecutionEngine *orchestration.ExecutionEngine
+	// ProcessEvents is where extensions subscribe to process lifecycle events — a
+	// process's job starting, the process completing or failing.
+	ProcessEvents *events.Bus
 }
 
 type Repositories struct {
@@ -273,8 +277,11 @@ func NewServices(cfg config.Config, db *gorm.DB, repos *Repositories, workflowBa
 
 	linkSvc := linkspan.NewLinkService(repos.Links, processes, linkspan.NewRegistry(), cfg.PublicURL)
 
+	// Created before the engine publishes to it; extensions subscribe to it below.
+	processEvents := events.NewBus()
+
 	executionEngine := orchestration.NewExecutionEngine(stagingTasks, submissionTasks,
-		monitoringTasks, products, storages, repos.AiravataDataStorages, clusterConfigs, processes, deployments, templates, batchStatus, statuses, repos.TaskStatuses, processWorkflows, workflowBackend, sshContext)
+		monitoringTasks, products, storages, repos.AiravataDataStorages, clusterConfigs, processes, deployments, templates, batchStatus, statuses, repos.TaskStatuses, processWorkflows, workflowBackend, sshContext, processEvents)
 	executionEngine.StartEngine()
 
 	launchSvc := processsvc.NewLaunchService(db, processSvs, batchDeploymentSvc,
@@ -348,5 +355,6 @@ func NewServices(cfg config.Config, db *gorm.DB, repos *Repositories, workflowBa
 		Training: trainingSvc,
 
 		ExecutionEngine: executionEngine,
+		ProcessEvents:   processEvents,
 	}
 }

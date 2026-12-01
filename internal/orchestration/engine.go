@@ -41,6 +41,7 @@ import (
 	datastorerepo "github.com/apache/airavata/api/data/repository"
 	model "github.com/apache/airavata/api/process/model"
 	processrepo "github.com/apache/airavata/api/process/repository"
+	"github.com/apache/airavata/internal/orchestration/events"
 	"github.com/apache/airavata/internal/orchestration/execution"
 	"github.com/apache/airavata/internal/orchestration/tasks/batch"
 	"github.com/apache/airavata/internal/orchestration/tasks/data"
@@ -59,9 +60,10 @@ type ExecutionEngine struct {
 	batchStatus      *processrepo.BatchJobStatusRepository
 	processStatus    *processrepo.StatusRepository
 	processWorkflows *processrepo.WorkflowRepository
+	events           *events.Bus
 }
 
-// NewExecutionEngine returns the workflow set scheduling acts.
+// NewExecutionEngine returns the workflow set scheduling acts. bus is told when a
 func NewExecutionEngine(dataStagingTasks *processrepo.DataStagingTaskRepository,
 	jobSubmissionTasks *processrepo.JobSubmissionTaskRepository,
 	jobMonitoringTasks *processrepo.JobMonitoringTaskRepository,
@@ -78,6 +80,7 @@ func NewExecutionEngine(dataStagingTasks *processrepo.DataStagingTaskRepository,
 	processWorkflows *processrepo.WorkflowRepository,
 	workflowBackend backend.Backend,
 	sshContext *ssh.GlobalSSHContext,
+	bus *events.Bus,
 ) *ExecutionEngine {
 
 	// workflowBackend may be nil in tests to prevent sqlite driver collision. Only create
@@ -95,13 +98,14 @@ func NewExecutionEngine(dataStagingTasks *processrepo.DataStagingTaskRepository,
 			batch.New(processes, jobSubmissionTasks, slurmClusterConfigs, batchDeployments, templates, batchStatus, sshContext, tracker),
 			monitoring.New(processes, jobMonitoringTasks, tracker),
 			dataStagingTasks, jobSubmissionTasks, jobMonitoringTasks, processStatus,
-			processWorkflows, processes,
+			processWorkflows, processes, bus,
 		),
 		orchestrator:     orchestrator,
 		processes:        processes,
 		batchStatus:      batchStatus,
 		processStatus:    processStatus,
 		processWorkflows: processWorkflows,
+		events:           bus,
 	}
 }
 
@@ -149,6 +153,19 @@ func (w *ExecutionEngine) HandleBatchJobEmailResponse(ctx context.Context, email
 		return nil
 	}
 
+	latestStatus, err := w.batchStatus.FindLatestByBatchProcessID(ctx, *&process.BatchProcess.ID)
+	if err != nil {
+		slog.Error("Failed to find latest batch job status", "BatchProcessID", *&process.BatchProcess.ID, "processID", *process.BatchProcess.ProcessID, "error", err)
+		return nil
+	}
+
+	isValid := validateNewStatus(latestStatus.Status, parsed.Status)
+
+	if !isValid {
+		slog.Error("Invalid status transition", "processID", *process.BatchProcess.ProcessID, "from", latestStatus.Status, "to", parsed.Status)
+		return nil
+	}
+
 	// What the scheduler reports is recorded even for a cancelled process — it is how
 	// the run's history shows the job actually stopped — but nothing further is done for
 	// the job: no completion workflow is started and the process status is left alone.
@@ -169,9 +186,15 @@ func (w *ExecutionEngine) HandleBatchJobEmailResponse(ctx context.Context, email
 		return nil
 	}
 
+	w.events.Publish(ctx, events.Event{
+		Type:      events.JobStatusChanged,
+		ProcessID: process.ID,
+	})
+
 	triggeringStatus := map[model.BatchJobStatusType]struct{}{
-		model.BatchJobStatusFailed: {},
-		model.BatchJobStatusEnded:  {},
+		model.BatchJobStatusFailed:    {},
+		model.BatchJobStatusEnded:     {},
+		model.BatchJobStatusTimeLimit: {},
 	}
 
 	// Trigger actions for specific batch job statuses (failed or ended)
@@ -201,6 +224,88 @@ func (w *ExecutionEngine) HandleBatchJobEmailResponse(ctx context.Context, email
 	}
 
 	return nil
+}
+
+/*
+Possible status transitions.
+
+BatchJobStatusSubmitted        BatchJobStatusType = "SUBMITTED"
+BatchJobStatusSubmissionFailed BatchJobStatusType = "SUBMISSION_FAILED"
+BatchJobStatusCancelling       BatchJobStatusType = "CANCELLING"
+BatchJobStatusCancelled        BatchJobStatusType = "CANCELLED"
+
+// SLURM specific status codes
+BatchJobStatusBegin         BatchJobStatusType = "BEGIN"
+BatchJobStatusRequeued      BatchJobStatusType = "REQUEUE"
+BatchJobStatusInvalidDepend BatchJobStatusType = "INVALID_DEPEND"
+BatchJobStatusStageOut      BatchJobStatusType = "STAGE_OUT"
+BatchJobStatusTimeLimit     BatchJobStatusType = "TIME_LIMIT"
+BatchJobStatusTimeLimit90   BatchJobStatusType = "TIME_LIMIT_90"
+BatchJobStatusTimeLimit80   BatchJobStatusType = "TIME_LIMIT_80"
+BatchJobStatusTimeLimit50   BatchJobStatusType = "TIME_LIMIT_50"
+BatchJobStatusFailed        BatchJobStatusType = "FAIL"
+BatchJobStatusEnded         BatchJobStatusType = "END"
+*/
+
+func validateNewStatus(latestStatus model.BatchJobStatusType, newStatus model.BatchJobStatusType) bool {
+	// Define valid status transitions
+	validTransitions := map[model.BatchJobStatusType][]model.BatchJobStatusType{
+		model.BatchJobStatusSubmitted: {
+			model.BatchJobStatusCancelling,
+			model.BatchJobStatusCancelled,
+			model.BatchJobStatusBegin,
+			model.BatchJobStatusRequeued,
+			model.BatchJobStatusInvalidDepend,
+			model.BatchJobStatusStageOut,
+			model.BatchJobStatusTimeLimit,
+			model.BatchJobStatusTimeLimit90,
+			model.BatchJobStatusTimeLimit80,
+			model.BatchJobStatusTimeLimit50,
+			model.BatchJobStatusFailed,
+			model.BatchJobStatusEnded,
+		},
+		model.BatchJobStatusBegin: {
+			model.BatchJobStatusCancelling,
+			model.BatchJobStatusCancelled,
+			model.BatchJobStatusRequeued,
+			model.BatchJobStatusInvalidDepend,
+			model.BatchJobStatusStageOut,
+			model.BatchJobStatusTimeLimit,
+			model.BatchJobStatusTimeLimit90,
+			model.BatchJobStatusTimeLimit80,
+			model.BatchJobStatusTimeLimit50,
+			model.BatchJobStatusFailed,
+			model.BatchJobStatusEnded,
+		},
+		model.BatchJobStatusRequeued: {
+			model.BatchJobStatusCancelling,
+			model.BatchJobStatusCancelled,
+			model.BatchJobStatusBegin,
+			model.BatchJobStatusInvalidDepend,
+			model.BatchJobStatusStageOut,
+			model.BatchJobStatusTimeLimit,
+			model.BatchJobStatusTimeLimit90,
+			model.BatchJobStatusTimeLimit80,
+			model.BatchJobStatusTimeLimit50,
+			model.BatchJobStatusFailed,
+			model.BatchJobStatusEnded,
+		},
+		model.BatchJobStatusCancelling: {
+			model.BatchJobStatusCancelled,
+		},
+	}
+
+	allowedStatuses, ok := validTransitions[latestStatus]
+	if !ok {
+		return false
+	}
+
+	for _, status := range allowedStatuses {
+		if status == newStatus {
+			return true
+		}
+	}
+	return false
 }
 
 var ErrNoWorkflowBackend = errors.New("execution engine was built without a workflow backend")

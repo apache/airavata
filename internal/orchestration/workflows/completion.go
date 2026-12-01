@@ -28,6 +28,7 @@ import (
 	"github.com/cschleiden/go-workflows/workflow"
 
 	model "github.com/apache/airavata/api/process/model"
+	"github.com/apache/airavata/internal/orchestration/events"
 	"github.com/apache/airavata/internal/orchestration/execution"
 	internalptr "github.com/apache/airavata/internal/ptr"
 )
@@ -58,5 +59,9 @@ func (a *Workflows) CompleteProcess(ctx context.Context, executionContext *execu
 		slog.Error("Failed to create process status", "processID", processID, "error", err)
 		return nil, err
 	}
+	a.events.Publish(ctx, events.Event{
+		Type:      events.ProcessCompleted,
+		ProcessID: processID,
+	})
 	return executionContext, nil
 }
