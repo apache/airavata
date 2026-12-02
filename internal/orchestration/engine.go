@@ -293,6 +293,42 @@ func validateNewStatus(latestStatus model.BatchJobStatusType, newStatus model.Ba
 		model.BatchJobStatusCancelling: {
 			model.BatchJobStatusCancelled,
 		},
+		model.BatchJobStatusTimeLimit50: {
+			model.BatchJobStatusCancelling,
+			model.BatchJobStatusCancelled,
+			model.BatchJobStatusRequeued,
+			model.BatchJobStatusStageOut,
+			model.BatchJobStatusTimeLimit,
+			model.BatchJobStatusTimeLimit90,
+			model.BatchJobStatusTimeLimit80,
+			model.BatchJobStatusFailed,
+			model.BatchJobStatusEnded,
+		},
+		model.BatchJobStatusTimeLimit80: {
+			model.BatchJobStatusCancelling,
+			model.BatchJobStatusCancelled,
+			model.BatchJobStatusRequeued,
+			model.BatchJobStatusStageOut,
+			model.BatchJobStatusTimeLimit,
+			model.BatchJobStatusTimeLimit90,
+			model.BatchJobStatusFailed,
+			model.BatchJobStatusEnded,
+		},
+		model.BatchJobStatusTimeLimit90: {
+			model.BatchJobStatusCancelling,
+			model.BatchJobStatusCancelled,
+			model.BatchJobStatusRequeued,
+			model.BatchJobStatusStageOut,
+			model.BatchJobStatusTimeLimit,
+			model.BatchJobStatusFailed,
+			model.BatchJobStatusEnded,
+		},
+		model.BatchJobStatusFailed: {
+			model.BatchJobStatusTimeLimit,
+		},
+		model.BatchJobStatusTimeLimit: {
+			model.BatchJobStatusFailed,
+		},
 	}
 
 	allowedStatuses, ok := validTransitions[latestStatus]
