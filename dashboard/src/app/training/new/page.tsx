@@ -12,7 +12,13 @@ import {
 import { Alert, Card, Field, PageHead, strOrNull } from "@/components/ui";
 import { api, ApiError, errorText } from "@/lib/api";
 import { useResource } from "@/lib/hooks";
-import { RUN_COMMAND_EXAMPLE, type TrainingRun, type TrainingTemplate } from "@/lib/training";
+import {
+  RUN_COMMAND_EXAMPLE,
+  TIME_LIMIT_ACTIONS,
+  type TimeLimitAction,
+  type TrainingRun,
+  type TrainingTemplate,
+} from "@/lib/training";
 import type { BatchDeployment, SlurmCluster, SlurmClusterConfig } from "@/lib/types";
 
 export default function NewTrainingRunPage() {
@@ -33,6 +39,7 @@ export default function NewTrainingRunPage() {
   const [deploymentId, setDeploymentId] = useState("");
   const [configId, setConfigId] = useState("");
   const [baseWorkDir, setBaseWorkDir] = useState("");
+  const [onTimeLimit, setOnTimeLimit] = useState<TimeLimitAction>("NONE");
   const [jobConfig, setJobConfig] = useState<BatchJobConfigDraft>(() => draftFrom(null));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -75,6 +82,7 @@ export default function NewTrainingRunPage() {
         slurmClusterConfigId: configId,
         baseWorkDir: strOrNull(baseWorkDir),
         batchJobConfig: toBatchJobConfig(jobConfig),
+        onTimeLimit,
       });
       router.push(`/training/view/?id=${run.trainingRunId}`);
     } catch (e) {
@@ -127,6 +135,18 @@ export default function NewTrainingRunPage() {
               </button>
             </div>
           )}
+          <Field
+            label="When the job reaches its time limit"
+            hint="resubmitting suits a script that resumes from its latest checkpoint"
+          >
+            <select value={onTimeLimit} onChange={(e) => setOnTimeLimit(e.target.value as TimeLimitAction)}>
+              {TIME_LIMIT_ACTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </Field>
         </div>
       </Card>
 

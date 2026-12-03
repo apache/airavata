@@ -34,7 +34,7 @@ The deployment's default resources become the starting values on the submit form
 | `GET /api/v1/training-runs/me` | the caller's runs, newest first |
 | `POST /api/v1/training-runs` | create a run and submit and launch attempt 1 |
 | `GET /api/v1/training-runs/{id}` | a run with its attempts (owner or `process:manage_any`); each attempt carries the `runCommand` it was submitted with |
-| `PATCH /api/v1/training-runs/{id}` | `{"runCommand": "..."}` replaces the run's command; owner only. Attempts already submitted keep theirs; the next retry or continue submits the new one |
+| `PATCH /api/v1/training-runs/{id}` | `{"runCommand": "...", "onTimeLimit": "RESUBMIT"}`, either field optional; owner only. A new command applies from the next retry or continue; attempts already submitted keep theirs |
 | `POST /api/v1/training-runs/{id}/retry` | submit attempt n+1; owner only, latest attempt must be `FAILED` or `CANCELLED` |
 | `POST /api/v1/training-runs/{id}/continue` | submit attempt n+1; owner only, latest attempt must be `COMPLETED` |
 
@@ -58,6 +58,23 @@ open a form to change it.
 | `GET /api/v1/training-runs/{id}/logs/{stdout\|stderr}` | a chunk of an attempt's `stdout.txt` / `stderr.txt`, read from its working directory over SSH; `?attempt=n` (latest by default), `?offset=` (the tail without it), `?limit=` bytes (64 KiB default, 1 MiB max). Follow a running job by reading from `nextOffset` while `live` is true. Owner or `process:manage_any`; `409` before the attempt has a job |
 | `GET /api/v1/training-runs/{id}/logs/{stdout\|stderr}/download` | the whole file, streamed as a `text/plain` attachment |
 | `GET /api/v1/training-runs/{id}/gpu-metrics[?attempt=n]` | DCGM readings per GPU while the job runs |
+
+## Time limit preset
+
+Each run has an `onTimeLimit` preset, set with `POST` (default `NONE`) or `PATCH`:
+
+- `NONE`: an attempt whose job reaches its wall time ends there. The owner retries or
+  continues it.
+- `RESUBMIT`: the server submits the next attempt, cloned from the timed-out one as a
+  plain retry or continue would be. Use it for a training that checkpoints and resumes.
+
+The service subscribes to the process event bus (`ProcessCompleted` and
+`ProcessFailed`). When a run's latest attempt ends, the preset is `RESUBMIT`, the process
+was not cancelled, and its batch job statuses include `TIME_LIMIT`, the next attempt is
+submitted as the run's owner. A repeated event finds the attempt already superseded and
+does nothing. Each resubmitted attempt has the same wall time, so a run that never
+finishes inside it keeps resubmitting until the owner sets the preset back to `NONE` or
+cancels the latest attempt.
 
 If an attempt fails to launch, it is recorded as `FAILED` with the error as its log, so
 the run can be retried.

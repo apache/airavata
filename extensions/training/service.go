@@ -101,11 +101,16 @@ func (s *Service) Create(ctx context.Context, req *CreateRequest) (*Response, er
 	if err != nil {
 		return nil, err
 	}
+	onTimeLimit := runmodel.TimeLimitActionNone
+	if req.OnTimeLimit != nil {
+		onTimeLimit = *req.OnTimeLimit
+	}
 	run := &runmodel.TrainingRun{
-		OwnerID:    principal.Name,
-		Name:       strings.TrimSpace(req.Name),
-		RunCommand: req.RunCommand,
-		CreatedAt:  time.Now().UnixMilli(),
+		OwnerID:     principal.Name,
+		Name:        strings.TrimSpace(req.Name),
+		RunCommand:  req.RunCommand,
+		OnTimeLimit: onTimeLimit,
+		CreatedAt:   time.Now().UnixMilli(),
 	}
 	if err := s.runs.Create(ctx, run); err != nil {
 		return nil, err
@@ -127,9 +132,9 @@ func (s *Service) Create(ctx context.Context, req *CreateRequest) (*Response, er
 	return s.Get(ctx, run.ID)
 }
 
-// Update replaces a run's command. Attempts already submitted keep theirs, since a
-// process's inputs are fixed once it exists; the next retry or continue submits the new
-// one. Owner only, as resubmitting is.
+// Update replaces a run's command, its time limit preset, or both. Attempts already
+// submitted keep their command, since a process's inputs are fixed once it exists; the
+// next retry or continue submits the new one. Owner only, as resubmitting is.
 func (s *Service) Update(ctx context.Context, id string, req *UpdateRequest) (*Response, error) {
 	principal, err := auth.RequireAuthenticated(ctx)
 	if err != nil {
@@ -148,10 +153,18 @@ func (s *Service) Update(ctx context.Context, id string, req *UpdateRequest) (*R
 	if !run.OwnedBy(principal.Name) {
 		return nil, httpx.Forbidden("Only the owner of training run %s can edit it", id)
 	}
-	if err := s.runs.UpdateRunCommand(ctx, id, req.RunCommand); err != nil {
-		return nil, err
+	if req.RunCommand != nil {
+		if err := s.runs.UpdateRunCommand(ctx, id, *req.RunCommand); err != nil {
+			return nil, err
+		}
+		slog.Info("Edited training run command", "trainingRunId", id)
 	}
-	slog.Info("Edited training run command", "trainingRunId", id)
+	if req.OnTimeLimit != nil {
+		if err := s.runs.UpdateOnTimeLimit(ctx, id, *req.OnTimeLimit); err != nil {
+			return nil, err
+		}
+		slog.Info("Edited training run time limit preset", "trainingRunId", id, "onTimeLimit", *req.OnTimeLimit)
+	}
 	return s.Get(ctx, id)
 }
 
@@ -214,9 +227,6 @@ func (s *Service) Cancel(ctx context.Context, id string) (*Response, error) {
 // resubmit submits attempt n+1 of a run, cloned from attempt n with changes applied,
 // provided attempt n ended in one of want. verb names the operation in errors and logs.
 func (s *Service) resubmit(ctx context.Context, id string, verb string, changes *ResubmitRequest, want ...procmodel.ProcessStatusType) (*Response, error) {
-	if changes == nil {
-		changes = &ResubmitRequest{}
-	}
 	principal, err := auth.RequireAuthenticated(ctx)
 	if err != nil {
 		return nil, err
@@ -233,28 +243,46 @@ func (s *Service) resubmit(ctx context.Context, id string, verb string, changes 
 	if !run.OwnedBy(principal.Name) {
 		return nil, httpx.Forbidden("Only the owner of training run %s can %s it", id, verb)
 	}
-	if len(run.Attempts) == 0 {
-		return nil, httpx.Conflict("Training run %s has no attempt to %s", id, verb)
-	}
-	last := run.Attempts[len(run.Attempts)-1]
-	status, err := s.latestStatus(ctx, last.ProcessID)
-	if err != nil {
+	if err := s.resubmitLocked(ctx, run, verb, changes, want...); err != nil {
 		return nil, err
 	}
-	if status == nil || status.Status == nil || !slices.Contains(want, *status.Status) {
-		return nil, httpx.Conflict("Training run %s can only %s once its latest attempt is %s", id, verb, joinStatuses(want))
+	return s.Get(ctx, id)
+}
+
+// resubmitLocked is resubmit once the run's lock is held and the caller is known to be
+// allowed to resubmit it. ctx must carry a principal the process services accept as
+// the run's owner. With no want, the latest attempt's status is not checked: the
+// caller has decided by other means that it has ended. Nil changes clone the attempt
+// as it was.
+func (s *Service) resubmitLocked(ctx context.Context, run *runmodel.TrainingRun, verb string, changes *ResubmitRequest, want ...procmodel.ProcessStatusType) error {
+	if changes == nil {
+		changes = &ResubmitRequest{}
+	}
+	id := run.ID
+	if len(run.Attempts) == 0 {
+		return httpx.Conflict("Training run %s has no attempt to %s", id, verb)
+	}
+	last := run.Attempts[len(run.Attempts)-1]
+	if len(want) > 0 {
+		status, err := s.latestStatus(ctx, last.ProcessID)
+		if err != nil {
+			return err
+		}
+		if status == nil || status.Status == nil || !slices.Contains(want, *status.Status) {
+			return httpx.Conflict("Training run %s can only %s once its latest attempt is %s", id, verb, joinStatuses(want))
+		}
 	}
 	previous, err := s.processes.FindByID(ctx, last.ProcessID)
 	if err != nil {
-		return nil, common.NotFoundAs(err, "Process %s of training run %s not found", last.ProcessID, id)
+		return common.NotFoundAs(err, "Process %s of training run %s not found", last.ProcessID, id)
 	}
 	if previous.BatchProcess == nil || previous.BatchProcess.DeploymentID == nil || previous.BatchProcess.BatchJobConfig == nil {
-		return nil, httpx.Conflict("Process %s of training run %s carries no batch job to clone", last.ProcessID, id)
+		return httpx.Conflict("Process %s of training run %s carries no batch job to clone", last.ProcessID, id)
 	}
 	bp := previous.BatchProcess
 	runCommandInput, err := s.runCommandInput(ctx, *bp.DeploymentID)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	configID, baseWorkDir, jobConfig := bp.SlurmClusterConfigID, bp.BaseWorkDir, configRequest(bp.BatchJobConfig)
 	if changes.SlurmClusterConfigID != nil {
@@ -284,17 +312,17 @@ func (s *Service) resubmit(ctx context.Context, id string, verb string, changes 
 		BatchJobConfig:       jobConfig,
 		InputMappings:        []processdto.InputMapping{runCommandMapping(runCommandInput, command)},
 	}); err != nil {
-		return nil, err
+		return err
 	}
 	// The run's command is what later attempts submit, so a changed one is kept, once
 	// the process carrying it exists.
 	if command != run.RunCommand {
 		if err := s.runs.UpdateRunCommand(ctx, id, command); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	slog.Info("Resubmitted training run", "trainingRunId", id, "operation", verb, "attempt", last.Attempt+1)
-	return s.Get(ctx, id)
+	return nil
 }
 
 // submit creates and launches the process for attempt n of run.
@@ -460,6 +488,7 @@ func (s *Service) render(ctx context.Context, run *runmodel.TrainingRun) (*Respo
 		Name:          run.Name,
 		UserID:        run.OwnerID,
 		RunCommand:    run.RunCommand,
+		OnTimeLimit:   run.OnTimeLimit,
 		CreatedAt:     run.CreatedAt,
 		Attempts:      make([]AttemptResponse, 0, len(run.Attempts)),
 	}
