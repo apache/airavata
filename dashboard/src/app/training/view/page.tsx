@@ -10,7 +10,7 @@ import { Alert, Card, ConfirmButton, formatTime, Id, PageHead, StatusBadge, Tabl
 import { api, errorText } from "@/lib/api";
 import { useResource } from "@/lib/hooks";
 import { useSession } from "@/lib/session";
-import type { TrainingAttempt, TrainingRun } from "@/lib/training";
+import { TIME_LIMIT_ACTIONS, type TimeLimitAction, type TrainingAttempt, type TrainingRun } from "@/lib/training";
 
 const TERMINAL = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
 const POLL_MS = 5000;
@@ -127,6 +127,50 @@ function RunCommand({
   );
 }
 
+// The run's time limit preset. Its owner changes it in place; it applies to the next
+// attempt whose job reaches its time limit, including the one running now.
+function OnTimeLimit({ run, editable, onSaved }: { run: TrainingRun; editable: boolean; onSaved: () => Promise<void> }) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const label = TIME_LIMIT_ACTIONS.find((o) => o.value === run.onTimeLimit)?.label ?? run.onTimeLimit;
+  if (!editable) return <>{label}</>;
+
+  const save = async (onTimeLimit: TimeLimitAction) => {
+    setSaving(true);
+    setError(null);
+    try {
+      await api.patch(`/api/v1/training-runs/${run.trainingRunId}`, { onTimeLimit });
+      await onSaved();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <>
+      <select
+        value={run.onTimeLimit}
+        disabled={saving}
+        onChange={(e) => void save(e.target.value as TimeLimitAction)}
+        aria-label="When the job reaches its time limit"
+      >
+        {TIME_LIMIT_ACTIONS.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+      {error && (
+        <div className="small" style={{ color: "var(--danger)" }}>
+          {error}
+        </div>
+      )}
+    </>
+  );
+}
+
 export default function TrainingRunViewPage() {
   return (
     <Suspense fallback={<div className="muted">Loading…</div>}>
@@ -142,7 +186,11 @@ function TrainingRunView() {
   const run = useResource(
     async () => {
       const r = await api.get<TrainingRun>(`/api/v1/training-runs/${id}`);
-      if (TERMINAL.has(r.status ?? "")) setLive(false);
+      // An attempt stopped at its time limit under RESUBMIT is followed by the next one
+      // the server submits, so keep polling to pick it up.
+      const last = r.attempts[r.attempts.length - 1];
+      const resubmitting = r.onTimeLimit === "RESUBMIT" && last?.schedulerStatus === "TIME_LIMIT" && r.status !== "CANCELLED";
+      if (TERMINAL.has(r.status ?? "") && !resubmitting) setLive(false);
       return r;
     },
     [id],
@@ -335,6 +383,18 @@ function TrainingRunView() {
               <div>
                 <dt>{ended ? "Ran for" : "Running for"}</dt>
                 <dd>{started ? duration((ended ?? Date.now()) - started) : <span className="muted">—</span>}</dd>
+              </div>
+              <div>
+                <dt>On time limit</dt>
+                <dd>
+                  <OnTimeLimit
+                    run={r}
+                    editable={r.userId === me?.userId}
+                    onSaved={async () => {
+                      await run.reload();
+                    }}
+                  />
+                </dd>
               </div>
               <div>
                 <dt>Details</dt>

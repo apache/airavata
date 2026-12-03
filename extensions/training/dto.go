@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	applicationdto "github.com/apache/airavata/api/application/dto"
+	runmodel "github.com/apache/airavata/extensions/training/model"
 	"github.com/apache/airavata/internal/httpx"
 )
 
@@ -15,6 +16,8 @@ type CreateRequest struct {
 	SlurmClusterConfigID string                                `json:"slurmClusterConfigId"`
 	BaseWorkDir          *string                               `json:"baseWorkDir"`
 	BatchJobConfig       *applicationdto.BatchJobConfigRequest `json:"batchJobConfig"`
+	// OnTimeLimit is NONE (the default) or RESUBMIT.
+	OnTimeLimit *runmodel.TimeLimitAction `json:"onTimeLimit"`
 }
 
 // Validate implements httpx.Validator.
@@ -29,20 +32,35 @@ func (r *CreateRequest) Validate() []httpx.FieldError {
 	} else {
 		c.Nested("batchJobConfig", r.BatchJobConfig)
 	}
+	validateTimeLimitAction(&c, r.OnTimeLimit)
 	return c.Fields()
 }
 
-// UpdateRequest edits a run. The new command is what its next attempts run; attempts
-// already submitted keep the command they were submitted with.
+// UpdateRequest edits a run. Each field is optional, and one left out is unchanged. A
+// new command is what its next attempts run; attempts already submitted keep the
+// command they were submitted with.
 type UpdateRequest struct {
-	RunCommand string `json:"runCommand"`
+	RunCommand  *string                   `json:"runCommand"`
+	OnTimeLimit *runmodel.TimeLimitAction `json:"onTimeLimit"`
 }
 
 // Validate implements httpx.Validator.
 func (r *UpdateRequest) Validate() []httpx.FieldError {
 	var c httpx.Constraints
-	c.NotBlank("runCommand", "Run command cannot be blank", strings.TrimSpace(r.RunCommand))
+	if r.RunCommand == nil && r.OnTimeLimit == nil {
+		c.Add("runCommand", "Nothing to update: give runCommand or onTimeLimit")
+	}
+	if r.RunCommand != nil {
+		c.NotBlank("runCommand", "Run command cannot be blank", strings.TrimSpace(*r.RunCommand))
+	}
+	validateTimeLimitAction(&c, r.OnTimeLimit)
 	return c.Fields()
+}
+
+func validateTimeLimitAction(c *httpx.Constraints, action *runmodel.TimeLimitAction) {
+	if action != nil && !action.Valid() {
+		c.Add("onTimeLimit", "On time limit must be NONE or RESUBMIT")
+	}
 }
 
 // ResubmitRequest is what a retry or continue changes from the attempt it clones. Every
@@ -125,9 +143,12 @@ type Response struct {
 	Name          string `json:"name"`
 	UserID        string `json:"userId"`
 	// RunCommand is what the next retry or continue submits.
-	RunCommand string  `json:"runCommand"`
-	CreatedAt  int64   `json:"createdAt"`
-	Status     *string `json:"status"`
+	RunCommand string `json:"runCommand"`
+	// OnTimeLimit is what happens when an attempt's job reaches its time limit: NONE
+	// or RESUBMIT.
+	OnTimeLimit runmodel.TimeLimitAction `json:"onTimeLimit"`
+	CreatedAt   int64                    `json:"createdAt"`
+	Status      *string                  `json:"status"`
 	// Retryable is true when the latest attempt failed or was cancelled, so a retry
 	// would be accepted.
 	Retryable bool `json:"retryable"`
