@@ -52,6 +52,22 @@ func (r *Repository) UpdateRunCommand(ctx context.Context, id, command string) e
 		Where("training_run_id = ?", id).Update("run_command", command).Error
 }
 
+// FindByAttemptProcessID returns the run one of whose attempts is processID, or
+// gorm.ErrRecordNotFound when the process is not a training attempt.
+func (r *Repository) FindByAttemptProcessID(ctx context.Context, processID string) (*runmodel.TrainingRun, error) {
+	var attempt runmodel.TrainingRunAttempt
+	if err := r.db.WithContext(ctx).First(&attempt, "process_id = ?", processID).Error; err != nil {
+		return nil, err
+	}
+	return r.FindByID(ctx, attempt.TrainingRunID)
+}
+
+// UpdateOnTimeLimit replaces what a run does when an attempt reaches its time limit.
+func (r *Repository) UpdateOnTimeLimit(ctx context.Context, id string, action runmodel.TimeLimitAction) error {
+	return r.db.WithContext(ctx).Model(&runmodel.TrainingRun{}).
+		Where("training_run_id = ?", id).Update("on_time_limit", action).Error
+}
+
 // CreateAttempt records a process submitted for a run.
 func (r *Repository) CreateAttempt(ctx context.Context, attempt *runmodel.TrainingRunAttempt) error {
 	return r.db.WithContext(ctx).Create(attempt).Error

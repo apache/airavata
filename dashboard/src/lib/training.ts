@@ -16,12 +16,22 @@ export interface TrainingAttempt {
   runCommand: string | null;
 }
 
+// What a run does when an attempt's job reaches its wall time: NONE leaves it to the
+// owner, RESUBMIT submits the next attempt, cloned from the timed-out one.
+export type TimeLimitAction = "NONE" | "RESUBMIT";
+
+export const TIME_LIMIT_ACTIONS: { value: TimeLimitAction; label: string }[] = [
+  { value: "NONE", label: "Do nothing" },
+  { value: "RESUBMIT", label: "Resubmit as the next attempt" },
+];
+
 export interface TrainingRun {
   trainingRunId: string;
   name: string;
   userId: string;
   // What the next retry or continue submits. The owner may edit it.
   runCommand: string;
+  onTimeLimit: TimeLimitAction;
   createdAt: number;
   status: ProcessStatusType | null;
   // The latest attempt failed or was cancelled, so it can be retried.
@@ -56,6 +66,7 @@ export interface TrainingRunCreate {
   slurmClusterConfigId: string;
   baseWorkDir: string | null;
   batchJobConfig: BatchJobConfig;
+  onTimeLimit?: TimeLimitAction;
 }
 
 // One GPU's readings, each named for the DCGM field it carries.

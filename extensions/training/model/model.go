@@ -38,10 +38,32 @@ type TrainingRun struct {
 	Name       string `gorm:"column:name;type:varchar(255);not null"`
 	RunCommand string `gorm:"column:run_command;type:text;not null"`
 
+	// OnTimeLimit is what happens when an attempt's job is stopped by the scheduler for
+	// reaching its wall time.
+	OnTimeLimit TimeLimitAction `gorm:"column:on_time_limit;type:varchar(32);not null;default:'NONE'"`
+
 	// When the run was created, in milliseconds since the epoch.
 	CreatedAt int64 `gorm:"column:created_at;not null"`
 
 	Attempts []TrainingRunAttempt `gorm:"foreignKey:TrainingRunID;references:ID;constraint:OnDelete:CASCADE,OnUpdate:CASCADE"`
+}
+
+// TimeLimitAction is a run's preset for an attempt whose job reached its time limit.
+type TimeLimitAction string
+
+const (
+	// TimeLimitActionNone leaves the run as the attempt ended; the owner decides what
+	// comes next.
+	TimeLimitActionNone TimeLimitAction = "NONE"
+	// TimeLimitActionResubmit submits the next attempt, cloned from the timed-out one,
+	// as a continue or retry by the owner would: a training that checkpoints picks up
+	// where the job was stopped.
+	TimeLimitActionResubmit TimeLimitAction = "RESUBMIT"
+)
+
+// Valid reports whether a is one of the known actions.
+func (a TimeLimitAction) Valid() bool {
+	return a == TimeLimitActionNone || a == TimeLimitActionResubmit
 }
 
 // TableName returns the table backing TrainingRun.

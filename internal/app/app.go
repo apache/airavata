@@ -294,6 +294,8 @@ func NewServices(cfg config.Config, db *gorm.DB, repos *Repositories, workflowBa
 	trainingSvc := training.NewService(repos.TrainingRuns, processes, statuses, deployments, templates,
 		processSvs, statusSvc, launchSvc, training.MockMetrics{},
 		training.NewSSHLogSource(clusterConfigs, submissionTasks, sshContext), cfg.TrainingTemplateID)
+	// Applies each run's time limit preset when one of its attempts ends.
+	trainingSvc.Subscribe(processEvents)
 
 	notebookSvc := notebook.NewService(linkSvc, deployments, templates, processSvs, statusSvc, launchSvc,
 		airavataDataStorageSvc, dataProductSvc, dataTransferSvc, cfg.NotebookTemplateID)
