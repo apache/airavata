@@ -22,6 +22,7 @@
 package model
 
 import (
+	iammodel "github.com/apache/airavata/api/iam/model"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -96,10 +97,9 @@ type Template struct {
 	Inputs  []TemplateInput  `gorm:"foreignKey:TemplateID;references:ID;constraint:OnDelete:CASCADE,OnUpdate:CASCADE" json:"inputs,omitempty"`
 	Outputs []TemplateOutput `gorm:"foreignKey:TemplateID;references:ID;constraint:OnDelete:CASCADE,OnUpdate:CASCADE" json:"outputs,omitempty"`
 
-	// The Java entity also mapped a deployments collection. It is omitted here: the
-	// only thing that reads it is the "refuse to delete a template that still has
-	// deployments" check, which is a count against the deployments table, and the
-	// restricting foreign key is already declared on BatchDeployment.Template.
+	Version string         `gorm:"column:version;type:varchar(255)" json:"version,omitempty"`
+	Owner   *iammodel.User `gorm:"foreignKey:OwnerID" json:"owner,omitempty"`
+	OwnerID string         `gorm:"column:owner_id;type:varchar(36)" json:"ownerId,omitempty"`
 }
 
 // TableName returns the table backing Template.

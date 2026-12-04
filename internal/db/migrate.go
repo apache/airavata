@@ -34,6 +34,7 @@ import (
 	iammodel "github.com/apache/airavata/api/iam/model"
 	processmodel "github.com/apache/airavata/api/process/model"
 	sharingmodel "github.com/apache/airavata/api/sharing/model"
+	workflowmodel "github.com/apache/airavata/api/workflow/model"
 	linkspan "github.com/apache/airavata/extensions/linkspan"
 	trainingmodel "github.com/apache/airavata/extensions/training/model"
 )
@@ -121,6 +122,19 @@ func Entities() []any {
 
 		&trainingmodel.TrainingRun{},
 		&trainingmodel.TrainingRunAttempt{},
+
+		&workflowmodel.WorkflowTemplate{},
+		&workflowmodel.WorkflowInput{},
+		&workflowmodel.WorkflowOutput{},
+		&workflowmodel.WorkflowStep{},
+		&workflowmodel.UpstreamStepInputMapping{},
+		&workflowmodel.ConstantInputMapping{},
+		&workflowmodel.WorkflowInputMapping{},
+		&workflowmodel.WorkflowOutputMapping{},
+		&workflowmodel.WorkflowRun{},
+		&workflowmodel.WorkflowRunInput{},
+		&workflowmodel.WorkflowStepRun{},
+		&workflowmodel.WorkflowRunAudit{},
 
 		// The append-only record of what callers did. It references nothing, so it
 		// outlives the users and resources it describes.
