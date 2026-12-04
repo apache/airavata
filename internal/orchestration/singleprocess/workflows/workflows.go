@@ -32,11 +32,11 @@ import (
 
 	model "github.com/apache/airavata/api/process/model"
 	processrepo "github.com/apache/airavata/api/process/repository"
-	"github.com/apache/airavata/internal/orchestration/events"
-	"github.com/apache/airavata/internal/orchestration/execution"
-	"github.com/apache/airavata/internal/orchestration/tasks/batch"
-	"github.com/apache/airavata/internal/orchestration/tasks/data"
-	"github.com/apache/airavata/internal/orchestration/tasks/monitoring"
+	"github.com/apache/airavata/internal/orchestration/singleprocess/events"
+	"github.com/apache/airavata/internal/orchestration/singleprocess/execution"
+	"github.com/apache/airavata/internal/orchestration/singleprocess/tasks/batch"
+	"github.com/apache/airavata/internal/orchestration/singleprocess/tasks/data"
+	"github.com/apache/airavata/internal/orchestration/singleprocess/tasks/monitoring"
 )
 
 // Registrar is where the workflows and the activities they run are registered:

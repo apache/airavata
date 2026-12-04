@@ -30,7 +30,7 @@ import (
 	"github.com/apache/airavata/api/process/repository"
 	"gorm.io/gorm"
 
-	"github.com/apache/airavata/internal/orchestration"
+	"github.com/apache/airavata/internal/orchestration/singleprocess"
 
 	"fmt"
 

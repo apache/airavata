@@ -28,7 +28,7 @@ import (
 
 	model "github.com/apache/airavata/api/process/model"
 	processrepo "github.com/apache/airavata/api/process/repository"
-	"github.com/apache/airavata/internal/orchestration/execution"
+	"github.com/apache/airavata/internal/orchestration/singleprocess/execution"
 )
 
 // Tasks carries out the monitoring tasks of a process. Its methods are workflow

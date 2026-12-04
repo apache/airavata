@@ -41,7 +41,7 @@ import (
 	"github.com/apache/airavata/internal/auth"
 	"github.com/apache/airavata/internal/config"
 	"github.com/apache/airavata/internal/db"
-	"github.com/apache/airavata/internal/orchestration/tasks/monitoring"
+	"github.com/apache/airavata/internal/orchestration/singleprocess/tasks/monitoring"
 	"github.com/apache/airavata/internal/server"
 	"github.com/cschleiden/go-workflows/backend"
 	"github.com/cschleiden/go-workflows/backend/sqlite"

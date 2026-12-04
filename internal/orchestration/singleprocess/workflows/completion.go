@@ -28,8 +28,8 @@ import (
 	"github.com/cschleiden/go-workflows/workflow"
 
 	model "github.com/apache/airavata/api/process/model"
-	"github.com/apache/airavata/internal/orchestration/events"
-	"github.com/apache/airavata/internal/orchestration/execution"
+	"github.com/apache/airavata/internal/orchestration/singleprocess/events"
+	"github.com/apache/airavata/internal/orchestration/singleprocess/execution"
 	internalptr "github.com/apache/airavata/internal/ptr"
 )
 

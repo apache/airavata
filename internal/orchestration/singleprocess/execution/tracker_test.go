@@ -33,7 +33,7 @@ import (
 	model "github.com/apache/airavata/api/process/model"
 	processrepo "github.com/apache/airavata/api/process/repository"
 	"github.com/apache/airavata/internal/db"
-	"github.com/apache/airavata/internal/orchestration/execution"
+	"github.com/apache/airavata/internal/orchestration/singleprocess/execution"
 )
 
 func newTracker(t *testing.T) (*execution.TaskTracker, *processrepo.TaskStatusRepository, *gorm.DB) {

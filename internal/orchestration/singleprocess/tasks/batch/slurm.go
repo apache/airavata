@@ -32,7 +32,7 @@ import (
 	appmodel "github.com/apache/airavata/api/application/model"
 	computemodel "github.com/apache/airavata/api/compute/model"
 	model "github.com/apache/airavata/api/process/model"
-	"github.com/apache/airavata/internal/orchestration/execution"
+	"github.com/apache/airavata/internal/orchestration/singleprocess/execution"
 	ssh "github.com/apache/airavata/internal/ssh"
 )
 

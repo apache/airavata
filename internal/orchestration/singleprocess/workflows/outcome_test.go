@@ -35,7 +35,7 @@ import (
 	model "github.com/apache/airavata/api/process/model"
 	processrepo "github.com/apache/airavata/api/process/repository"
 	"github.com/apache/airavata/internal/db"
-	"github.com/apache/airavata/internal/orchestration/events"
+	"github.com/apache/airavata/internal/orchestration/singleprocess/events"
 )
 
 // runRecorded runs a workflow whose body returns bodyErr under recordingOutcome, with

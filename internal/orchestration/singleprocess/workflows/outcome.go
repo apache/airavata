@@ -27,8 +27,8 @@ import (
 	workflow "github.com/cschleiden/go-workflows/workflow"
 
 	model "github.com/apache/airavata/api/process/model"
-	"github.com/apache/airavata/internal/orchestration/events"
-	"github.com/apache/airavata/internal/orchestration/execution"
+	"github.com/apache/airavata/internal/orchestration/singleprocess/events"
+	"github.com/apache/airavata/internal/orchestration/singleprocess/execution"
 )
 
 // recordingOutcome runs a workflow body between two records of it in the process's
