@@ -95,6 +95,10 @@ tags:
     description: A template bound to a cluster, with the resource request a run starts from.
   - name: SCP Data Storages
     description: Hosts data is staged to and from over SCP.
+  - name: Airavata Data Storage
+    description: |
+      The caller's own storage on the host Airavata runs on, for uploading inputs
+      without registering a storage of their own. At most one per user.
   - name: Data Products
     description: Registered datasets on a storage.
   - name: Sharing
@@ -1694,6 +1698,40 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "502": { $ref: "#/components/responses/BadGateway" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  /api/v1/airavata-data-storage/me:
+    get:
+      tags: [Airavata Data Storage]
+      summary: Get the caller's Airavata data storage
+      description: |
+        Returns 404 until the caller has one; create it with `POST` on the same path.
+      operationId: getMyAiravataDataStorage
+      responses:
+        "200":
+          description: The caller's storage.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AiravataDataStorageResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+    post:
+      tags: [Airavata Data Storage]
+      summary: Create the caller's Airavata data storage
+      description: |
+        Gives the caller a storage on the Airavata host. Register a data product on it
+        with `dataStorageType: AIRAVATA`, this storage's `dataId`, and a path relative
+        to the storage, then `PUT` the content to `/api/v1/data-products/{dataProductId}/content`.
+      operationId: createMyAiravataDataStorage
+      responses:
+        "201":
+          description: The storage was created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AiravataDataStorageResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
         "500": { $ref: "#/components/responses/InternalError" }
 
   /api/v1/scp-data-storages/me:
@@ -3319,7 +3357,7 @@ components:
       enum: [READ, WRITE]
     DataStorageType:
       type: string
-      enum: [SCP, HPC]
+      enum: [SCP, HPC, AIRAVATA]
     ProvisionStatus:
       type: string
       description: |
@@ -4043,6 +4081,15 @@ components:
           enum: [READ, WRITE]
       required: [dataId]
 
+    AiravataDataStorageResponse:
+      type: object
+      properties:
+        dataId: { type: string, format: uuid }
+        dataName: { type: [string, "null"] }
+        dataExpiryTimeout: { type: [integer, "null"] }
+        ownerId: { type: [string, "null"] }
+      required: [dataId]
+
     DataProductRequest:
       type: object
       description: |
@@ -4056,7 +4103,10 @@ components:
         path: { type: string }
         dataStorageId: { type: string, format: uuid }
         dataStorageType:
-          description: Defaults to `SCP`, the only kind `dataStorageId` resolves against.
+          description: |
+            Defaults to `SCP`. With `AIRAVATA`, `dataStorageId` must be the caller's own
+            Airavata data storage and `path` is relative to it; a path that climbs out
+            is clamped to the storage root.
           oneOf:
             - { $ref: "#/components/schemas/DataStorageType" }
             - { type: "null" }

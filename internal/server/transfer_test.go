@@ -33,8 +33,11 @@ import (
 	"testing"
 
 	datactl "github.com/apache/airavata/api/data/controller"
+	datamodel "github.com/apache/airavata/api/data/model"
+	datarepo "github.com/apache/airavata/api/data/repository"
 	datasvc "github.com/apache/airavata/api/data/service"
 	"github.com/apache/airavata/internal/app"
+	"github.com/apache/airavata/internal/transport"
 )
 
 // fakeTransport stands in for SSH. It records what it was asked to move and serves
@@ -50,7 +53,8 @@ type fakeTransport struct {
 	uploads   []string
 	dirs      []string
 
-	endpoints []datasvc.Endpoint
+	// storages records the storage each operation was handed.
+	storages []datamodel.SCPDataStorage
 
 	// err, when set, fails every operation, standing for an unreachable host.
 	err error
@@ -60,9 +64,9 @@ func newFakeTransport() *fakeTransport {
 	return &fakeTransport{content: map[string]string{}}
 }
 
-func (f *fakeTransport) Download(_ context.Context, ep datasvc.Endpoint, remotePath, localPath string) error {
+func (f *fakeTransport) Download(_ context.Context, storage datamodel.SCPDataStorage, remotePath, localPath string) error {
 	f.downloads = append(f.downloads, remotePath)
-	f.endpoints = append(f.endpoints, ep)
+	f.storages = append(f.storages, storage)
 	if f.err != nil {
 		return f.err
 	}
@@ -73,9 +77,9 @@ func (f *fakeTransport) Download(_ context.Context, ep datasvc.Endpoint, remoteP
 	return os.WriteFile(localPath, []byte(body), 0o600)
 }
 
-func (f *fakeTransport) Upload(_ context.Context, ep datasvc.Endpoint, localPath, remotePath string) error {
+func (f *fakeTransport) Upload(_ context.Context, storage datamodel.SCPDataStorage, localPath, remotePath string) error {
 	f.uploads = append(f.uploads, remotePath)
-	f.endpoints = append(f.endpoints, ep)
+	f.storages = append(f.storages, storage)
 	if f.err != nil {
 		return f.err
 	}
@@ -87,7 +91,7 @@ func (f *fakeTransport) Upload(_ context.Context, ep datasvc.Endpoint, localPath
 	return nil
 }
 
-func (f *fakeTransport) MakeDirectory(_ context.Context, _ datasvc.Endpoint, remoteDir string) error {
+func (f *fakeTransport) MakeDirectory(_ context.Context, _ datamodel.SCPDataStorage, remoteDir string) error {
 	f.dirs = append(f.dirs, remoteDir)
 	return f.err
 }
@@ -104,7 +108,14 @@ func (h *harness) withFakeTransport() *fakeTransport {
 	fake := newFakeTransport()
 	repos := app.NewRepositories(h.db)
 	h.svcs.DataTransfer = datasvc.NewDataTransferService(
-		h.db, repos.DataProducts, repos.Shares, repos.SCPDataStorages, repos.SlurmClusterConfigs, repos.GroupMembers, fake)
+		h.db, repos.DataProducts, repos.Shares,
+		map[datamodel.DataStorageType]datarepo.StorageLookup{
+			datamodel.DataStorageTypeSCP: datarepo.LookupOf(repos.SCPDataStorages.FindByID),
+		},
+		repos.SlurmClusterConfigs, repos.GroupMembers,
+		map[datamodel.DataStorageType]transport.Transport[any]{
+			datamodel.DataStorageTypeSCP: transport.Erase[datamodel.SCPDataStorage](fake),
+		})
 	h.rebuild()
 	return fake
 }
@@ -182,13 +193,9 @@ func TestDataProductContentRoundTrip(t *testing.T) {
 	if got := fake.content["/scratch/reads"]; got != "ACGT" {
 		t.Errorf("remote content = %q, want ACGT", got)
 	}
-	if len(fake.endpoints) == 0 || fake.endpoints[0].Host != "reads.example.edu" ||
-		fake.endpoints[0].LoginUser != "runner" {
-		t.Errorf("transfer endpoint = %+v, want the storage's host and login user", fake.endpoints)
-	}
-	// Port 22 is supplied when the storage names none, since a transfer needs one.
-	if fake.endpoints[0].Port != 22 {
-		t.Errorf("port = %d, want 22", fake.endpoints[0].Port)
+	if len(fake.storages) == 0 || fake.storages[0].HostName == nil || *fake.storages[0].HostName != "reads.example.edu" ||
+		fake.storages[0].LoginUser == nil || *fake.storages[0].LoginUser != "runner" {
+		t.Errorf("transfer storage = %+v, want the product's storage with its host and login user", fake.storages)
 	}
 	// The parent directory is made first: a product may name a path no run has created.
 	if len(fake.dirs) != 1 || fake.dirs[0] != "/scratch" {

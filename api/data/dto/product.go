@@ -49,13 +49,12 @@ func (r *DataProductRequest) Validate() []httpx.FieldError {
 	c.NotBlankPtr("path", "Path cannot be blank", r.Path)
 	c.NotBlank("dataStorageId", "Data storage id cannot be blank", r.DataStorageID)
 	if r.DataStorageType != nil && !r.DataStorageType.Valid() {
-		c.Add("dataStorageType", "Data storage type must be SCP")
+		c.Add("dataStorageType", "Data storage type must be one of SCP, HPC, AIRAVATA")
 	}
 	return c.Fields()
 }
 
-// StorageType returns the requested storage type, defaulting to SCP — the only kind
-// there is so far, and the only kind dataStorageId can resolve against.
+// StorageType returns the requested storage type, defaulting to SCP.
 func (r *DataProductRequest) StorageType() model.DataStorageType {
 	if r.DataStorageType == nil {
 		return model.DataStorageTypeSCP

@@ -22,6 +22,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"gorm.io/gorm"
@@ -106,9 +107,10 @@ func (a productAccess) requireControl(ctx context.Context, product *model.DataPr
 // products that were never shared with them.
 type DataProductService struct {
 	productAccess
-	db       *gorm.DB
-	storages *repository.SCPDataStorageRepository
-	users    *iamrepo.UserRepository
+	db               *gorm.DB
+	storages         *repository.SCPDataStorageRepository
+	airavataStorages *repository.AiravataDataStorageRepository
+	users            *iamrepo.UserRepository
 }
 
 // NewDataProductService returns a data product service.
@@ -117,6 +119,7 @@ func NewDataProductService(
 	products *repository.DataProductRepository,
 	sharing *sharingrepo.Repository,
 	storages *repository.SCPDataStorageRepository,
+	airavataStorages *repository.AiravataDataStorageRepository,
 	users *iamrepo.UserRepository,
 	members *iamrepo.GroupMemberRepository,
 ) *DataProductService {
@@ -126,9 +129,10 @@ func NewDataProductService(
 			products: products,
 			sharing:  sharing,
 		},
-		db:       db,
-		storages: storages,
-		users:    users,
+		db:               db,
+		storages:         storages,
+		airavataStorages: airavataStorages,
+		users:            users,
 	}
 }
 
@@ -309,9 +313,44 @@ func (s *DataProductService) Delete(ctx context.Context, id string) error {
 // between a request and a dangling one. The host and the account the dataset is reached
 // under come from the storage itself, so there is nothing else here to agree with.
 func (s *DataProductService) resolveReferences(ctx context.Context, tx *gorm.DB, req *dto.DataProductRequest) error {
+	if req.StorageType() == model.DataStorageTypeAiravata {
+		return s.resolveAiravataStorage(ctx, tx, req)
+	}
 	storage, err := s.storages.WithTx(tx).FindByID(ctx, req.DataStorageID)
 	if err != nil {
 		return notFoundAs(err, "SCP data storage not found: %s", req.DataStorageID)
 	}
 	return requireStorageReadable(ctx, s.access.WithTx(tx), s.sharing.WithTx(tx), storage)
+}
+
+// resolveAiravataStorage checks a product registered on an Airavata storage.
+//
+// An Airavata storage is not shareable, so only its owner may register data on it.
+// The path is rewritten to its clean form relative to the storage root: what is
+// stored is then exactly what upload, download and staging resolve, and a path that
+// tries to climb out of the storage cannot be registered at all.
+func (s *DataProductService) resolveAiravataStorage(ctx context.Context, tx *gorm.DB, req *dto.DataProductRequest) error {
+	principal, err := auth.RequireAuthenticated(ctx)
+	if err != nil {
+		return err
+	}
+	storage, err := s.airavataStorages.WithTx(tx).FindByID(ctx, req.DataStorageID)
+	if err != nil {
+		return notFoundAs(err, "Airavata data storage not found: %s", req.DataStorageID)
+	}
+	if !storage.IsOwnedBy(principal.Name) {
+		return httpx.Forbidden("Access denied: Airavata data storage %s is not yours", storage.ID)
+	}
+	if req.Path == nil {
+		return nil
+	}
+	rel, err := model.CleanStoragePath(*req.Path)
+	if err != nil {
+		if errors.Is(err, model.ErrPathOutsideStorage) {
+			return httpx.BadRequest("Invalid path %q on an Airavata data storage: %v", *req.Path, err)
+		}
+		return err
+	}
+	req.Path = &rel
+	return nil
 }

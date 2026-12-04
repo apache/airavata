@@ -66,6 +66,7 @@ func NewExecutionEngine(dataStagingTasks *processrepo.DataStagingTaskRepository,
 	jobMonitoringTasks *processrepo.JobMonitoringTaskRepository,
 	dataProducts *datastorerepo.DataProductRepository,
 	scpStorages *datastorerepo.SCPDataStorageRepository,
+	airavataStorages *datastorerepo.AiravataDataStorageRepository,
 	slurmClusterConfigs *computerepo.SlurmClusterConfigRepository,
 	processes *processrepo.ProcessRepository,
 	batchDeployments *applicationrepo.BatchDeploymentRepository,
@@ -76,7 +77,6 @@ func NewExecutionEngine(dataStagingTasks *processrepo.DataStagingTaskRepository,
 	processWorkflows *processrepo.WorkflowRepository,
 	workflowBackend backend.Backend,
 	sshContext *ssh.GlobalSSHContext,
-	links batch.LinkIssuer,
 ) *ExecutionEngine {
 
 	// workflowBackend may be nil in tests to prevent sqlite driver collision. Only create
@@ -90,8 +90,8 @@ func NewExecutionEngine(dataStagingTasks *processrepo.DataStagingTaskRepository,
 
 	return &ExecutionEngine{
 		workflows: workflows.New(
-			data.New(processes, dataStagingTasks, dataProducts, scpStorages, slurmClusterConfigs, sshContext, tracker),
-			batch.New(processes, jobSubmissionTasks, slurmClusterConfigs, batchDeployments, templates, batchStatus, sshContext, tracker, links),
+			data.New(processes, dataStagingTasks, dataProducts, scpStorages, airavataStorages, slurmClusterConfigs, sshContext, tracker),
+			batch.New(processes, jobSubmissionTasks, slurmClusterConfigs, batchDeployments, templates, batchStatus, sshContext, tracker),
 			monitoring.New(processes, jobMonitoringTasks, tracker),
 			dataStagingTasks, jobSubmissionTasks, jobMonitoringTasks, processStatus,
 			processWorkflows,

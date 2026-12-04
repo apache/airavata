@@ -100,6 +100,7 @@ compose database.
 | `AIRAVATA_LANDING_DIR` | *(unset)* | A directory holding your own [landing page](#landing-page), served in place of the standard one. |
 | `AIRAVATA_CORS_ALLOWED_ORIGINS` | `*` | Comma-separated allowed origins. The server echoes the caller's origin rather than sending `*`, because every authenticated call carries an `Authorization` header and browsers reject the wildcard for credentialed requests. |
 | `AIRAVATA_PUBLIC_URL` | `http://localhost:<SERVER_PORT>` | Where compute nodes reach this server. A job running [Linkspan](https://github.com/cyber-shuttle/linkspan) links back to its `ws(s)` form so the dashboard can open the job's Jupyter Server ([docs/notebooks.md](docs/notebooks.md)). Set it to the public `https://` URL in production. |
+| `AIRAVATA_DATA_STORAGE_PATH` | `/tmp/airavata/data-storage` | The directory on this host under which each user's [Airavata data storage](docs/data-product.md#airavata-data-storage) is created, one subdirectory per user. Set it to persistent storage in production. |
 
 ### Database
 

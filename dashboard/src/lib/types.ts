@@ -305,6 +305,17 @@ export interface SCPDataStorage {
   permission?: Permission;
 }
 
+// The caller's own storage on the Airavata host, for uploaded inputs. At most one per
+// user; data products on it carry paths relative to it.
+export interface AiravataDataStorage {
+  dataId: string;
+  dataName: string | null;
+  dataExpiryTimeout: number | null;
+  ownerId: string | null;
+}
+
+export type DataStorageType = "SCP" | "HPC" | "AIRAVATA";
+
 export type ProvisionStatus =
   | "REGISTERD"
   | "PROVISIONING"
@@ -322,7 +333,7 @@ export interface DataProduct {
   provisionStatus: ProvisionStatus | null;
   ownerId: string | null;
   dataStorageId: string | null;
-  dataStorageType: string;
+  dataStorageType: DataStorageType;
   createdAt: number;
   permission?: Permission;
 }
