@@ -31,7 +31,6 @@ import (
 
 	applicationrepo "github.com/apache/airavata/api/application/repository"
 	iamrepo "github.com/apache/airavata/api/iam/repository"
-	processdto "github.com/apache/airavata/api/process/dto"
 	processmodel "github.com/apache/airavata/api/process/model"
 	processrepo "github.com/apache/airavata/api/process/repository"
 	dto "github.com/apache/airavata/api/workflow/dto"
@@ -54,12 +53,13 @@ type RunService struct {
 	stagingTasks    *processrepo.DataStagingTaskRepository
 	submissionTasks *processrepo.JobSubmissionTaskRepository
 	users           *iamrepo.UserRepository
-	launcher        ProcessLauncher
+	engine          RootLauncher
 }
 
-// ProcessLauncher launches one process; the process launch service implements it.
-type ProcessLauncher interface {
-	LaunchProcess(ctx context.Context, processID string) (*processdto.Response, error)
+// RootLauncher launches the steps of a RUNNING run that read no upstream output; the
+// workflow engine implements it.
+type RootLauncher interface {
+	LaunchRoots(ctx context.Context, runID string) error
 }
 
 // NewRunService returns a workflow run service.
@@ -73,58 +73,31 @@ func NewRunService(
 	stagingTasks *processrepo.DataStagingTaskRepository,
 	submissionTasks *processrepo.JobSubmissionTaskRepository,
 	users *iamrepo.UserRepository,
-	launcher ProcessLauncher,
+	engine RootLauncher,
 ) *RunService {
 	return &RunService{
 		db: db, runs: runs, templates: templates, applications: applications,
 		deployments: deployments, processes: processes,
-		stagingTasks: stagingTasks, submissionTasks: submissionTasks, users: users, launcher: launcher,
+		stagingTasks: stagingTasks, submissionTasks: submissionTasks, users: users, engine: engine,
 	}
 }
 
-// Launch starts a PENDING run: it moves the run to RUNNING and launches the process of
+// Launch starts a PENDING run: it moves the run to RUNNING and has the engine launch
 // every step that reads no upstream output, i.e. whose inputs come only from workflow
-// inputs, constants or the process itself. Steps reading an upstream output stay PENDING
-// for the engine to launch once their parents complete. A step whose launch fails is
-// marked FAILED; the others still launch. Owner or workflow:manage_any.
+// inputs, constants or the process itself. The other steps stay PENDING until their
+// parents complete. Owner or workflow:manage_any.
 func (s *RunService) Launch(ctx context.Context, id string) (*dto.RunResponse, error) {
 	run, err := s.load(ctx, s.runs, id)
 	if err != nil {
 		return nil, err
-	}
-	template, err := s.templates.FindByID(ctx, run.WorkflowTemplateID)
-	if err != nil {
-		return nil, notFoundAs(err, "Workflow template not found: %s", run.WorkflowTemplateID)
 	}
 	if ok, err := s.runs.TransitionRun(ctx, run.ID, model.WorkflowRunStatusPending, model.WorkflowRunStatusRunning, nil, nowMillis()); err != nil {
 		return nil, err
 	} else if !ok {
 		return nil, httpx.Conflict("Workflow run %s is not pending", id)
 	}
-
-	roots := map[string]bool{}
-	for _, st := range template.Steps {
-		roots[st.ID] = len(st.UpstreamStepInputMappings) == 0
-	}
-	for _, sr := range run.StepRuns {
-		if !roots[sr.WorkflowStepID] {
-			continue
-		}
-		// Claimed before launching, so a process is never launched twice.
-		ok, err := s.runs.TransitionStepRun(ctx, sr.ID, model.WorkflowStepRunStatusLaunching, "Run launched", nowMillis())
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			continue
-		}
-		to, reason := model.WorkflowStepRunStatusLaunched, "Process launched"
-		if _, err := s.launcher.LaunchProcess(ctx, sr.ProcessID); err != nil {
-			to, reason = model.WorkflowStepRunStatusFailed, "Launch failed: "+err.Error()
-		}
-		if _, err := s.runs.TransitionStepRun(ctx, sr.ID, to, reason, nowMillis()); err != nil {
-			return nil, err
-		}
+	if err := s.engine.LaunchRoots(ctx, run.ID); err != nil {
+		return nil, err
 	}
 	return s.Get(ctx, id)
 }

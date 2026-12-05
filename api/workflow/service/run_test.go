@@ -40,6 +40,7 @@ import (
 	"github.com/apache/airavata/internal/auth"
 	"github.com/apache/airavata/internal/db"
 	"github.com/apache/airavata/internal/httpx"
+	"github.com/apache/airavata/internal/orchestration/multiprocess"
 )
 
 // fakeLauncher records the processes launched and fails those in fail.
@@ -102,7 +103,8 @@ func TestLaunchStartsOnlyRootSteps(t *testing.T) {
 	must(runs.Create(ctx, run))
 
 	launcher := &fakeLauncher{fail: map[string]bool{procs["c"]: true}}
-	svc := service.NewRunService(gdb, runs, templates, nil, nil, nil, nil, nil, nil, launcher)
+	engine := multiprocess.NewMultiProcessWorkflowEngine(runs, templates, nil, nil, launcher)
+	svc := service.NewRunService(gdb, runs, templates, nil, nil, nil, nil, nil, nil, engine)
 	got, err := svc.Launch(ctx, "run")
 	must(err)
 

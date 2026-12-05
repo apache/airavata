@@ -2,6 +2,7 @@ package multiprocess
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -17,6 +18,7 @@ import (
 	applicationrepo "github.com/apache/airavata/api/application/repository"
 	computemodel "github.com/apache/airavata/api/compute/model"
 	iammodel "github.com/apache/airavata/api/iam/model"
+	processdto "github.com/apache/airavata/api/process/dto"
 	processmodel "github.com/apache/airavata/api/process/model"
 	processrepo "github.com/apache/airavata/api/process/repository"
 	workflowmodel "github.com/apache/airavata/api/workflow/model"
@@ -36,6 +38,18 @@ type fixture struct {
 	batches    map[string]*processmodel.BatchJobProcess // by step name
 	foldInputs map[string]string                        // input name -> template input id
 	alignment  *processmodel.TemplateOutputMapping      // search's output mapping
+	launcher   *fakeLauncher
+}
+
+// fakeLauncher records the processes launched, failing every launch when err is set.
+type fakeLauncher struct {
+	launched []string
+	err      error
+}
+
+func (l *fakeLauncher) LaunchProcess(_ context.Context, id string) (*processdto.Response, error) {
+	l.launched = append(l.launched, id)
+	return nil, l.err
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -116,7 +130,8 @@ func newFixture(t *testing.T) *fixture {
 	f.must(runs.Create(context.Background(), run))
 	f.runID = run.ID
 
-	f.engine = NewMultiProcessWorkflowEngine(runs, templates, processrepo.NewProcessRepository(gdb), applicationrepo.NewTemplateRepository(gdb))
+	f.launcher = &fakeLauncher{}
+	f.engine = NewMultiProcessWorkflowEngine(runs, templates, processrepo.NewProcessRepository(gdb), applicationrepo.NewTemplateRepository(gdb), f.launcher)
 	return f
 }
 
@@ -227,7 +242,7 @@ func (f *fixture) searchCompletes() {
 }
 
 // When search's process completes, search is marked COMPLETED, and fold, whose only
-// parent is search, is claimed and fed.
+// parent is search, is claimed, fed and launched.
 func TestOnProcessEndedClaimsAndFeedsReadyDependent(t *testing.T) {
 	f := newFixture(t)
 	f.setStatus("search", workflowmodel.WorkflowStepRunStatusLaunched)
@@ -238,8 +253,11 @@ func TestOnProcessEndedClaimsAndFeedsReadyDependent(t *testing.T) {
 	if got := f.stepRun("search").Status; got != workflowmodel.WorkflowStepRunStatusCompleted {
 		t.Errorf("search = %s, want COMPLETED", got)
 	}
-	if got := f.stepRun("fold").Status; got != workflowmodel.WorkflowStepRunStatusLaunching {
-		t.Errorf("fold = %s, want LAUNCHING", got)
+	if got := f.stepRun("fold").Status; got != workflowmodel.WorkflowStepRunStatusLaunched {
+		t.Errorf("fold = %s, want LAUNCHED", got)
+	}
+	if len(f.launcher.launched) != 1 || f.launcher.launched[0] != *f.batches["fold"].ProcessID {
+		t.Errorf("launched %v, want fold's process", f.launcher.launched)
 	}
 	if values, _ := f.foldValues(); values[f.foldInputs["seed"]] != "dp-123" {
 		t.Errorf("fold's seed = %q, want dp-123", values[f.foldInputs["seed"]])
@@ -247,8 +265,11 @@ func TestOnProcessEndedClaimsAndFeedsReadyDependent(t *testing.T) {
 
 	// The same event delivered again changes nothing: fold is already claimed.
 	f.searchCompletes()
-	if got := f.stepRun("fold").Status; got != workflowmodel.WorkflowStepRunStatusLaunching {
-		t.Errorf("after redelivery fold = %s, want LAUNCHING", got)
+	if got := f.stepRun("fold").Status; got != workflowmodel.WorkflowStepRunStatusLaunched {
+		t.Errorf("after redelivery fold = %s, want LAUNCHED", got)
+	}
+	if len(f.launcher.launched) != 1 {
+		t.Errorf("after redelivery launched %v, want one launch", f.launcher.launched)
 	}
 }
 
@@ -285,5 +306,78 @@ func TestOnProcessEndedWaitsForParentWithoutStepRun(t *testing.T) {
 
 	if got := f.stepRun("fold").Status; got != workflowmodel.WorkflowStepRunStatusPending {
 		t.Errorf("fold = %s, want PENDING while prep has no step run", got)
+	}
+}
+
+// A dependent whose launch fails is marked FAILED.
+func TestOnProcessEndedMarksFailedLaunch(t *testing.T) {
+	f := newFixture(t)
+	f.setStatus("search", workflowmodel.WorkflowStepRunStatusLaunched)
+	f.setStatus("fold", workflowmodel.WorkflowStepRunStatusPending)
+	f.launcher.err = errors.New("cluster unreachable")
+
+	f.searchCompletes()
+
+	if got := f.stepRun("fold"); got.Status != workflowmodel.WorkflowStepRunStatusFailed {
+		t.Errorf("fold = %s, want FAILED", got.Status)
+	}
+	if got := f.runStatus(); got != workflowmodel.WorkflowRunStatusFailed {
+		t.Errorf("run = %s, want FAILED", got)
+	}
+}
+
+// runStatus reads the run's status.
+func (f *fixture) runStatus() workflowmodel.WorkflowRunStatus {
+	f.t.Helper()
+	var run workflowmodel.WorkflowRun
+	f.must(f.gdb.First(&run, "workflow_run_id = ?", f.runID).Error)
+	return run.Status
+}
+
+// The run stays RUNNING while a step is unfinished, and completes with its last step.
+func TestRunCompletesWithItsLastStep(t *testing.T) {
+	f := newFixture(t)
+	f.setStatus("search", workflowmodel.WorkflowStepRunStatusLaunched)
+	f.setStatus("fold", workflowmodel.WorkflowStepRunStatusPending)
+
+	f.searchCompletes()
+	if got := f.runStatus(); got != workflowmodel.WorkflowRunStatusRunning {
+		t.Errorf("after search run = %s, want RUNNING", got)
+	}
+	f.must(f.engine.onProcessEnded(context.Background(), events.Event{
+		Type: events.ProcessCompleted, ProcessID: *f.batches["fold"].ProcessID,
+	}))
+	if got := f.runStatus(); got != workflowmodel.WorkflowRunStatusCompleted {
+		t.Errorf("after fold run = %s, want COMPLETED", got)
+	}
+}
+
+// A failed process fails its launched step, skips its pending dependents and fails the
+// run; a step that ended otherwise keeps its status.
+func TestOnProcessFailed(t *testing.T) {
+	f := newFixture(t)
+	fail := func() {
+		f.t.Helper()
+		f.must(f.engine.onProcessFailed(context.Background(), events.Event{
+			Type: events.ProcessFailed, ProcessID: *f.batches["search"].ProcessID,
+		}))
+	}
+	f.setStatus("search", workflowmodel.WorkflowStepRunStatusLaunched)
+	f.setStatus("fold", workflowmodel.WorkflowStepRunStatusPending)
+	fail()
+	if got := f.stepRun("search").Status; got != workflowmodel.WorkflowStepRunStatusFailed {
+		t.Errorf("search = %s, want FAILED", got)
+	}
+	if got := f.stepRun("fold").Status; got != workflowmodel.WorkflowStepRunStatusSkipped {
+		t.Errorf("fold = %s, want SKIPPED", got)
+	}
+	if got := f.runStatus(); got != workflowmodel.WorkflowRunStatusFailed {
+		t.Errorf("run = %s, want FAILED", got)
+	}
+
+	f.setStatus("search", workflowmodel.WorkflowStepRunStatusCancelled)
+	fail()
+	if got := f.stepRun("search").Status; got != workflowmodel.WorkflowStepRunStatusCancelled {
+		t.Errorf("search = %s, want CANCELLED", got)
 	}
 }

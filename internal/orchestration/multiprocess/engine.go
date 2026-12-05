@@ -12,10 +12,12 @@ import (
 
 	applicationmodel "github.com/apache/airavata/api/application/model"
 	applicationrepo "github.com/apache/airavata/api/application/repository"
+	processdto "github.com/apache/airavata/api/process/dto"
 	processmodel "github.com/apache/airavata/api/process/model"
 	processrepo "github.com/apache/airavata/api/process/repository"
 	workflowmodel "github.com/apache/airavata/api/workflow/model"
 	workflowrepo "github.com/apache/airavata/api/workflow/repository"
+	"github.com/apache/airavata/internal/auth"
 	"github.com/apache/airavata/internal/orchestration/singleprocess/events"
 )
 
@@ -26,6 +28,12 @@ type MultiProcessWorkflowEngine struct {
 	// Resolves the application input and output names a workflow mapping uses to the ids
 	// process mappings are keyed by.
 	applicationRepository *applicationrepo.TemplateRepository
+	launcher              ProcessLauncher
+}
+
+// ProcessLauncher launches one process; the process launch service implements it.
+type ProcessLauncher interface {
+	LaunchProcess(ctx context.Context, processID string) (*processdto.Response, error)
 }
 
 // NewMultiProcessWorkflowEngine returns an engine over the given repositories.
@@ -34,10 +42,11 @@ func NewMultiProcessWorkflowEngine(
 	templates *workflowrepo.TemplateRepository,
 	processes *processrepo.ProcessRepository,
 	applications *applicationrepo.TemplateRepository,
+	launcher ProcessLauncher,
 ) *MultiProcessWorkflowEngine {
 	return &MultiProcessWorkflowEngine{
 		runRepository: runs, templateRepository: templates,
-		processRepository: processes, applicationRepository: applications,
+		processRepository: processes, applicationRepository: applications, launcher: launcher,
 	}
 }
 
@@ -45,6 +54,130 @@ func NewMultiProcessWorkflowEngine(
 // called once at startup.
 func (e *MultiProcessWorkflowEngine) Subscribe(bus *events.Bus) {
 	bus.Subscribe(events.ProcessCompleted, "multiprocess.onProcessEnded", e.onProcessEnded)
+	bus.Subscribe(events.ProcessFailed, "multiprocess.onProcessFailed", e.onProcessFailed)
+}
+
+// onProcessFailed marks the step a failed process carries out FAILED, if it was
+// launching or launched. Its dependents stay PENDING.
+func (e *MultiProcessWorkflowEngine) onProcessFailed(ctx context.Context, event events.Event) error {
+	run, err := e.runRepository.FindStepRunByProcessID(ctx, event.ProcessID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if run.Status != workflowmodel.WorkflowStepRunStatusLaunching && run.Status != workflowmodel.WorkflowStepRunStatusLaunched {
+		return nil
+	}
+	return e.failStep(ctx, run, "Process failed")
+}
+
+// LaunchRoots launches every PENDING step of a run that reads no upstream output; the
+// others are launched as their parents complete. The caller has moved the run to RUNNING.
+func (e *MultiProcessWorkflowEngine) LaunchRoots(ctx context.Context, runID string) error {
+	run, err := e.runRepository.FindByID(ctx, runID)
+	if err != nil {
+		return err
+	}
+	for i := range run.StepRuns {
+		sr := &run.StepRuns[i]
+		parents, err := e.templateRepository.FindParentSteps(ctx, sr.WorkflowStepID)
+		if err != nil {
+			return err
+		}
+		if len(parents) > 0 || sr.Status != workflowmodel.WorkflowStepRunStatusPending {
+			continue
+		}
+		if ok, err := e.runRepository.TransitionStepRun(ctx, sr.ID, workflowmodel.WorkflowStepRunStatusLaunching, "Run launched", time.Now().UnixMilli()); err != nil || !ok {
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		if err := e.launchStep(ctx, sr); err != nil {
+			return err
+		}
+	}
+	// A run whose every root failed to launch has ended already.
+	return e.settleRun(ctx, runID)
+}
+
+// failStep marks a step FAILED, every step downstream of it that is still PENDING
+// SKIPPED, since it can no longer get its inputs, and then settles the run.
+func (e *MultiProcessWorkflowEngine) failStep(ctx context.Context, stepRun *workflowmodel.WorkflowStepRun, reason string) error {
+	now := time.Now().UnixMilli()
+	if _, err := e.runRepository.TransitionStepRun(ctx, stepRun.ID, workflowmodel.WorkflowStepRunStatusFailed, reason, now); err != nil {
+		return err
+	}
+	queue, seen := []string{stepRun.WorkflowStepID}, map[string]bool{}
+	for len(queue) > 0 {
+		stepID := queue[0]
+		queue = queue[1:]
+		dependents, err := e.templateRepository.FindDependentSteps(ctx, stepID)
+		if err != nil {
+			return err
+		}
+		for _, dep := range dependents {
+			if seen[dep.ID] {
+				continue
+			}
+			seen[dep.ID] = true
+			queue = append(queue, dep.ID)
+			depRun, err := e.runRepository.FindStepRunByStepID(ctx, stepRun.WorkflowRunID, dep.ID)
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if depRun.Status == workflowmodel.WorkflowStepRunStatusPending {
+				if _, err := e.runRepository.TransitionStepRun(ctx, depRun.ID, workflowmodel.WorkflowStepRunStatusSkipped, "An upstream step failed", now); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return e.settleRun(ctx, stepRun.WorkflowRunID)
+}
+
+// settleRun ends a RUNNING run once none of its steps can still change: COMPLETED when
+// every step completed, FAILED otherwise.
+func (e *MultiProcessWorkflowEngine) settleRun(ctx context.Context, runID string) error {
+	run, err := e.runRepository.FindByID(ctx, runID)
+	if err != nil {
+		return err
+	}
+	to := workflowmodel.WorkflowRunStatusCompleted
+	for _, sr := range run.StepRuns {
+		switch sr.Status {
+		case workflowmodel.WorkflowStepRunStatusCompleted:
+		case workflowmodel.WorkflowStepRunStatusFailed, workflowmodel.WorkflowStepRunStatusSkipped, workflowmodel.WorkflowStepRunStatusCancelled:
+			to = workflowmodel.WorkflowRunStatusFailed
+		default:
+			return nil // a step is still pending or running
+		}
+	}
+	reason := "Every step completed"
+	if to == workflowmodel.WorkflowRunStatusFailed {
+		reason = "A step did not complete"
+	}
+	_, err = e.runRepository.TransitionRun(ctx, runID, workflowmodel.WorkflowRunStatusRunning, to, &reason, time.Now().UnixMilli())
+	return err
+}
+
+// launchStep launches a claimed (LAUNCHING) step's process as the run's owner, since no
+// request is behind it, and marks the step LAUNCHED, or FAILED with the reason.
+func (e *MultiProcessWorkflowEngine) launchStep(ctx context.Context, stepRun *workflowmodel.WorkflowStepRun) error {
+	run, err := e.runRepository.FindByID(ctx, stepRun.WorkflowRunID)
+	if err == nil {
+		_, err = e.launcher.LaunchProcess(auth.WithPrincipal(ctx, &auth.Principal{Name: run.OwnerID}), stepRun.ProcessID)
+	}
+	if err != nil {
+		return e.failStep(ctx, stepRun, "Launch failed: "+err.Error())
+	}
+	_, err = e.runRepository.TransitionStepRun(ctx, stepRun.ID, workflowmodel.WorkflowStepRunStatusLaunched, "Process launched", time.Now().UnixMilli())
+	return err
 }
 
 func (e *MultiProcessWorkflowEngine) onProcessEnded(ctx context.Context, event events.Event) error {
@@ -113,6 +246,11 @@ func (e *MultiProcessWorkflowEngine) onProcessEnded(ctx context.Context, event e
 		}
 
 		slog.Info("Step run found for dependent step", "stepID", depStep.ID, "runID", currentStepRun.ID)
+		// Only a PENDING step is claimed: one already claimed, launched or ended is left
+		// alone, so a redelivered event does not launch it again.
+		if currentStepRun.Status != workflowmodel.WorkflowStepRunStatusPending {
+			continue
+		}
 		parentSteps, err := e.templateRepository.FindParentSteps(ctx, currentStepRun.WorkflowStepID)
 		if err != nil {
 			slog.Error("Error finding parent steps for step", "stepID", currentStepRun.WorkflowStepID, "error", err)
@@ -166,15 +304,17 @@ func (e *MultiProcessWorkflowEngine) onProcessEnded(ctx context.Context, event e
 		// Fed only after the claim above, so one handler alone writes this step's inputs.
 		if err := e.overrideProcessInputs(ctx, currentStepRun, parentStepRuns); err != nil {
 			slog.Error("Error feeding upstream outputs to step", "stepID", currentStepRun.WorkflowStepID, "runID", currentStepRun.ID, "error", err)
-			if _, terr := e.runRepository.TransitionStepRun(ctx, currentStepRun.ID, workflowmodel.WorkflowStepRunStatusFailed,
-				"Could not feed upstream outputs: "+err.Error(), time.Now().UnixMilli()); terr != nil {
+			if terr := e.failStep(ctx, currentStepRun, "Could not feed upstream outputs: "+err.Error()); terr != nil {
 				slog.Error("Error marking step run failed", "stepID", currentStepRun.WorkflowStepID, "runID", currentStepRun.ID, "error", terr)
 			}
 			continue
 		}
+		if err := e.launchStep(ctx, currentStepRun); err != nil {
+			slog.Error("Error recording launch of step", "stepID", currentStepRun.WorkflowStepID, "runID", currentStepRun.ID, "error", err)
+		}
 	}
-	// Handle the process ended event here
-	return nil
+	// The last step to complete ends the run.
+	return e.settleRun(ctx, run.WorkflowRunID)
 }
 
 // overrideProcessInputs fills each input of currentStepRun's process that an upstream

@@ -56,6 +56,7 @@ import (
 	linkspan "github.com/apache/airavata/extensions/linkspan"
 	notebook "github.com/apache/airavata/extensions/linkspan/notebook"
 	training "github.com/apache/airavata/extensions/training"
+	"github.com/apache/airavata/internal/orchestration/multiprocess"
 	orchestration "github.com/apache/airavata/internal/orchestration/singleprocess"
 	"github.com/apache/airavata/internal/orchestration/singleprocess/events"
 	"github.com/apache/airavata/internal/ssh"
@@ -307,6 +308,10 @@ func NewServices(cfg config.Config, db *gorm.DB, repos *Repositories, workflowBa
 		training.NewSSHLogSource(clusterConfigs, submissionTasks, sshContext), cfg.TrainingTemplateID)
 	// Applies each run's time limit preset when one of its attempts ends.
 	trainingSvc.Subscribe(processEvents)
+	// Completes or fails workflow steps as their processes end, and feeds and launches
+	// the steps that become ready.
+	workflowEngine := multiprocess.NewMultiProcessWorkflowEngine(repos.WorkflowRuns, repos.WorkflowTemplates, processes, templates, launchSvc)
+	workflowEngine.Subscribe(processEvents)
 
 	notebookSvc := notebook.NewService(linkSvc, deployments, templates, processSvs, statusSvc, launchSvc,
 		airavataDataStorageSvc, dataProductSvc, dataTransferSvc, cfg.NotebookTemplateID)
@@ -365,7 +370,7 @@ func NewServices(cfg config.Config, db *gorm.DB, repos *Repositories, workflowBa
 
 		WorkflowTemplate: workflowsvc.NewTemplateService(db, repos.WorkflowTemplates, templates, users),
 		WorkflowRun: workflowsvc.NewRunService(db, repos.WorkflowRuns, repos.WorkflowTemplates, templates,
-			deployments, processes, stagingTasks, submissionTasks, users, launchSvc),
+			deployments, processes, stagingTasks, submissionTasks, users, workflowEngine),
 
 		Link:     linkSvc,
 		Notebook: notebookSvc,
