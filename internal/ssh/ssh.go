@@ -262,6 +262,12 @@ func RunSSHCommand(ctx context.Context, dialConfig SSHDialConfig, sshContext *Gl
 // such as a whole job log handed straight to an HTTP response. What went to stderr is
 // returned, and folded into the error as RunSSHCommand does.
 func StreamSSHCommand(ctx context.Context, dialConfig SSHDialConfig, sshContext *GlobalSSHContext, command, target string, w io.Writer) (string, error) {
+	return runSSHSession(ctx, dialConfig, sshContext, command, target, nil, w)
+}
+
+// runSSHSession runs one command with stdin (nil for none) fed to it and its stdout
+// copied into w, returning its stderr as StreamSSHCommand does.
+func runSSHSession(ctx context.Context, dialConfig SSHDialConfig, sshContext *GlobalSSHContext, command, target string, stdin io.Reader, w io.Writer) (string, error) {
 	client, err := dialSSH(ctx, dialConfig, sshContext)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", target, err)
@@ -275,6 +281,7 @@ func StreamSSHCommand(ctx context.Context, dialConfig SSHDialConfig, sshContext 
 	defer session.Close()
 
 	var stderr bytes.Buffer
+	session.Stdin = stdin
 	session.Stdout = w
 	session.Stderr = &stderr
 

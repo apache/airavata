@@ -121,7 +121,7 @@ function RunWizard() {
     const read = downstream.get(s.id!) ?? new Set();
     const published = new Set(s.workflowOutputMappings.map((m) => m.stepOutputName));
     for (const o of app(s.applicationTemplateId)?.outputs ?? [])
-      if (read.has(o.outputName) || (published.has(o.outputName) && o.outputType === "FILE")) out[o.outputName] = TRACK;
+      if (read.has(o.outputName) || (published.has(o.outputName) && (o.outputType === "FILE" || o.outputType === "DIRECTORY"))) out[o.outputName] = TRACK;
     return out;
   }
 
@@ -403,9 +403,10 @@ function RunWizard() {
                               <option value="" disabled={mustTrack}>
                                 Not collected
                               </option>
-                              {(o.outputType === "FILE" || mustTrack) && <option value={TRACK}>Track in place (no copy)</option>}
+                              {(o.outputType === "FILE" || o.outputType === "DIRECTORY" || mustTrack) && <option value={TRACK}>Track in place (no copy)</option>}
+                              {/* Launch copies a file output to a file product and a directory output into a directory product. */}
                               {(products.data ?? [])
-                                .filter((p) => (o.outputType === "FILE" ? p.isFile : !p.isFile || o.outputType === "FILE_LIST"))
+                                .filter((p) => (o.outputType === "FILE" && p.isFile) || (o.outputType === "DIRECTORY" && !p.isFile))
                                 .map((p) => (
                                   <option key={p.dataId} value={p.dataId}>
                                     Copy to {p.dataName ?? p.dataId}

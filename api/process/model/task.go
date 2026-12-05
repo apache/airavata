@@ -64,6 +64,10 @@ type DataStagingTask struct {
 	// This could be a json array of file paths, or a single file path
 	DestinationPath *string `gorm:"column:destination_path;type:text" json:"destinationPath,omitempty"`
 
+	// IsDirectory marks a task that copies a directory, with everything under it,
+	// rather than a single file.
+	IsDirectory bool `gorm:"column:is_directory;not null;default:false" json:"isDirectory"`
+
 	// The action to take if the task fails. This is a string that can be used to determine what to do next.
 	OnFailure  *OnFailureAction `gorm:"column:on_failure;type:varchar(32)" json:"onFailure,omitempty"`
 	RetryCount *int             `gorm:"column:retry_count;type:int" json:"retryCount,omitempty"`

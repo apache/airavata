@@ -77,7 +77,7 @@ func New(processes *processrepo.ProcessRepository,
 	}
 }
 
-// CopyData stages one file between the task's two storages, recording the task's status
+// CopyData stages one file or directory between the task's two storages, recording the task's status
 // as it goes.
 func (a *Tasks) CopyData(ctx context.Context, executionContext *execution.Context, processId string, dataStagingTaskId string) (*execution.Context, error) {
 	return a.tracker.Track(ctx, processId, dataStagingTaskId, model.TaskTypeDataStaging, executionContext, func() (*execution.Context, error) {
@@ -144,7 +144,7 @@ func (a *Tasks) copyData(ctx context.Context, executionContext *execution.Contex
 			*process.OwnerID,
 		)
 
-		err = ssh.DownloadFileFromSCP(ctx, dialConfig, a.sshContext, *dataStagingTask.SourcePath, localTempDataPath)
+		err = download(ctx, dialConfig, a.sshContext, dataStagingTask.IsDirectory, *dataStagingTask.SourcePath, localTempDataPath)
 		if err != nil {
 			slog.Error("Failed to download file through SCP", "taskId", dataStagingTask.ID, "processId", *dataStagingTask.ProcessID,
 				"sourcePath", *dataStagingTask.SourcePath, "destinationPath", localTempDataPath, "error", err)
@@ -162,7 +162,7 @@ func (a *Tasks) copyData(ctx context.Context, executionContext *execution.Contex
 		if err != nil {
 			return nil, err
 		}
-		if err := copyLocalFile(source, localTempDataPath); err != nil {
+		if err := copyLocal(dataStagingTask.IsDirectory, source, localTempDataPath); err != nil {
 			slog.Error("Failed to read file from Airavata storage", "taskId", dataStagingTask.ID, "processId", *dataStagingTask.ProcessID,
 				"sourcePath", *dataStagingTask.SourcePath, "error", err)
 			return nil, err
@@ -185,7 +185,7 @@ func (a *Tasks) copyData(ctx context.Context, executionContext *execution.Contex
 			*process.OwnerID,
 		)
 
-		err = ssh.DownloadFileFromSCP(ctx, dialConfig, a.sshContext, *dataStagingTask.SourcePath, localTempDataPath)
+		err = download(ctx, dialConfig, a.sshContext, dataStagingTask.IsDirectory, *dataStagingTask.SourcePath, localTempDataPath)
 		if err != nil {
 			slog.Error("Failed to download file from HPC", "taskId", dataStagingTask.ID, "processId", *dataStagingTask.ProcessID,
 				"sourcePath", *dataStagingTask.SourcePath, "destinationPath", localTempDataPath, "error", err)
@@ -216,7 +216,7 @@ func (a *Tasks) copyData(ctx context.Context, executionContext *execution.Contex
 			return nil, err
 		}
 
-		err = ssh.UploadFileToSCP(ctx, dialConfig, a.sshContext, localTempDataPath, *dataStagingTask.DestinationPath)
+		err = upload(ctx, dialConfig, a.sshContext, dataStagingTask.IsDirectory, localTempDataPath, *dataStagingTask.DestinationPath)
 		if err != nil {
 			slog.Error("Failed to upload file through SCP", "taskId", dataStagingTask.ID, "processId", *dataStagingTask.ProcessID,
 				"sourcePath", localTempDataPath, "destinationPath", *dataStagingTask.DestinationPath, "error", err)
@@ -232,7 +232,7 @@ func (a *Tasks) copyData(ctx context.Context, executionContext *execution.Contex
 		if err != nil {
 			return nil, err
 		}
-		if err := copyLocalFile(localTempDataPath, destination); err != nil {
+		if err := copyLocal(dataStagingTask.IsDirectory, localTempDataPath, destination); err != nil {
 			slog.Error("Failed to write file to Airavata storage", "taskId", dataStagingTask.ID, "processId", *dataStagingTask.ProcessID,
 				"destinationPath", *dataStagingTask.DestinationPath, "error", err)
 			return nil, err
@@ -261,7 +261,7 @@ func (a *Tasks) copyData(ctx context.Context, executionContext *execution.Contex
 			return nil, err
 		}
 
-		err = ssh.UploadFileToSCP(ctx, dialConfig, a.sshContext, localTempDataPath, *dataStagingTask.DestinationPath)
+		err = upload(ctx, dialConfig, a.sshContext, dataStagingTask.IsDirectory, localTempDataPath, *dataStagingTask.DestinationPath)
 		if err != nil {
 			slog.Error("Failed to upload file to HPC", "taskId", dataStagingTask.ID, "processId", *dataStagingTask.ProcessID,
 				"sourcePath", localTempDataPath, "destinationPath", *dataStagingTask.DestinationPath, "error", err)
@@ -281,6 +281,35 @@ func (a *Tasks) resolveAiravataPath(ctx context.Context, storageID, path string)
 		return "", fmt.Errorf("finding Airavata data storage %s: %w", storageID, err)
 	}
 	return storage.Resolve(path)
+}
+
+// download copies a remote file or directory to localPath.
+func download(ctx context.Context, dc ssh.SSHDialConfig, sc *ssh.GlobalSSHContext, isDir bool, remotePath, localPath string) error {
+	if isDir {
+		return ssh.DownloadDirectorySSH(ctx, dc, sc, remotePath, localPath)
+	}
+	return ssh.DownloadFileFromSCP(ctx, dc, sc, remotePath, localPath)
+}
+
+// upload copies a local file or directory to remotePath.
+func upload(ctx context.Context, dc ssh.SSHDialConfig, sc *ssh.GlobalSSHContext, isDir bool, localPath, remotePath string) error {
+	if isDir {
+		return ssh.UploadDirectorySSH(ctx, dc, sc, localPath, remotePath)
+	}
+	return ssh.UploadFileToSCP(ctx, dc, sc, localPath, remotePath)
+}
+
+// copyLocal copies a file or directory on this host. A directory is copied whole into
+// dst through a tar stream, which keeps only regular files and directories.
+func copyLocal(isDir bool, src, dst string) error {
+	if !isDir {
+		return copyLocalFile(src, dst)
+	}
+	pr, pw := io.Pipe()
+	go func() { pw.CloseWithError(ssh.WriteTar(src, pw)) }()
+	err := ssh.ExtractTar(pr, dst)
+	pr.CloseWithError(err)
+	return err
 }
 
 // copyLocalFile copies src to dst on this host, creating dst's directory if need be.
