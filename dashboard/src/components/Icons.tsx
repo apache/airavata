@@ -56,6 +56,7 @@ export type IconName =
   | "close"
   | "gpu"
   | "fold"
+  | "workflow"
   | "sidebar"
   | "chevron-left"
   | "chevron-right";
@@ -159,6 +160,15 @@ const PATHS: Record<IconName, React.ReactNode> = {
       <path d="M17 3c2 1.5 2 4 0 5.5s-2 4 0 5.5 2 4 0 6.5" />
       <circle cx="4" cy="20" r="1" />
       <circle cx="17" cy="20.5" r="1" />
+    </>
+  ),
+  // Three steps, one feeding two.
+  workflow: (
+    <>
+      <rect x="2" y="9" width="6" height="6" rx="1.5" />
+      <rect x="16" y="3" width="6" height="6" rx="1.5" />
+      <rect x="16" y="15" width="6" height="6" rx="1.5" />
+      <path d="M8 12h3c1.5 0 2-1 2-2.5S13.5 6 15 6h1M11 12c1.5 0 2 1 2 2.5s.5 3.5 2 3.5h1" />
     </>
   ),
   gpu: (
