@@ -119,6 +119,7 @@ func (h *RunController) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/workflow-runs/{workflowRunId}", h.get)
 	mux.HandleFunc("DELETE /api/v1/workflow-runs/{workflowRunId}", h.delete)
 	mux.HandleFunc("GET /api/v1/workflow-runs/{workflowRunId}/audits", h.audits)
+	mux.HandleFunc("POST /api/v1/workflow-runs/{workflowRunId}/launch", h.launch)
 }
 
 // list returns the caller's runs, or only those of one template when
@@ -170,4 +171,14 @@ func (h *RunController) audits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, found)
+}
+
+// launch starts a pending run by launching the steps that read no upstream output.
+func (h *RunController) launch(w http.ResponseWriter, r *http.Request) {
+	run, err := h.svc.Launch(r.Context(), r.PathValue("workflowRunId"))
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, run)
 }

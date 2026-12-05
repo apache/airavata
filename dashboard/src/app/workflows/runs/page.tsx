@@ -101,6 +101,22 @@ function RunView() {
         <Link href="/workflows/" className="btn">
           Back to workflows
         </Link>
+        {r.status === "PENDING" && (
+          <button
+            className="primary"
+            onClick={async () => {
+              setError(null);
+              try {
+                await api.post(`/api/v1/workflow-runs/${r.id}/launch`, {});
+                await Promise.all([run.reload(), audits.reload()]);
+              } catch (e) {
+                setError(errorText(e));
+              }
+            }}
+          >
+            Launch
+          </button>
+        )}
         {r.status !== "RUNNING" && (
           <ConfirmButton
             confirmText="Delete run?"
@@ -121,8 +137,8 @@ function RunView() {
       <Alert>{run.error || template.error || audits.error || error}</Alert>
       {notStarted && (
         <Alert kind="info">
-          The run is recorded with every step pending. Its steps are launched by the workflow engine, each once the steps it
-          reads from have completed. Its processes should not be launched from the Processes page.
+          The run has not been launched. Launch starts the steps that read no other step's output; the engine launches each
+          remaining step once the steps it reads from have completed. Do not launch its processes from the Processes page.
         </Alert>
       )}
 

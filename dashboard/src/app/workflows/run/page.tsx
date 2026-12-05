@@ -213,6 +213,8 @@ function RunWizard() {
         }),
         stepRuns: steps.map((s) => ({ workflowStepId: s.id!, processId: made[s.id!] })),
       });
+      // The run is recorded either way; a failed launch can be retried from the run view.
+      await api.post(`/api/v1/workflow-runs/${run.id}/launch`, {}).catch(() => undefined);
       router.push(`/workflows/runs/?id=${run.id}`);
     } catch (e) {
       setError(errorText(e));

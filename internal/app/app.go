@@ -365,7 +365,7 @@ func NewServices(cfg config.Config, db *gorm.DB, repos *Repositories, workflowBa
 
 		WorkflowTemplate: workflowsvc.NewTemplateService(db, repos.WorkflowTemplates, templates, users),
 		WorkflowRun: workflowsvc.NewRunService(db, repos.WorkflowRuns, repos.WorkflowTemplates, templates,
-			deployments, processes, stagingTasks, submissionTasks, users),
+			deployments, processes, stagingTasks, submissionTasks, users, launchSvc),
 
 		Link:     linkSvc,
 		Notebook: notebookSvc,
