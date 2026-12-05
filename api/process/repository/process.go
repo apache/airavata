@@ -178,3 +178,19 @@ func (r *ProcessRepository) ReplaceOutputMappings(ctx context.Context, batchProc
 	}
 	return db.Create(mappings).Error
 }
+
+// SetInputValue sets the value of one template input on a batch process, creating the
+// mapping if the process has none for that input. The workflow engine uses it to fill an
+// input fed by an upstream step, which is left unset when the process is created.
+func (r *ProcessRepository) SetInputValue(ctx context.Context, batchProcessID, templateInputID, value string) error {
+	db := r.db.WithContext(ctx)
+	res := db.Model(&model.TemplateInputMapping{}).
+		Where("batch_process_id = ? AND template_input_id = ?", batchProcessID, templateInputID).
+		Update("value", value)
+	if res.Error != nil || res.RowsAffected > 0 {
+		return res.Error
+	}
+	return db.Create(&model.TemplateInputMapping{
+		TemplateInputID: &templateInputID, BatchProcessID: &batchProcessID, Value: &value,
+	}).Error
+}

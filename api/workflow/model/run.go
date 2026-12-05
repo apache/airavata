@@ -161,7 +161,11 @@ type WorkflowRunAudit struct {
 	WorkflowStepRunID *string          `gorm:"column:workflow_step_run_id;type:varchar(36);index" json:"workflowStepRunId,omitempty"`
 	WorkflowStepRun   *WorkflowStepRun `gorm:"references:ID;constraint:OnDelete:CASCADE,OnUpdate:CASCADE" json:"-"`
 
-	RunStatus     *WorkflowRunStatus     `gorm:"column:run_status;type:varchar(32)" json:"runStatus,omitempty"`
+	RunStatus *WorkflowRunStatus `gorm:"column:run_status;type:varchar(32)" json:"runStatus,omitempty"`
+
+	// The status the step run moved from. Its new status is the StepRunStatus of the
+	// next audit row of the same step run, or the step run's current status if there is
+	// none.
 	StepRunStatus *WorkflowStepRunStatus `gorm:"column:step_run_status;type:varchar(32)" json:"stepRunStatus,omitempty"`
 
 	// Why the change happened, e.g. the error a launch failed with.

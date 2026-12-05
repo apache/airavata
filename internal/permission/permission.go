@@ -89,6 +89,9 @@ const (
 	ProcessUpdate    Permission = "process:update"     // edit any process directly
 	ProcessDelete    Permission = "process:delete"     // delete any process
 	ProcessManageAny Permission = "process:manage_any" // read, launch and edit the tasks, statuses and workflows of any process
+
+	// Workflows.
+	WorkflowManageAny Permission = "workflow:manage_any" // read, edit and delete any workflow template or run
 )
 
 // all is the catalogue, in the order it is documented.
@@ -101,6 +104,7 @@ var all = []Permission{
 	TemplateManage, DeploymentManage,
 	StorageList, DataProductList, VirtualDirectoryList, ResourceManageAny,
 	ProcessList, ProcessUpdate, ProcessDelete, ProcessManageAny,
+	WorkflowManageAny,
 }
 
 // superAdminOnly are the permissions ADMIN does not hold by default, because before
@@ -139,6 +143,7 @@ var descriptions = map[Permission]string{
 	Permission("process:update"):        "edit any process directly",
 	Permission("process:delete"):        "delete any process",
 	Permission("process:manage_any"):    "read, launch and edit the tasks, statuses and workflows of any process",
+	Permission("workflow:manage_any"):   "read, edit and delete any workflow template or run",
 }
 
 // Description returns what p allows, or "" for a permission that is not defined.

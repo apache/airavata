@@ -51,6 +51,8 @@ import (
 	processsvc "github.com/apache/airavata/api/process/service"
 	sharingrepo "github.com/apache/airavata/api/sharing/repository"
 	sharingsvc "github.com/apache/airavata/api/sharing/service"
+	workflowrepo "github.com/apache/airavata/api/workflow/repository"
+	workflowsvc "github.com/apache/airavata/api/workflow/service"
 	linkspan "github.com/apache/airavata/extensions/linkspan"
 	notebook "github.com/apache/airavata/extensions/linkspan/notebook"
 	training "github.com/apache/airavata/extensions/training"
@@ -132,6 +134,11 @@ type Services struct {
 	// a process and its tasks, and to monitor the job until it completes.
 	Launch *processsvc.LaunchService
 	Link   *linkspan.LinkService
+	// Workflows: templates that chain application templates, and runs that launch one
+	// already-created process per step.
+	WorkflowTemplate *workflowsvc.TemplateService
+	WorkflowRun      *workflowsvc.RunService
+
 	// Notebook launches notebook sessions: processes of the Jupyter Notebook template
 	// whose job links back through Link.
 	Notebook *notebook.Service
@@ -173,6 +180,8 @@ type Repositories struct {
 	InteractiveCommandTasks *processrepo.InteractiveCommandTaskRepository
 	Links                   *linkspan.LinkRepository
 	TrainingRuns            *training.Repository
+	WorkflowTemplates       *workflowrepo.TemplateRepository
+	WorkflowRuns            *workflowrepo.RunRepository
 }
 
 func NewRepositories(db *gorm.DB) *Repositories {
@@ -205,6 +214,8 @@ func NewRepositories(db *gorm.DB) *Repositories {
 		InteractiveCommandTasks: processrepo.NewInteractiveCommandTaskRepository(db),
 		Links:                   linkspan.NewLinkRepository(db),
 		TrainingRuns:            training.NewRepository(db),
+		WorkflowTemplates:       workflowrepo.NewTemplateRepository(db),
+		WorkflowRuns:            workflowrepo.NewRunRepository(db),
 	}
 }
 
@@ -351,6 +362,10 @@ func NewServices(cfg config.Config, db *gorm.DB, repos *Repositories, workflowBa
 		InteractiveCommandTask: processsvc.NewInteractiveCommandTaskService(db, commandTasks, processes),
 
 		Launch: launchSvc,
+
+		WorkflowTemplate: workflowsvc.NewTemplateService(db, repos.WorkflowTemplates, templates, users),
+		WorkflowRun: workflowsvc.NewRunService(db, repos.WorkflowRuns, repos.WorkflowTemplates, templates,
+			deployments, processes, stagingTasks, submissionTasks, users),
 
 		Link:     linkSvc,
 		Notebook: notebookSvc,

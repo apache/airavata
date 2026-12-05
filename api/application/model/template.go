@@ -22,7 +22,6 @@
 package model
 
 import (
-	iammodel "github.com/apache/airavata/api/iam/model"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -86,8 +85,6 @@ func (t TemplateOutputType) Valid() bool {
 // it. Deployments are not — they outlive individual edits and are managed through
 // their own endpoints, so deleting a template that still has deployments is refused
 // with a conflict in the service layer.
-//
-// Java: org.apache.airavata.application.model.template.ApplicationTemplateEntity
 type Template struct {
 	ID string `gorm:"column:template_id;primaryKey;type:varchar(36)" json:"templateId"`
 
@@ -97,9 +94,7 @@ type Template struct {
 	Inputs  []TemplateInput  `gorm:"foreignKey:TemplateID;references:ID;constraint:OnDelete:CASCADE,OnUpdate:CASCADE" json:"inputs,omitempty"`
 	Outputs []TemplateOutput `gorm:"foreignKey:TemplateID;references:ID;constraint:OnDelete:CASCADE,OnUpdate:CASCADE" json:"outputs,omitempty"`
 
-	Version string         `gorm:"column:version;type:varchar(255)" json:"version,omitempty"`
-	Owner   *iammodel.User `gorm:"foreignKey:OwnerID" json:"owner,omitempty"`
-	OwnerID string         `gorm:"column:owner_id;type:varchar(36)" json:"ownerId,omitempty"`
+	Version string `gorm:"column:version;type:varchar(255)" json:"version,omitempty"`
 }
 
 // TableName returns the table backing Template.

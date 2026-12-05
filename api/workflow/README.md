@@ -6,8 +6,34 @@ and where each step input gets its value. A **workflow run** carries out a templ
 Each step is a process the user created beforehand, and the run launches each one when
 the steps it reads from have completed.
 
-Status: the data model and its migration exist ([model/](model/),
-`internal/db/migrations/0026_workflows.sql`). The service, API and engine do not yet.
+Status: the data model, migration, repositories, services and API exist
+([model/](model/), [repository/](repository/), [service/](service/),
+[controller/](controller/), `internal/db/migrations/0026_workflows.sql`). The engine does
+not yet, so a run is recorded with every step `PENDING` and nothing launches it.
+
+## API
+
+| Route | Does |
+|---|---|
+| `GET /api/v1/workflow-templates` | The caller's templates, every version |
+| `POST /api/v1/workflow-templates` | Create a template (or a new version: same name, new `version`) |
+| `GET /api/v1/workflow-templates/{id}` | One template with its graph |
+| `PUT /api/v1/workflow-templates/{id}` | Replace a template's fields and graph. `409` once it has runs |
+| `DELETE /api/v1/workflow-templates/{id}` | Delete a template. `409` while it has runs |
+| `GET /api/v1/workflow-runs[?workflowTemplateId=]` | The caller's runs, newest first |
+| `POST /api/v1/workflow-runs` | Record a run: input values and one process per step |
+| `GET /api/v1/workflow-runs/{id}` | One run with its inputs and step runs |
+| `DELETE /api/v1/workflow-runs/{id}` | Delete a run, keeping its processes. `409` while `RUNNING` |
+| `GET /api/v1/workflow-runs/{id}/audits` | A run's change history |
+
+A template request names its steps, workflow inputs and workflow outputs, and its
+mappings refer to them by name (`upstreamStepName`, `workflowInputName`,
+`workflowOutputName`), since none has an id until the template is saved. Responses carry
+both the id and the name, so a template that was read can be sent back unchanged as an
+update. A run request refers to everything by id.
+
+Templates and runs are private to their owner. `workflow:manage_any` (granted to ADMIN)
+lets the holder read, edit and delete anyone's.
 
 ## Architecture
 
