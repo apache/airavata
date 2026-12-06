@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
+	"strconv"
 	"strings"
 
 	"github.com/flosch/pongo2/v6"
@@ -242,7 +243,9 @@ func slurmWallTime(minutes int64) string {
 // InputValues maps each declared input name to what the run section should see for it.
 //
 // Mapping:
-//   - File, file list, and directory inputs are mapped to their staged paths under the work directory.
+//   - File and directory inputs are mapped to where launch stages them: the input's name
+//     under the work directory. Their value is a data product id, not a path.
+//   - File list inputs are mapped to their values under the work directory.
 //   - Scalar inputs are mapped to their literal values, using the default value if no explicit value is provided.
 //
 // Example: ['input name'] -> ['/work/dir/input name'] for file inputs, or the literal value for scalar inputs.
@@ -264,7 +267,6 @@ func inputValues(batchProcess *model.BatchJobProcess, template *appmodel.Templat
 			continue
 		}
 		name := *declared.InputName
-
 		value := mapping.Value
 		if value == nil && declared.DefaultValue != nil {
 			value = declared.DefaultValue
@@ -274,16 +276,21 @@ func inputValues(batchProcess *model.BatchJobProcess, template *appmodel.Templat
 			return nil, fmt.Errorf("input %s: %w", name, err)
 		}
 
-		// Append workdir to file inputs that are not already absolute paths.
-		if isFileInput(*declared.InputType) {
-			for i := range rendered {
-				if strings.HasPrefix(rendered[i], "/") {
-					continue
-				}
-				rendered[i] = path.Join(workDir, rendered[i])
-			}
+		// Because file and directory input are staged with the name of the input,
+		// we map them to the corresponding path under the work directory.
+		if t := *declared.InputType; t == appmodel.TemplateInputTypeFile || t == appmodel.TemplateInputTypeDirectory {
+			out[name] = []string{path.Join(workDir, name)}
+			continue
 		}
 
+		// For file list inputs, we also map them to the corresponding path under the work directory.
+		if t := *declared.InputType; t == appmodel.TemplateInputTypeFileList {
+			out[name] = []string{path.Join(workDir, name)}
+			for i := range rendered {
+				rendered[i] = path.Join(workDir, name+"_"+strconv.Itoa(i))
+			}
+			continue
+		}
 		// Later, support more complex input types such as lists or nested structures.
 		out[name] = rendered
 	}
@@ -314,17 +321,6 @@ func outputPaths(batchProcess *model.BatchJobProcess, template *appmodel.Templat
 		out[*declared.OutputName] = path.Join(workDir, *declared.OutputName)
 	}
 	return out
-}
-
-// isFileInput reports whether an input is staged onto the cluster rather than passed
-// through as a literal.
-func isFileInput(t appmodel.TemplateInputType) bool {
-	switch t {
-	case appmodel.TemplateInputTypeFile, appmodel.TemplateInputTypeFileList,
-		appmodel.TemplateInputTypeDirectory:
-		return true
-	}
-	return false
 }
 
 func mappingValue(raw *string) ([]string, error) {
