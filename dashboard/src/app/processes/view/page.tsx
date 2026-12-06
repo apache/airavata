@@ -844,7 +844,8 @@ interface MappingRow {
 }
 
 // Mappings lists the run's inputs and outputs. A file mapping's value is a data
-// product id, shown as that product, with a download for file outputs.
+// product id, shown as that product, with a download: a file as it is, a directory
+// as a zip archive.
 function Mappings({ inputs, outputs }: { inputs: MappingRow[]; outputs: MappingRow[] }) {
   const ids = [...inputs, ...outputs].filter((m) => isFileType(m.type as never) && m.value).map((m) => m.value!);
   const products = useResource(
@@ -886,20 +887,23 @@ function Mappings({ inputs, outputs }: { inputs: MappingRow[]; outputs: MappingR
 
   const download = (m: MappingRow) => {
     const p = m.value ? products.data?.get(m.value) : undefined;
-    if (!p?.isFile) return null;
+    if (!p) return null;
+    // A directory product is served as a zip archive of its tree.
+    const name = p.path?.replace(/\/+$/, "").split("/").pop() || p.dataId;
     return (
       <button
         className="small"
+        title={p.isFile ? undefined : "Downloads the directory as a zip archive"}
         onClick={async () => {
           setError(null);
           try {
-            await api.download(`/api/v1/data-products/${p.dataId}/content`, p.path?.split("/").pop() || p.dataId);
+            await api.download(`/api/v1/data-products/${p.dataId}/content`, p.isFile ? name : `${name}.zip`);
           } catch (e) {
             setError(errorText(e));
           }
         }}
       >
-        Download
+        {p.isFile ? "Download" : "Download .zip"}
       </button>
     );
   };

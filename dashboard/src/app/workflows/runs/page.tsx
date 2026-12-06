@@ -265,6 +265,33 @@ function RunView() {
                   );
                 },
               },
+              {
+                header: "",
+                className: "actions",
+                cell: (o) => {
+                  const src = t.steps.flatMap((s) => s.workflowOutputMappings.filter((m) => m.workflowOutputName === o.outputName).map((m) => ({ s, m })))[0];
+                  if (!src || stepRunByStep.get(src.s.id!)?.status !== "COMPLETED") return null;
+                  const value = outputValue(src.s.id!, src.m.stepOutputName);
+                  if (!value) return null;
+                  const dir = o.outputType === "DIRECTORY";
+                  return (
+                    <button
+                      className="small"
+                      title={dir ? "Downloads the directory as a zip archive" : undefined}
+                      onClick={async () => {
+                        setError(null);
+                        try {
+                          await api.download(`/api/v1/data-products/${value}/content`, dir ? `${o.outputName}.zip` : o.outputName);
+                        } catch (e) {
+                          setError(errorText(e));
+                        }
+                      }}
+                    >
+                      {dir ? "Download .zip" : "Download"}
+                    </button>
+                  );
+                },
+              },
             ]}
           />
         </Card>

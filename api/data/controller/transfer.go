@@ -59,7 +59,11 @@ func (h *DataTransferController) download(w http.ResponseWriter, r *http.Request
 	}
 	defer out.Close()
 
-	w.Header().Set("Content-Type", "application/octet-stream")
+	contentType := out.ContentType
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Length", strconv.FormatInt(out.Size, 10))
 	w.Header().Set("Content-Disposition",
 		mime.FormatMediaType("attachment", map[string]string{"filename": out.FileName}))

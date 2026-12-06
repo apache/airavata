@@ -23,6 +23,14 @@ func (t *HPCTransport) Download(ctx context.Context, clusterConfig computemodel.
 	return ssh.DownloadFileFromSCP(ctx, *dialConfig, t.sshContext, remotePath, localPath)
 
 }
+func (t *HPCTransport) DownloadDirectory(ctx context.Context, clusterConfig computemodel.SlurmClusterConfig, remotePath, localPath string) error {
+	dialConfig, err := t.getDialConfig(ctx, clusterConfig)
+	if err != nil {
+		return err
+	}
+	return ssh.DownloadDirectoryFromSCP(ctx, *dialConfig, t.sshContext, remotePath, localPath)
+}
+
 func (t *HPCTransport) Upload(ctx context.Context, clusterConfig computemodel.SlurmClusterConfig, localPath, remotePath string) error {
 	dialConfig, err := t.getDialConfig(ctx, clusterConfig)
 	if err != nil {

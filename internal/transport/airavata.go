@@ -5,6 +5,7 @@ import (
 	"fmt"
 	storagemodel "github.com/apache/airavata/api/data/model"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -30,6 +31,58 @@ func (t *AiravataTransport) Download(ctx context.Context, storage storagemodel.A
 		return fmt.Errorf("copying from %s to %s: %w", fullPath, localPath, err)
 	}
 	return nil
+}
+
+// DownloadDirectory copies a directory on the storage into localPath. Regular files
+// and subdirectories are copied; links and other special files are skipped, so a link
+// cannot reach outside the storage root.
+func (t *AiravataTransport) DownloadDirectory(ctx context.Context, storage storagemodel.AiravataDataStorage, remotePath, localPath string) error {
+	src, err := storage.Resolve(remotePath)
+	if err != nil {
+		return fmt.Errorf("resolving %s: %w", remotePath, err)
+	}
+	if info, err := os.Stat(src); err != nil {
+		return fmt.Errorf("reading directory %s: %w", src, err)
+	} else if !info.IsDir() {
+		return fmt.Errorf("%s is not a directory", src)
+	}
+	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		dst := filepath.Join(localPath, rel)
+		switch {
+		case d.IsDir():
+			return os.MkdirAll(dst, 0o700)
+		case d.Type().IsRegular():
+			return copyFile(p, dst)
+		}
+		return nil
+	})
+}
+
+func copyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return fmt.Errorf("opening source file %s: %w", src, err)
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return fmt.Errorf("creating local file %s: %w", dst, err)
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return fmt.Errorf("copying from %s to %s: %w", src, dst, err)
+	}
+	return out.Close()
 }
 
 func (t *AiravataTransport) Upload(ctx context.Context, storage storagemodel.AiravataDataStorage, localPath, remotePath string) error {

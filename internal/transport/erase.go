@@ -24,6 +24,14 @@ func (e erased[S]) Download(ctx context.Context, storage any, remotePath, localP
 	return e.inner.Download(ctx, s, remotePath, localPath)
 }
 
+func (e erased[S]) DownloadDirectory(ctx context.Context, storage any, remotePath, localPath string) error {
+	s, err := unwrap[S](storage)
+	if err != nil {
+		return err
+	}
+	return e.inner.DownloadDirectory(ctx, s, remotePath, localPath)
+}
+
 func (e erased[S]) Upload(ctx context.Context, storage any, localPath, remotePath string) error {
 	s, err := unwrap[S](storage)
 	if err != nil {
