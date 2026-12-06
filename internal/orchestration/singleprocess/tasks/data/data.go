@@ -26,6 +26,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"strings"
@@ -286,7 +287,7 @@ func (a *Tasks) resolveAiravataPath(ctx context.Context, storageID, path string)
 // download copies a remote file or directory to localPath.
 func download(ctx context.Context, dc ssh.SSHDialConfig, sc *ssh.GlobalSSHContext, isDir bool, remotePath, localPath string) error {
 	if isDir {
-		return ssh.DownloadDirectorySSH(ctx, dc, sc, remotePath, localPath)
+		return ssh.DownloadDirectoryFromSCP(ctx, dc, sc, remotePath, localPath)
 	}
 	return ssh.DownloadFileFromSCP(ctx, dc, sc, remotePath, localPath)
 }
@@ -294,22 +295,33 @@ func download(ctx context.Context, dc ssh.SSHDialConfig, sc *ssh.GlobalSSHContex
 // upload copies a local file or directory to remotePath.
 func upload(ctx context.Context, dc ssh.SSHDialConfig, sc *ssh.GlobalSSHContext, isDir bool, localPath, remotePath string) error {
 	if isDir {
-		return ssh.UploadDirectorySSH(ctx, dc, sc, localPath, remotePath)
+		return ssh.UploadDirectoryToSCP(ctx, dc, sc, localPath, remotePath)
 	}
 	return ssh.UploadFileToSCP(ctx, dc, sc, localPath, remotePath)
 }
 
-// copyLocal copies a file or directory on this host. A directory is copied whole into
-// dst through a tar stream, which keeps only regular files and directories.
+// copyLocal copies a file or directory on this host. A directory's regular files and
+// subdirectories are copied into dst; links and other special files are skipped.
 func copyLocal(isDir bool, src, dst string) error {
 	if !isDir {
 		return copyLocalFile(src, dst)
 	}
-	pr, pw := io.Pipe()
-	go func() { pw.CloseWithError(ssh.WriteTar(src, pw)) }()
-	err := ssh.ExtractTar(pr, dst)
-	pr.CloseWithError(err)
-	return err
+	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		switch {
+		case d.IsDir():
+			return os.MkdirAll(filepath.Join(dst, rel), 0o700)
+		case d.Type().IsRegular():
+			return copyLocalFile(path, filepath.Join(dst, rel))
+		}
+		return nil
+	})
 }
 
 // copyLocalFile copies src to dst on this host, creating dst's directory if need be.

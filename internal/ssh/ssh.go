@@ -262,12 +262,6 @@ func RunSSHCommand(ctx context.Context, dialConfig SSHDialConfig, sshContext *Gl
 // such as a whole job log handed straight to an HTTP response. What went to stderr is
 // returned, and folded into the error as RunSSHCommand does.
 func StreamSSHCommand(ctx context.Context, dialConfig SSHDialConfig, sshContext *GlobalSSHContext, command, target string, w io.Writer) (string, error) {
-	return runSSHSession(ctx, dialConfig, sshContext, command, target, nil, w)
-}
-
-// runSSHSession runs one command with stdin (nil for none) fed to it and its stdout
-// copied into w, returning its stderr as StreamSSHCommand does.
-func runSSHSession(ctx context.Context, dialConfig SSHDialConfig, sshContext *GlobalSSHContext, command, target string, stdin io.Reader, w io.Writer) (string, error) {
 	client, err := dialSSH(ctx, dialConfig, sshContext)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", target, err)
@@ -281,7 +275,6 @@ func runSSHSession(ctx context.Context, dialConfig SSHDialConfig, sshContext *Gl
 	defer session.Close()
 
 	var stderr bytes.Buffer
-	session.Stdin = stdin
 	session.Stdout = w
 	session.Stderr = &stderr
 
@@ -349,10 +342,16 @@ func sendSCPFile(r *bufio.Reader, w io.Writer, src io.Reader, name string, mode 
 	// A name is interpolated into a header line the remote parses, so a newline would
 	// inject a second header and a slash would move the file out of the directory the
 	// caller named.
-	if name == "" || strings.ContainsAny(name, "\n/") {
-		return fmt.Errorf("unusable remote file name %q", name)
-	}
 	if err := readSCPAck(r); err != nil {
+		return err
+	}
+	return sendSCPFileEntry(r, w, src, name, mode, size)
+}
+
+// sendSCPFileEntry sends one file once the remote is listening: its header, its bytes
+// and the closing zero byte, waiting for the remote's verdict on each.
+func sendSCPFileEntry(r *bufio.Reader, w io.Writer, src io.Reader, name string, mode os.FileMode, size int64) error {
+	if err := checkSCPName(name); err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintf(w, "C%04o %d %s\n", mode.Perm(), size, name); err != nil {
@@ -413,31 +412,163 @@ func receiveSCPFile(r *bufio.Reader, w io.Writer, localPath string) error {
 				return err
 			}
 		case 'C':
-			mode, size, _, err := parseSCPFileHeader(msg)
-			if err != nil {
-				return err
-			}
-			if err := scpAck(w); err != nil {
-				return err
-			}
-			if err := writeLocalFile(r, localPath, mode, size); err != nil {
-				return err
-			}
-			// The remote closes the file with its own acknowledgement byte.
-			b, err := r.ReadByte()
-			if err != nil {
-				return fmt.Errorf("reading end of file marker: %w", err)
-			}
-			if b != scpOK {
-				return fmt.Errorf("remote reported a transfer error after sending %d bytes", size)
-			}
-			return scpAck(w)
+			return receiveSCPFileEntry(r, w, msg, localPath)
 		case 'D':
-			return fmt.Errorf("remote path is a directory: recursive scp download is not supported")
+			return fmt.Errorf("remote path is a directory: download it as a directory")
 		default:
 			return fmt.Errorf("unexpected scp message %q", msg)
 		}
 	}
+}
+
+// receiveSCPFileEntry receives the file a "C" header announced into localPath.
+func receiveSCPFileEntry(r *bufio.Reader, w io.Writer, header, localPath string) error {
+	mode, size, _, err := parseSCPFileHeader(header)
+	if err != nil {
+		return err
+	}
+	if err := scpAck(w); err != nil {
+		return err
+	}
+	if err := writeLocalFile(r, localPath, mode, size); err != nil {
+		return err
+	}
+	// The remote closes the file with its own acknowledgement byte.
+	b, err := r.ReadByte()
+	if err != nil {
+		return fmt.Errorf("reading end of file marker: %w", err)
+	}
+	if b != scpOK {
+		return fmt.Errorf("remote reported a transfer error after sending %d bytes", size)
+	}
+	return scpAck(w)
+}
+
+// receiveSCPDir drives the sink half of a recursive transfer (scp -r -f): the remote
+// announces the directory with "D", then its files ("C") and subdirectories ("D") in
+// turn, each directory closed by "E". The top directory's contents land in localPath;
+// every name the remote sends is checked so nothing lands outside it.
+func receiveSCPDir(r *bufio.Reader, w io.Writer, localPath string) error {
+	if err := scpAck(w); err != nil {
+		return err
+	}
+	cur, depth := localPath, 0
+	for {
+		msg, err := readSCPMessage(r)
+		if err != nil {
+			return err
+		}
+		switch msg[0] {
+		case 'T':
+			if err := scpAck(w); err != nil {
+				return err
+			}
+		case 'C':
+			if depth == 0 {
+				return fmt.Errorf("remote path is a file, not a directory")
+			}
+			_, _, name, err := parseSCPFileHeader(msg)
+			if err != nil {
+				return err
+			}
+			if err := checkSCPName(name); err != nil {
+				return err
+			}
+			if err := receiveSCPFileEntry(r, w, msg, filepath.Join(cur, name)); err != nil {
+				return err
+			}
+		case 'D':
+			_, _, name, err := parseSCPFileHeader(msg)
+			if err != nil {
+				return err
+			}
+			if depth > 0 { // the top directory is localPath itself, whatever its name
+				if err := checkSCPName(name); err != nil {
+					return err
+				}
+				cur = filepath.Join(cur, name)
+			}
+			depth++
+			if err := os.MkdirAll(cur, 0o755); err != nil {
+				return fmt.Errorf("creating %s: %w", cur, err)
+			}
+			if err := scpAck(w); err != nil {
+				return err
+			}
+		case 'E':
+			if depth == 0 {
+				return fmt.Errorf("unexpected scp end of directory")
+			}
+			if err := scpAck(w); err != nil {
+				return err
+			}
+			if depth--; depth == 0 {
+				return nil
+			}
+			cur = filepath.Dir(cur)
+		default:
+			return fmt.Errorf("unexpected scp message %q", msg)
+		}
+	}
+}
+
+// sendSCPDirEntries drives the source half of a recursive transfer (scp -r -t) once the
+// remote is listening: each regular file under dir is sent with "C", each subdirectory
+// with "D", its contents and "E". Links and other special files are skipped.
+func sendSCPDirEntries(r *bufio.Reader, w io.Writer, dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		path := filepath.Join(dir, e.Name())
+		info, err := e.Info()
+		if err != nil {
+			return err
+		}
+		switch {
+		case e.IsDir():
+			if err := checkSCPName(e.Name()); err != nil {
+				return err
+			}
+			if _, err := fmt.Fprintf(w, "D%04o 0 %s\n", info.Mode().Perm(), e.Name()); err != nil {
+				return fmt.Errorf("sending scp directory header: %w", err)
+			}
+			if err := readSCPAck(r); err != nil {
+				return err
+			}
+			if err := sendSCPDirEntries(r, w, path); err != nil {
+				return err
+			}
+			if _, err := io.WriteString(w, "E\n"); err != nil {
+				return fmt.Errorf("sending scp end of directory: %w", err)
+			}
+			if err := readSCPAck(r); err != nil {
+				return err
+			}
+		case info.Mode().IsRegular():
+			f, err := os.Open(path)
+			if err != nil {
+				return err
+			}
+			err = sendSCPFileEntry(r, w, f, e.Name(), info.Mode().Perm(), info.Size())
+			f.Close()
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// checkSCPName refuses a name that would not stay one entry in its directory: a header
+// line the remote parses carries it, so a newline would inject a second header, and a
+// slash or dot-dot would move it out of the directory being written.
+func checkSCPName(name string) error {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "\n/") {
+		return fmt.Errorf("unusable scp file name %q", name)
+	}
+	return nil
 }
 
 // readSCPMessage reads one control line, turning the remote's error messages into
