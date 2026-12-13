@@ -124,7 +124,7 @@ func TestBuildSlurmScript(t *testing.T) {
 		// File inputs are where launch stages them, named after the input, whatever
 		// their mapping holds (a data product id).
 		"run_fold --in /scratch/airavata/proc-1/protein --iterations 300 " +
-			"--files /scratch/airavata/proc-1/file1 /scratch/airavata/proc-1/file2 /scratch/airavata/proc-1/file3 " +
+			"--files /scratch/airavata/proc-1/files_0 /scratch/airavata/proc-1/files_1 /scratch/airavata/proc-1/files_2 " +
 			"--absolute /scratch/airavata/proc-1/absolute --out /scratch/airavata/proc-1/structure.pdb",
 	}
 	for _, line := range want {

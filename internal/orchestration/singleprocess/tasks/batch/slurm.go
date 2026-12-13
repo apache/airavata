@@ -245,7 +245,8 @@ func slurmWallTime(minutes int64) string {
 // Mapping:
 //   - File and directory inputs are mapped to where launch stages them: the input's name
 //     under the work directory. Their value is a data product id, not a path.
-//   - File list inputs are mapped to their values under the work directory.
+//   - File list inputs are mapped to one path per element under the work directory,
+//     named <input name>_<index>, which is where launch stages each element.
 //   - Scalar inputs are mapped to their literal values, using the default value if no explicit value is provided.
 //
 // Example: ['input name'] -> ['/work/dir/input name'] for file inputs, or the literal value for scalar inputs.
@@ -285,10 +286,10 @@ func inputValues(batchProcess *model.BatchJobProcess, template *appmodel.Templat
 
 		// For file list inputs, we also map them to the corresponding path under the work directory.
 		if t := *declared.InputType; t == appmodel.TemplateInputTypeFileList {
-			out[name] = []string{path.Join(workDir, name)}
 			for i := range rendered {
 				rendered[i] = path.Join(workDir, name+"_"+strconv.Itoa(i))
 			}
+			out[name] = rendered
 			continue
 		}
 		// Later, support more complex input types such as lists or nested structures.
