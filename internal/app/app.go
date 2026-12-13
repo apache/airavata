@@ -294,7 +294,6 @@ func NewServices(cfg config.Config, db *gorm.DB, repos *Repositories, workflowBa
 
 	executionEngine := orchestration.NewExecutionEngine(stagingTasks, submissionTasks,
 		monitoringTasks, products, storages, repos.AiravataDataStorages, clusterConfigs, processes, deployments, templates, batchStatus, statuses, repos.TaskStatuses, processWorkflows, workflowBackend, sshContext, processEvents)
-	executionEngine.StartEngine()
 
 	launchSvc := processsvc.NewLaunchService(db, processSvs, batchDeploymentSvc,
 		templateSvc, slurmClusterSvc, slurmClusterConfigSvc,
@@ -312,6 +311,7 @@ func NewServices(cfg config.Config, db *gorm.DB, repos *Repositories, workflowBa
 	// the steps that become ready.
 	workflowEngine := multiprocess.NewMultiProcessWorkflowEngine(repos.WorkflowRuns, repos.WorkflowTemplates, processes, templates, launchSvc)
 	workflowEngine.Subscribe(processEvents)
+	executionEngine.StartEngine()
 
 	notebookSvc := notebook.NewService(linkSvc, deployments, templates, processSvs, statusSvc, launchSvc,
 		airavataDataStorageSvc, dataProductSvc, dataTransferSvc, cfg.NotebookTemplateID)
