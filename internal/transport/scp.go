@@ -25,6 +25,14 @@ func (t *SCPTransport) Download(ctx context.Context, storage storagemodel.SCPDat
 	return ssh.DownloadFileFromSCP(ctx, *dialConfig, t.sshContext, remotePath, localPath)
 }
 
+func (t *SCPTransport) DownloadDirectory(ctx context.Context, storage storagemodel.SCPDataStorage, remotePath, localPath string) error {
+	dialConfig, err := t.getDialConfig(ctx, storage)
+	if err != nil {
+		return err
+	}
+	return ssh.DownloadDirectoryFromSCP(ctx, *dialConfig, t.sshContext, remotePath, localPath)
+}
+
 func (t *SCPTransport) Upload(ctx context.Context, storage storagemodel.SCPDataStorage, localPath, remotePath string) error {
 	dialConfig, err := t.getDialConfig(ctx, storage)
 	if err != nil {

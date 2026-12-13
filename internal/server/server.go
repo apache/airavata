@@ -38,6 +38,7 @@ import (
 	iamctl "github.com/apache/airavata/api/iam/controller"
 	processctl "github.com/apache/airavata/api/process/controller"
 	sharingctl "github.com/apache/airavata/api/sharing/controller"
+	workflowctl "github.com/apache/airavata/api/workflow/controller"
 	linkspan "github.com/apache/airavata/extensions/linkspan"
 	notebook "github.com/apache/airavata/extensions/linkspan/notebook"
 	training "github.com/apache/airavata/extensions/training"
@@ -86,6 +87,8 @@ func New(cfg config.Config, svcs *app.Services, introspector auth.Introspector) 
 	processctl.NewJobSubmissionTaskController(svcs.JobSubmissionTask).Register(mux)
 	processctl.NewJobMonitoringTaskController(svcs.JobMonitoringTask).Register(mux)
 	processctl.NewInteractiveCommandTaskController(svcs.InteractiveCommandTask).Register(mux)
+	workflowctl.NewTemplateController(svcs.WorkflowTemplate).Register(mux)
+	workflowctl.NewRunController(svcs.WorkflowRun).Register(mux)
 	linkspan.NewLinkController(svcs.Link).Register(mux)
 	notebook.NewController(svcs.Notebook).Register(mux)
 	training.NewController(svcs.Training).Register(mux)

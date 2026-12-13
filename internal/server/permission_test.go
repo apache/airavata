@@ -69,6 +69,10 @@ func TestEachPermissionGatesItsAction(t *testing.T) {
 	}
 	// The delete probe succeeds once granted, so it gets a process of its own.
 	doomedProcess := h.seedProcess("bobs-doomed-run", tokenBob)
+	bobWorkflow := h.mustDo("POST", "/api/v1/workflow-templates", tokenBob, map[string]any{
+		"name": "bobs-workflow", "version": "1",
+		"steps": []any{map[string]any{"stepName": "only", "applicationTemplateId": template["templateId"]}},
+	}, http.StatusCreated)
 
 	probes := []permissionProbe{
 		{permission.UserCreate, "POST", "/api/v1/users", map[string]any{"userId": "cilogon:9", "email": "n@example.org", "firstName": "N", "lastName": "N"}},
@@ -104,6 +108,8 @@ func TestEachPermissionGatesItsAction(t *testing.T) {
 		{permission.ProcessUpdate, "PUT", "/api/v1/processes/" + bobProcess, processUpdate},
 		{permission.ProcessDelete, "DELETE", "/api/v1/processes/" + doomedProcess, nil},
 		{permission.ProcessManageAny, "GET", "/api/v1/processes/" + bobProcess + "/workflows", nil},
+
+		{permission.WorkflowManageAny, "GET", "/api/v1/workflow-templates/" + bobWorkflow["id"].(string), nil},
 	}
 
 	covered := map[permission.Permission]bool{permission.AuditRead: true} // see TestAuditAccessFollowsRolePermissions

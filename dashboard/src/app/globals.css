@@ -1925,3 +1925,577 @@ pre.job-log {
   max-height: 480px;
   overflow: auto;
 }
+
+/* Structure prediction */
+
+.stack.tight {
+  gap: 4px;
+}
+.fail-count {
+  color: var(--danger);
+}
+.stat-row .stat > .truncate {
+  display: block;
+  max-width: 100%;
+}
+.stat-row .stat-value.small-value {
+  font-size: 13px;
+  font-weight: 500;
+  word-break: break-all;
+}
+
+.progress {
+  display: block;
+  width: 100%;
+  min-width: 80px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.progress > span {
+  display: block;
+  height: 100%;
+  background: var(--info);
+  transition: width 0.6s ease;
+}
+.progress > span.ok {
+  background: var(--ok);
+}
+.progress > span.danger {
+  background: var(--danger);
+}
+.step-progress {
+  min-width: 150px;
+  max-width: 240px;
+}
+.stage {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 110px;
+}
+.stage .badge {
+  align-self: flex-start;
+}
+
+.step-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.step-kind {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 2px 7px;
+  border-radius: 5px;
+}
+.step-kind.cpu {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.step-kind.gpu {
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+/* Radio cards, for the model, the MSA method and the GPU partition. */
+.choice-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+}
+.gpu-picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 10px;
+}
+label.choice {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 14px 12px 38px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 400;
+  font-size: 13px;
+  cursor: pointer;
+}
+label.choice:hover {
+  border-color: var(--border-strong);
+}
+label.choice.on {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+label.choice.disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+label.choice input {
+  position: absolute;
+  left: 14px;
+  top: 14px;
+  margin: 0;
+  width: auto;
+}
+
+.dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 120px;
+  padding: 20px;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface-2);
+  text-align: center;
+  cursor: pointer;
+}
+.dropzone:hover,
+.dropzone.over {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.dropzone:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* Charts drawn as SVG. */
+svg.chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+svg.chart .axis {
+  stroke: var(--border-strong);
+}
+svg.chart .tick {
+  fill: var(--muted);
+  font-size: 10px;
+}
+svg.chart .bar {
+  fill: var(--info);
+  opacity: 0.75;
+}
+svg.chart .bar.over {
+  fill: var(--danger);
+}
+svg.chart .limit {
+  stroke: var(--danger);
+  stroke-dasharray: 4 3;
+  stroke-width: 1.2;
+}
+svg.chart .line {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+}
+svg.chart .band-warn {
+  fill: var(--warn-soft);
+}
+svg.chart .cursor {
+  stroke: var(--muted);
+  stroke-width: 1;
+}
+svg.chart .dot-ring {
+  stroke: var(--text);
+  stroke-width: 1.2;
+}
+
+.seq-strip {
+  display: block;
+  width: 100%;
+  border-radius: 2px;
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.legend i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.preview-table {
+  border-top: 1px solid var(--border);
+}
+tr.clickable {
+  cursor: pointer;
+}
+tr.clickable td {
+  padding-top: 10px;
+  padding-bottom: 10px;
+  vertical-align: middle;
+}
+tr.open td,
+tr.detail td,
+tr.selected td {
+  background: var(--surface-2);
+}
+tbody tr.detail:hover td {
+  background: var(--surface-2);
+}
+.caret {
+  display: inline-block;
+  width: 10px;
+  color: var(--muted);
+}
+.seq-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.seq-letters {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 220px;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.seq-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.seq-group {
+  position: relative;
+  padding-top: 12px;
+  letter-spacing: 0.04em;
+}
+.seq-num {
+  position: absolute;
+  top: 0;
+  left: 0;
+  font-size: 9.5px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.seq-charts {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 20px;
+}
+@media (max-width: 900px) {
+  .seq-charts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.comp-bars {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px 14px;
+}
+.comp-row {
+  display: grid;
+  grid-template-columns: 14px 1fr 40px;
+  align-items: center;
+  gap: 6px;
+}
+.comp-track {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.comp-track > span {
+  display: block;
+  height: 100%;
+}
+
+ul.problems {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+ul.problems li::before {
+  content: "●";
+  margin-right: 8px;
+  font-size: 9px;
+  vertical-align: 2px;
+}
+ul.problems li.error::before {
+  color: var(--danger);
+}
+ul.problems li.warn::before {
+  color: var(--warn);
+}
+
+/* The batch's route through the two steps. */
+ol.flow {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 22px;
+}
+ol.flow li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  min-width: 0;
+}
+ol.flow li:not(:last-child)::after {
+  content: "→";
+  position: absolute;
+  right: -17px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+}
+ol.flow li.cpu {
+  border-color: var(--ok);
+  background: var(--ok-soft);
+}
+ol.flow li.gpu {
+  border-color: var(--info);
+  background: var(--info-soft);
+}
+ol.flow li.skipped {
+  border-style: dashed;
+  background: transparent;
+}
+ol.flow .flow-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+ol.flow strong,
+ol.flow .small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 1000px) {
+  ol.flow {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+  }
+  ol.flow li:not(:last-child)::after {
+    content: "↓";
+    right: auto;
+    left: 50%;
+    top: auto;
+    bottom: -18px;
+    transform: none;
+  }
+}
+
+.plddt-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.plddt-chip i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+/* Predicted structure */
+.structure-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+@media (max-width: 1100px) {
+  .structure-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.mol-viewer {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  max-height: 560px;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: radial-gradient(circle at 50% 40%, var(--surface) 0%, var(--surface-2) 100%);
+  overflow: hidden;
+  color: var(--text);
+}
+.mol-viewer canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+.mol-viewer canvas:active {
+  cursor: grabbing;
+}
+.mol-tip {
+  position: absolute;
+  pointer-events: none;
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: var(--tip-bg);
+  color: var(--tip-text);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.mol-controls {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  display: flex;
+  gap: 6px;
+}
+
+.pae {
+  display: grid;
+  grid-template-columns: minmax(0, 260px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.pae-map {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  border: 1px solid var(--border);
+}
+.pae-map canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  cursor: crosshair;
+}
+.pae-break {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.pae-break::before,
+.pae-break::after {
+  content: "";
+  position: absolute;
+  background: var(--text);
+  opacity: 0.6;
+}
+.pae-break::before {
+  top: -100vh;
+  bottom: -100vh;
+  width: 1px;
+}
+.pae-break::after {
+  left: -100vw;
+  right: -100vw;
+  height: 1px;
+}
+.pae-map {
+  overflow: hidden;
+}
+.pae-side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pae-scale {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.pae-gradient {
+  display: block;
+  width: 100%;
+  height: 10px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, rgb(15, 90, 40), rgb(245, 250, 245));
+  border: 1px solid var(--border);
+}
+@media (max-width: 600px) {
+  .pae {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The structure prediction section is a mock-up of a coming extension. */
+.coming-soon {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 16px 18px;
+  border: 1px solid var(--warn);
+  border-radius: var(--radius);
+  background: var(--warn-soft);
+}
+.coming-soon-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--warn);
+  border: 1px solid var(--warn);
+}
+.coming-soon-body {
+  min-width: 0;
+}
+.coming-soon-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+}
+.coming-soon-pill {
+  padding: 1px 9px;
+  border-radius: 999px;
+  background: var(--warn);
+  color: var(--surface);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.coming-soon p {
+  margin: 4px 0 0;
+  color: var(--text);
+  font-size: 13px;
+}

@@ -21,14 +21,17 @@
 package server_test
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -75,6 +78,36 @@ func (f *fakeTransport) Download(_ context.Context, storage datamodel.SCPDataSto
 		return errors.New("no such file: " + remotePath)
 	}
 	return os.WriteFile(localPath, []byte(body), 0o600)
+}
+
+// DownloadDirectory serves every file in content under remotePath, laid out in
+// localPath as it is under remotePath.
+func (f *fakeTransport) DownloadDirectory(_ context.Context, storage datamodel.SCPDataStorage, remotePath, localPath string) error {
+	f.downloads = append(f.downloads, remotePath)
+	f.storages = append(f.storages, storage)
+	if f.err != nil {
+		return f.err
+	}
+	prefix := strings.TrimSuffix(remotePath, "/") + "/"
+	found := false
+	for p, body := range f.content {
+		rel, ok := strings.CutPrefix(p, prefix)
+		if !ok {
+			continue
+		}
+		found = true
+		dst := filepath.Join(localPath, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(dst, []byte(body), 0o600); err != nil {
+			return err
+		}
+	}
+	if !found {
+		return errors.New("no such directory: " + remotePath)
+	}
+	return nil
 }
 
 func (f *fakeTransport) Upload(_ context.Context, storage datamodel.SCPDataStorage, localPath, remotePath string) error {
@@ -352,9 +385,10 @@ func TestDataProductContentUnknownProduct(t *testing.T) {
 	}
 }
 
-// A directory product moves as a tree, which single-file SCP does not do. Refusing it
-// beats transferring the one file a recursive copy would have started with.
-func TestDataProductContentRefusesDirectoryProducts(t *testing.T) {
+// A directory product downloads as a zip of its tree, its entries under one folder
+// named for the directory. Uploading to one is still refused: a single body cannot
+// say how it should be unpacked.
+func TestDataProductContentZipsDirectoryProducts(t *testing.T) {
 	h := newHarness(t)
 	fake := h.withFakeTransport()
 
@@ -363,15 +397,53 @@ func TestDataProductContentRefusesDirectoryProducts(t *testing.T) {
 		"dataName": "outputs", "isFile": false, "path": "/scratch/outputs", "dataStorageId": storageID,
 	}, http.StatusCreated)
 	productID := out["dataId"].(string)
+	fake.content["/scratch/outputs/a.txt"] = "alpha"
+	fake.content["/scratch/outputs/sub/b.txt"] = "beta"
+	fake.content["/scratch/other.txt"] = "not part of it"
 
-	if rec := h.download(productID, tokenAlice); rec.Code != http.StatusBadRequest {
-		t.Errorf("download of a directory product: status = %d, want 400", rec.Code)
+	rec := h.download(productID, tokenAlice)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("download of a directory product: status = %d, want 200: %s", rec.Code, rec.Body)
 	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/zip" {
+		t.Errorf("Content-Type = %q, want application/zip", ct)
+	}
+	if cd := rec.Header().Get("Content-Disposition"); !strings.Contains(cd, `filename=outputs.zip`) {
+		t.Errorf("Content-Disposition = %q, want filename outputs.zip", cd)
+	}
+
+	zr, err := zip.NewReader(bytes.NewReader(rec.Body.Bytes()), int64(rec.Body.Len()))
+	if err != nil {
+		t.Fatalf("reading archive: %v", err)
+	}
+	got := map[string]string{}
+	for _, f := range zr.File {
+		if strings.HasSuffix(f.Name, "/") {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatalf("opening %s: %v", f.Name, err)
+		}
+		body, _ := io.ReadAll(rc)
+		rc.Close()
+		got[f.Name] = string(body)
+	}
+	want := map[string]string{"outputs/a.txt": "alpha", "outputs/sub/b.txt": "beta"}
+	if len(got) != len(want) {
+		t.Errorf("archive files = %v, want %v", got, want)
+	}
+	for name, body := range want {
+		if got[name] != body {
+			t.Errorf("archive %s = %q, want %q", name, got[name], body)
+		}
+	}
+
 	if rec := h.upload(productID, tokenAlice, "body"); rec.Code != http.StatusBadRequest {
 		t.Errorf("upload to a directory product: status = %d, want 400", rec.Code)
 	}
-	if fake.touched() {
-		t.Errorf("a directory product reached the host: %+v", fake)
+	if len(fake.uploads)+len(fake.dirs) > 0 {
+		t.Errorf("an upload to a directory product reached the host: %+v", fake)
 	}
 }
 

@@ -12,7 +12,7 @@ import (
 	procmodel "github.com/apache/airavata/api/process/model"
 	runmodel "github.com/apache/airavata/extensions/training/model"
 	"github.com/apache/airavata/internal/auth"
-	"github.com/apache/airavata/internal/orchestration/events"
+	"github.com/apache/airavata/internal/orchestration/singleprocess/events"
 )
 
 // Subscribe registers the training service's handlers on the process event bus. It is

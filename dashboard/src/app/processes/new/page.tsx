@@ -162,7 +162,9 @@ export default function NewProcessPage() {
     <div className="row" style={{ flexWrap: "nowrap" }}>
       <select value={value} onChange={(e) => set(e.target.value)}>
         <option value="">{kind === "input" ? "Select a data product…" : "Not collected"}</option>
-        {kind === "output" && type === "FILE" && <option value="TRACK_IN_PLACE">Track in place (no copy)</option>}
+        {kind === "output" && (type === "FILE" || type === "DIRECTORY") && (
+          <option value="TRACK_IN_PLACE">Track in place (no copy)</option>
+        )}
         {productOptions(type).map((p) => (
           <option key={p.dataId} value={p.dataId}>
             {p.dataName} — {p.dataStorageType === "AIRAVATA" ? "uploaded" : p.path}

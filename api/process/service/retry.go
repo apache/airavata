@@ -28,7 +28,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/apache/airavata/internal/httpx"
-	"github.com/apache/airavata/internal/orchestration"
+	"github.com/apache/airavata/internal/orchestration/singleprocess"
 	"github.com/apache/airavata/internal/ptr"
 
 	"github.com/apache/airavata/api/process/dto"

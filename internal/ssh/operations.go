@@ -120,3 +120,53 @@ func GetSCPFileMetadata(ctx context.Context, dialConfig SSHDialConfig, sshContex
 		Mode: mode,
 	}, nil
 }
+
+// DownloadDirectoryFromSCP copies the remote directory remotePath, with everything
+// under it, into localPath over recursive scp (scp -r).
+func DownloadDirectoryFromSCP(ctx context.Context, dialConfig SSHDialConfig, sshContext *GlobalSSHContext, remotePath, localPath string) error {
+	target := fmt.Sprintf("scp -r download %s@%s:%s", dialConfig.sshUsername, dialConfig.host, remotePath)
+	t, err := intializeScpSession(ctx, dialConfig, sshContext, "-r -f", remotePath, target)
+	if err != nil {
+		return err
+	}
+	defer t.close()
+	if err := receiveSCPDir(t.stdout, t.stdin, localPath); err != nil {
+		return t.fail(err)
+	}
+	if err := t.finish(); err != nil {
+		return err
+	}
+	slog.Info("Downloaded directory over SCP", "host", dialConfig.host, "remotePath", remotePath, "localPath", localPath)
+	return nil
+}
+
+// UploadDirectoryToSCP copies the contents of the local directory localPath into
+// remotePath, creating it if need be, over recursive scp (scp -r).
+func UploadDirectoryToSCP(ctx context.Context, dialConfig SSHDialConfig, sshContext *GlobalSSHContext, localPath, remotePath string) error {
+	target := fmt.Sprintf("scp -r upload %s@%s:%s", dialConfig.sshUsername, dialConfig.host, remotePath)
+	if info, err := os.Stat(localPath); err != nil {
+		return fmt.Errorf("%s: %w", target, err)
+	} else if !info.IsDir() {
+		return fmt.Errorf("%s: %s is not a directory", target, localPath)
+	}
+	// scp -t into an existing directory puts each entry sent inside it.
+	if err := CreateDirectorySSH(ctx, dialConfig, sshContext, remotePath); err != nil {
+		return err
+	}
+	t, err := intializeScpSession(ctx, dialConfig, sshContext, "-r -t", remotePath, target)
+	if err != nil {
+		return err
+	}
+	defer t.close()
+	if err := readSCPAck(t.stdout); err != nil {
+		return t.fail(err)
+	}
+	if err := sendSCPDirEntries(t.stdout, t.stdin, localPath); err != nil {
+		return t.fail(err)
+	}
+	if err := t.finish(); err != nil {
+		return err
+	}
+	slog.Info("Uploaded directory over SCP", "host", dialConfig.host, "localPath", localPath, "remotePath", remotePath)
+	return nil
+}
