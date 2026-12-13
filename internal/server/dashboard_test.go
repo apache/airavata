@@ -72,6 +72,33 @@ func TestDashboardServesStaticExport(t *testing.T) {
 	}
 }
 
+func TestDashboardServesNotebooksSubpath(t *testing.T) {
+	h := newDashboardHarness(t, map[string]string{
+		"index.html":           "home",
+		"notebooks/index.html": "notebooks",
+		"notebooks/index.txt":  "notebooks-rsc",
+		"404.html":             "missing",
+	})
+
+	for _, tc := range []struct {
+		path       string
+		wantStatus int
+		wantBody   string
+	}{
+		{"/dashboard/notebooks/", http.StatusOK, "notebooks"},
+		{"/dashboard/notebooks/proc-123", http.StatusOK, "notebooks"},
+		{"/dashboard/notebooks/proc-123/", http.StatusOK, "notebooks"},
+		{"/dashboard/notebooks/proc-123/index.txt", http.StatusOK, "notebooks-rsc"},
+		{"/dashboard/notebooks/proc-123/extra", http.StatusNotFound, "missing"},
+		{"/dashboard/processes/proc-123", http.StatusNotFound, "missing"},
+	} {
+		rec := h.do(http.MethodGet, tc.path, "", nil)
+		if rec.Code != tc.wantStatus || !strings.Contains(rec.Body.String(), tc.wantBody) {
+			t.Errorf("GET %s = %d %q, want %d containing %q", tc.path, rec.Code, rec.Body.String(), tc.wantStatus, tc.wantBody)
+		}
+	}
+}
+
 func TestRootRedirectsToDashboard(t *testing.T) {
 	h := newDashboardHarness(t, map[string]string{"index.html": "home"})
 

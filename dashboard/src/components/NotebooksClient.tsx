@@ -11,7 +11,7 @@ const NotebookView = dynamic(() => import("@/components/NotebookView"), {
   loading: () => <p className="muted">Loading notebook…</p>,
 });
 
-export default function NotebooksPage() {
+export default function NotebooksClient() {
   return (
     <div className="stack">
       <PageHead

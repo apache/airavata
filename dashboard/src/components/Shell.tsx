@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { Fragment, useEffect, useState } from "react";
 import { useBrand } from "@/lib/branding";
 import { useInteractiveAuth } from "@/lib/interactive-auth";
-import { useSession } from "@/lib/session";
+import { rememberReturnPath, useSession } from "@/lib/session";
 import { AiravataMark, Icon, type IconName } from "./Icons";
 import { InteractiveAuthDialog } from "./InteractiveAuth";
 
@@ -101,8 +101,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
   // else they are sent to sign in.
   useEffect(() => {
     if (token !== null || onLogin) return;
-    if (pathname === "/") window.location.replace(LANDING_URL);
-    else router.replace("/login/");
+    if (pathname === "/") {
+      window.location.replace(LANDING_URL);
+      return;
+    }
+    rememberReturnPath(pathname + (window.location.search || ""));
+    router.replace("/login/");
   }, [token, onLogin, pathname, router]);
 
   if (onLogin) return <>{children}</>;

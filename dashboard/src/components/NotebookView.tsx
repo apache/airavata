@@ -6,6 +6,7 @@ import type { INotebookContent } from "@jupyterlab/nbformat";
 import type { NotebookModel } from "@jupyterlab/notebook";
 import { ServerConnection, ServiceManager } from "@jupyterlab/services";
 import type { Contents } from "@jupyterlab/services";
+import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { API_BASE, api, ApiError, errorText, getToken } from "@/lib/api";
 import { latestStatus, useDeploymentNames, withStatuses } from "@/lib/catalog";
@@ -190,13 +191,33 @@ function useKernel(serviceManager: ServiceManager.IManager | null, initCode: str
   return { kernel, error };
 }
 
+function processIdFromPath(pathname: string): string | null {
+  const match = /^\/notebooks\/([^/]+)\/?$/.exec(pathname);
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+}
+
+function notebookUrl(source: Source): string {
+  return source.kind === "process"
+    ? `/dashboard/notebooks/${encodeURIComponent(source.processId)}/`
+    : "/dashboard/notebooks/";
+}
+
 // NotebookView is the Notebooks page: a choice of where notebooks run, then a file
 // browser over that place's files beside the open notebook.
 export default function NotebookView() {
-  const [source, setSourceState] = useState<Source>(readSource);
+  const pathname = usePathname();
+  const urlProcessId = processIdFromPath(pathname);
+  const [storedSource, setStoredSource] = useState<Source>(readSource);
+  const source: Source = urlProcessId ? { kind: "process", processId: urlProcessId } : storedSource;
   const setSource = (next: Source) => {
     writeStored(SOURCE_KEY, next.kind === "process" ? next.processId : null);
-    setSourceState(next);
+    setStoredSource(next);
+    window.history.replaceState(null, "", notebookUrl(next));
   };
   return (
     <div className="stack">
@@ -276,7 +297,7 @@ function ProcessWorkspace({ processId }: { processId: string }) {
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try {
-        const next = await api.get<JupyterServer>(`/api/v1/processes/${processId}/jupyter-server`);
+        const next = await api.get<JupyterServer>(`/api/v1/processes/${encodeURIComponent(processId)}/jupyter-server`);
         if (cancelled) return;
         setError(null);
         // Keep the object while nothing changed, so the service manager is not rebuilt.

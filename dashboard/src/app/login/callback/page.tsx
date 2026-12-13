@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert } from "@/components/ui";
 import { errorText } from "@/lib/api";
 import { finishCILogon } from "@/lib/cilogon";
-import { useSession } from "@/lib/session";
+import { clearReturnPath, readReturnPath, useSession } from "@/lib/session";
 
 // CILogon returns here with ?code=…&state=… (or ?error=…). The code is redeemed once,
 // then the user goes to the dashboard.
@@ -25,7 +25,9 @@ export default function CILogonCallbackPage() {
     window.history.replaceState(null, "", window.location.pathname);
     (async () => {
       await signInWithCILogon(await finishCILogon(params));
-      router.replace("/");
+      const target = readReturnPath();
+      clearReturnPath();
+      router.replace(target);
     })().catch((e) => setError(errorText(e)));
   }, [signInWithCILogon, router]);
 

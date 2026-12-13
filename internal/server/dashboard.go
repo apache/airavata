@@ -97,6 +97,8 @@ func registerLanding(mux *http.ServeMux, dir string) {
 
 // dashboardHandler serves files from the export, answering a path the export has no
 // file for with its 404 page rather than a directory listing or a bare "not found".
+// Single-segment subpaths under notebooks/ fall back to the notebooks export page so
+// links like /dashboard/notebooks/<processId> load directly without a 404.
 func dashboardHandler(root fs.FS) http.Handler {
 	files := http.FileServerFS(root)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -109,6 +111,21 @@ func dashboardHandler(root fs.FS) http.Handler {
 			_, err = fs.Stat(root, path.Join(name, "index.html"))
 		}
 		if errors.Is(err, fs.ErrNotExist) {
+			if fallback, ok := notebookFallback(name); ok {
+				if _, nbErr := fs.Stat(root, fallback); nbErr == nil {
+					rewritten := r.Clone(r.Context())
+					u := *r.URL
+					if strings.HasSuffix(fallback, "/index.html") {
+						u.Path = "/notebooks/"
+					} else {
+						u.Path = "/" + fallback
+					}
+					u.RawPath = ""
+					rewritten.URL = &u
+					files.ServeHTTP(w, rewritten)
+					return
+				}
+			}
 			notFound(w, root)
 			return
 		}
@@ -119,6 +136,23 @@ func dashboardHandler(root fs.FS) http.Handler {
 		}
 		files.ServeHTTP(w, r)
 	})
+}
+
+// notebookFallback maps single-segment notebooks/<processId> URLs (and Next.js RSC
+// payload requests for them) back to the statically exported notebooks/ files.
+func notebookFallback(name string) (string, bool) {
+	rest, ok := strings.CutPrefix(name, "notebooks/")
+	if !ok || rest == "" {
+		return "", false
+	}
+	if !strings.Contains(rest, "/") {
+		return "notebooks/index.html", true
+	}
+	seg, file, hasSlash := strings.Cut(rest, "/")
+	if hasSlash && seg != "" && !strings.Contains(file, "/") && (file == "index.txt" || strings.HasPrefix(file, "__next.")) {
+		return "notebooks/" + file, true
+	}
+	return "", false
 }
 
 func notFound(w http.ResponseWriter, root fs.FS) {

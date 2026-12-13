@@ -1,13 +1,13 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Field } from "@/components/ui";
 import { errorText } from "@/lib/api";
 import { useBrand } from "@/lib/branding";
 import { beginCILogon, getCILogonConfig } from "@/lib/cilogon";
 import type { CILogonConfig } from "@/lib/cilogon";
-import { useSession } from "@/lib/session";
+import { clearReturnPath, readReturnPath, useSession } from "@/lib/session";
 
 export default function LoginPage() {
   const { token, signIn } = useSession();
@@ -19,9 +19,15 @@ export default function LoginPage() {
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const returnToRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (token) router.replace("/");
+    returnToRef.current ??= readReturnPath(window.location.search);
+    if (token) {
+      const target = returnToRef.current || "/";
+      clearReturnPath();
+      router.replace(target);
+    }
   }, [token, router]);
 
   useEffect(() => {
@@ -39,7 +45,9 @@ export default function LoginPage() {
         setError(null);
         try {
           await signIn(value);
-          router.replace("/");
+          const target = returnToRef.current || readReturnPath(window.location.search);
+          clearReturnPath();
+          router.replace(target);
         } catch (err) {
           setError(errorText(err));
         } finally {
