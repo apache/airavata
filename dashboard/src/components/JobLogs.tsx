@@ -66,7 +66,7 @@ export function JobLogs({ runId, attempt, hasJob }: { runId: string; attempt: nu
   }, [read, hasJob]);
 
   // Follow: read on from the last byte while the attempt may still write.
-  const following = follow && !!view?.live;
+  const following = follow && !!view && (view.live || view.next < view.size);
   useEffect(() => {
     if (!following) return;
     const gen = generation.current;
