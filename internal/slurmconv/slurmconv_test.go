@@ -377,6 +377,21 @@ echo apptainer exec not-a-container # comment
 	}
 }
 
+func TestQuotedCommentRoundTrip(t *testing.T) {
+	original := mustParse(t, `#!/bin/bash
+#SBATCH --comment='say "hello"'
+echo ok
+`)
+
+	rendered := Render(Convert(original))
+	again := mustParse(t, rendered)
+
+	if len(again.Options) != 1 ||
+		again.Options[0].Value != original.Options[0].Value {
+		t.Fatalf("comment changed after rendering: %s", rendered)
+	}
+}
+
 func TestRenderDiffOnlyReplaced(t *testing.T) {
 	original := `#!/bin/bash
 #SBATCH --job-name=fold
