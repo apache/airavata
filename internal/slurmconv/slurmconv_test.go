@@ -377,6 +377,27 @@ echo apptainer exec not-a-container # comment
 	}
 }
 
+func TestRenderWallTimeRoundTrip(t *testing.T) {
+	for _, tc := range []struct {
+		input, rendered string
+		minutes         int64
+	}{
+		{"59:01", "01:00:00", 60},
+		{"23:59:01", "1-00:00:00", 1440},
+		{"2-03:04:00", "2-03:04:00", 3064},
+	} {
+		script := "#SBATCH --time=" + tc.input + "\necho done\n"
+		rendered := Render(Convert(mustParse(t, script)))
+		if !strings.Contains(rendered, "#SBATCH --time="+tc.rendered+"\n") {
+			t.Errorf("time %s: expected %s in %q", tc.input, tc.rendered, rendered)
+		}
+		got := Convert(mustParse(t, rendered)).JobConfig.WallTimeMinutes
+		if got != tc.minutes {
+			t.Errorf("time %s: got %d minutes after round trip, want %d", tc.input, got, tc.minutes)
+		}
+	}
+}
+
 func TestRenderDiffOnlyReplaced(t *testing.T) {
 	original := `#!/bin/bash
 #SBATCH --job-name=fold
