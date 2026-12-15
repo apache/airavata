@@ -162,6 +162,25 @@ export interface SSHCredentialRequest {
   fullInteractive: boolean;
 }
 
+export type CredentialKind = "AWS_ACCESS_KEY";
+
+export interface Credential {
+  credentialId: string;
+  credentialName: string;
+  kind: CredentialKind;
+  public: Record<string, string>;
+  expiresAt?: number;
+  ownerId: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CredentialRequest {
+  credentialName: string;
+  kind: CredentialKind;
+  secret: Record<string, unknown> | null;
+}
+
 export interface InteractivePrompt {
   text: string;
   echo: boolean;

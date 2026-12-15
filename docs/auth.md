@@ -316,7 +316,7 @@ Roles are stored in Airavata's `user_roles` table and looked up on every request
 
 | Role | Adds |
 |---|---|
-| `USER` | The default for anyone with no role row, and the only role a service account ever has. Self-service: register SSH credentials, cluster configs, storages, data products, templates, deployments and runs; manage and share what you own. |
+| `USER` | The default for anyone with no role row, and the only role a service account ever has. Self-service: register SSH credentials, generic credentials, cluster configs, storages, data products, templates, deployments and runs; manage and share what you own. |
 | `ADMIN` | Platform-wide listings (every process, config, storage and user), and activating and suspending users other than administrators. |
 | `SUPER_ADMIN` | Everything `ADMIN` can do, plus changing administrators' status and creating user records ahead of a first sign-in. The root account has this role. |
 
@@ -346,7 +346,7 @@ Actions that need privilege are gated by a **permission** such as `audit:read`, 
 | `storage:list` | Listing every data storage | `ADMIN` |
 | `dataproduct:list` | Listing every data product | `ADMIN` |
 | `virtualdirectory:list` | Listing every virtual data directory | `ADMIN` |
-| `resource:manage_any` | Acting as the owner of any cluster config, data storage, data product or virtual data directory. SSH credentials are not included: they stay visible to their owner only | `ADMIN` |
+| `resource:manage_any` | Acting as the owner of any cluster config, data storage, data product or virtual data directory. SSH credentials and generic credentials are not included: they stay visible to their owner only | `ADMIN` |
 | `process:list` | Listing every process | `ADMIN` |
 | `process:update` | Editing any process directly | `ADMIN` |
 | `process:delete` | Deleting any process | `ADMIN` |
@@ -366,7 +366,7 @@ Grants are cached for a minute, so a change made directly in the database reache
 
 ### Ownership
 
-Anything a user creates belongs to them. The owner is always taken from the token, never from the request body, and cannot be transferred. Owners can read, change, delete and share their records. Admins have the same rights, with one exception: **SSH credentials are visible to their owner only**, admins included, because a credential is the secret itself.
+Anything a user creates belongs to them. The owner is always taken from the token, never from the request body, and cannot be transferred. Owners can read, change, delete and share their records. Admins have the same rights, with one exception: **SSH credentials and generic credentials are visible to their owner only**, admins included, because a credential is the secret itself.
 
 ### Sharing
 
