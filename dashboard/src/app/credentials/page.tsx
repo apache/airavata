@@ -16,7 +16,7 @@ export default function CredentialsPage() {
     <div className="stack">
       <PageHead
         title="SSH credentials"
-        sub="Keypairs that cluster configs and data storages present when they log in. Private keys are write-only."
+        sub="Keypairs, optionally with an SSH certificate, that cluster configs and data storages present when they log in. Private keys are write-only."
       >
         <button className="primary" onClick={() => setCreating(true)}>
           Register credential
@@ -41,8 +41,29 @@ export default function CredentialsPage() {
             },
             {
               header: "Login",
-              cell: (c) =>
-                c.fullInteractive ? <span className="badge warn">key + interactive</span> : <span className="badge">key</span>,
+              cell: (c) => {
+                const method = c.isCertificate ? "certificate" : "key";
+                return c.fullInteractive ? (
+                  <span className="badge warn">{method} + interactive</span>
+                ) : (
+                  <span className="badge">{method}</span>
+                );
+              },
+            },
+            {
+              header: "Certificate",
+              cell: (c) => {
+                if (!c.isCertificate) return <span className="muted">—</span>;
+                if (!c.certificateValidBefore) return <span title={c.certificatePrincipals?.join(", ")}>never expires</span>;
+                const until = new Date(c.certificateValidBefore);
+                const expired = until.getTime() <= Date.now();
+                return (
+                  <span className={expired ? "badge danger" : undefined} title={c.certificatePrincipals?.join(", ")}>
+                    {expired ? "expired " : "until "}
+                    {until.toLocaleString()}
+                  </span>
+                );
+              },
             },
             {
               header: "",

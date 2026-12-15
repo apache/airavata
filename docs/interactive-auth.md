@@ -8,11 +8,12 @@ Airavata supports both. Runs remain an automated workflow (stage in, submit, mon
 
 ## How it maps to an SSH credential
 
-Interactive authentication is a property of an [SSH credential](api.md#ssh-credentials). A credential has an SSH key pair and one flag:
+Interactive authentication is a property of an [SSH credential](api.md#ssh-credentials). A credential has an SSH key pair, an optional certificate and one flag:
 
 | Field | Meaning |
 |---|---|
 | `privateKey`, `publicKey`, `passphrase` | The key pair. Airavata always offers it first. |
+| `certificate` | Optional. An OpenSSH user certificate for the key. When set, it is offered with the key, ahead of the bare key. |
 | `password` | Optional, write-only. Answers the host's first lone password prompt, so you are not asked for it. Ignored unless `fullInteractive`. |
 | `fullInteractive` | `true` if the host **also** asks keyboard-interactive questions (password, OTP, Duo) after the key. Default `false`. |
 

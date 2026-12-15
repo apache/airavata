@@ -21,7 +21,10 @@
 package dto
 
 import (
+	"time"
+
 	"github.com/apache/airavata/internal/httpx"
+	"github.com/apache/airavata/internal/ssh"
 
 	model "github.com/apache/airavata/api/credentials/model"
 )
@@ -39,7 +42,12 @@ type SSHCredentialRequest struct {
 	PrivateKey        *string `json:"privateKey"`
 	Passphrase        *string `json:"passphrase"`
 	Password          *string `json:"password"`
-	FullInteractive   bool    `json:"fullInteractive"`
+	// Certificate is an OpenSSH user certificate for PrivateKey, in the one-line form
+	// of an id_<type>-cert.pub file. On update, absent (null) keeps the stored one, an
+	// empty string removes it, and anything else replaces it — certificates are
+	// short-lived, so replacing one is the routine edit.
+	Certificate     *string `json:"certificate"`
+	FullInteractive bool    `json:"fullInteractive"`
 }
 
 // Validate implements httpx.Validator.
@@ -65,14 +73,36 @@ type SSHCredentialResponse struct {
 	PublicKey         string `json:"publicKey"`
 	FullInteractive   bool   `json:"fullInteractive"`
 	OwnerID           string `json:"ownerId"`
+
+	// The certificate is public material, so it is returned, together with what a
+	// client needs to tell when it must be renewed and which logins it is good for.
+	IsCertificate          bool       `json:"isCertificate"`
+	Certificate            *string    `json:"certificate,omitempty"`
+	CertificateValidAfter  *time.Time `json:"certificateValidAfter,omitempty"`
+	CertificateValidBefore *time.Time `json:"certificateValidBefore,omitempty"`
+	CertificatePrincipals  []string   `json:"certificatePrincipals,omitempty"`
 }
 
 func ToSSHCredentialResponse(k *model.SSHCredential) SSHCredentialResponse {
-	return SSHCredentialResponse{
+	out := SSHCredentialResponse{
 		SSHCredentialID:   k.ID,
 		SSHCredentialName: k.SSHCredentialName,
 		PublicKey:         k.PublicKey,
 		FullInteractive:   k.FullInteractive,
 		OwnerID:           k.OwnerID,
+		IsCertificate:     k.IsCertificate,
+		Certificate:       k.Certificate,
 	}
+	if k.Certificate != nil {
+		// Validated on the way in; a row that no longer parses still returns its text.
+		if cert, err := ssh.ParseUserCertificate(*k.Certificate); err == nil {
+			if cert.ValidAfter != 0 {
+				t := time.Unix(int64(cert.ValidAfter), 0).UTC()
+				out.CertificateValidAfter = &t
+			}
+			out.CertificateValidBefore = ssh.CertificateValidBefore(cert)
+			out.CertificatePrincipals = cert.ValidPrincipals
+		}
+	}
+	return out
 }

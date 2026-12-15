@@ -27,12 +27,15 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
+	gossh "golang.org/x/crypto/ssh"
 	"gorm.io/gorm"
 
 	"github.com/apache/airavata/internal/auth"
 	"github.com/apache/airavata/internal/httpx"
 	"github.com/apache/airavata/internal/ptr"
+	"github.com/apache/airavata/internal/ssh"
 
 	dto "github.com/apache/airavata/api/credentials/dto"
 	model "github.com/apache/airavata/api/credentials/model"
@@ -175,6 +178,9 @@ func (s *SSHCredentialService) Create(ctx context.Context, req *dto.SSHCredentia
 		FullInteractive:   req.FullInteractive,
 		OwnerID:           owner.ID,
 	}
+	if err := applyCertificate(key, req.Certificate); err != nil {
+		return nil, err
+	}
 	if err := s.keys.Save(ctx, key); err != nil {
 		return nil, err
 	}
@@ -204,6 +210,17 @@ func (s *SSHCredentialService) Update(ctx context.Context, id string, req *dto.S
 	}
 	if v := ptr.NonBlank(req.Password); v != nil {
 		key.Password = v
+	}
+	// Unlike the secrets, the certificate is returned on reads, so a client that
+	// round-trips a response sends it back; null still means "keep" for clients that
+	// predate it, and an explicit blank removes it. A new private key is re-checked
+	// against the stored certificate, so the pair cannot drift apart.
+	cert := key.Certificate
+	if req.Certificate != nil {
+		cert = req.Certificate
+	}
+	if err := applyCertificate(key, cert); err != nil {
+		return nil, err
 	}
 
 	if err := s.keys.Save(ctx, key); err != nil {
@@ -238,6 +255,37 @@ func (s *SSHCredentialService) Delete(ctx context.Context, id string) error {
 		return httpx.Conflict("SSH credential %s is still presented by %d record(s) and cannot be deleted", id, held)
 	}
 	return s.keys.Delete(ctx, key)
+}
+
+// applyCertificate sets cert (nil for none) on key after checking it is a current
+// OpenSSH user certificate issued for key's private key. Checking here turns a wrong
+// file, a lapsed certificate or a mismatched key into a 400 at registration instead of
+// an "unable to authenticate" on some later login.
+func applyCertificate(key *model.SSHCredential, cert *string) error {
+	if cert == nil || strings.TrimSpace(*cert) == "" {
+		key.Certificate, key.IsCertificate = nil, false
+		return nil
+	}
+	text := strings.TrimSpace(*cert)
+	parsed, err := ssh.ParseUserCertificate(text)
+	if err != nil {
+		return httpx.BadRequest("Invalid certificate: %s", err.Error())
+	}
+	if ssh.CertificateExpired(parsed, time.Now()) {
+		return httpx.BadRequest("Invalid certificate: it expired at %s", ssh.CertificateValidBefore(parsed).Format(time.RFC3339))
+	}
+	if strings.TrimSpace(key.PrivateKey) == "" {
+		return httpx.BadRequest("A certificate requires the private key it was issued for")
+	}
+	if err := ssh.CheckCertificateForCredential(parsed, *key); err != nil {
+		return httpx.BadRequest("Invalid certificate: %s", err.Error())
+	}
+	// The certificate embeds the public key, so a client need not paste it twice.
+	if strings.TrimSpace(key.PublicKey) == "" {
+		key.PublicKey = strings.TrimSpace(string(gossh.MarshalAuthorizedKey(parsed.Key)))
+	}
+	key.Certificate, key.IsCertificate = &text, true
+	return nil
 }
 
 func (s *SSHCredentialService) requireOwnedKey(ctx context.Context, id string) (*model.SSHCredential, error) {

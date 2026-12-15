@@ -123,12 +123,19 @@ func newSSHClient(ctx context.Context, dialConfig SSHDialConfig, sshContext *Glo
 	var banner string
 
 	authMethods := []gossh.AuthMethod{}
+	// certExpiredAt is set when the credential's certificate had lapsed and was not
+	// offered, so a refused login can say why rather than just "unable to authenticate".
+	var certExpiredAt *time.Time
 	if dialConfig.cred.PrivateKey != "" {
-		signer, err := signerFor(dialConfig.cred)
+		signers, expiredAt, err := authSigners(dialConfig.cred, time.Now())
 		if err != nil {
 			return nil, err
 		}
-		authMethods = append(authMethods, gossh.PublicKeys(signer))
+		if expiredAt != nil {
+			certExpiredAt = expiredAt
+			slog.Warn("SSH certificate has expired; offering the bare key only", "credentialId", dialConfig.cred.ID, "expiredAt", expiredAt)
+		}
+		authMethods = append(authMethods, gossh.PublicKeys(signers...))
 	}
 
 	// The stored password answers the first lone password prompt; any other prompt goes to the user.
@@ -191,6 +198,9 @@ func newSSHClient(ctx context.Context, dialConfig SSHDialConfig, sshContext *Glo
 	})
 	if err != nil {
 		conn.Close()
+		if certExpiredAt != nil {
+			return nil, fmt.Errorf("ssh handshake with %s: %w (the credential's certificate expired at %s; register a renewed one)", addr, err, certExpiredAt.Format(time.RFC3339))
+		}
 		return nil, fmt.Errorf("ssh handshake with %s: %w", addr, err)
 	}
 	// The handshake deadline must not outlive the handshake: a transfer reads for as

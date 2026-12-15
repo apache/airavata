@@ -49,7 +49,14 @@ type SSHCredential struct {
 	Passphrase *string `gorm:"column:passphrase;type:varchar(255)" json:"-"`
 	Password   *string `gorm:"column:password;type:varchar(255)" json:"-"`
 
-	// Certificate based authentication. This indicates whether the SSH credential uses a certificate for authentication.
+	// Certificate is an OpenSSH user certificate (the one-line -cert.pub form) signed
+	// over PublicKey's private half by a certificate authority the host trusts. It is
+	// public material, unlike the private key, so it is returned on reads. Nil when the
+	// credential is a bare keypair.
+	Certificate *string `gorm:"column:certificate;type:text" json:"certificate"`
+
+	// IsCertificate records whether Certificate is set. The service keeps the two in
+	// step; nothing writes it directly.
 	IsCertificate bool `gorm:"column:is_certificate;not null" json:"isCertificate"`
 
 	// FullInteractive indicates whether the SSH requires full interactive authentication.
