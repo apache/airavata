@@ -675,11 +675,14 @@ type BatchDeploymentResponse struct {
 
 // BatchJobConfigRequest The resource request carried by a deployment or a run.
 type BatchJobConfigRequest struct {
-	Allocation    string  `json:"allocation"`
-	Constraints   *string `json:"constraints,omitempty"`
-	Cpus          *int32  `json:"cpus,omitempty"`
-	CpusPerGpu    *string `json:"cpusPerGpu,omitempty"`
-	CpusPerTask   *int32  `json:"cpusPerTask,omitempty"`
+	Allocation  string  `json:"allocation"`
+	Constraints *string `json:"constraints,omitempty"`
+	Cpus        *int32  `json:"cpus,omitempty"`
+	CpusPerGpu  *string `json:"cpusPerGpu,omitempty"`
+	CpusPerTask *int32  `json:"cpusPerTask,omitempty"`
+
+	// Exclude Nodes the job must not run on (`--exclude`), as a Slurm host list such as `node01,gpu[03-05]`.
+	Exclude       *string `json:"exclude,omitempty"`
 	Gpus          *int32  `json:"gpus,omitempty"`
 	GpusPerNode   *int32  `json:"gpusPerNode,omitempty"`
 	Gres          *string `json:"gres,omitempty"`
@@ -704,16 +707,19 @@ type BatchJobConfigResponse struct {
 	Cpus             *int32             `json:"cpus,omitempty"`
 	CpusPerGpu       *string            `json:"cpusPerGpu,omitempty"`
 	CpusPerTask      *int32             `json:"cpusPerTask,omitempty"`
-	Gpus             *int32             `json:"gpus,omitempty"`
-	GpusPerNode      *int32             `json:"gpusPerNode,omitempty"`
-	Gres             *string            `json:"gres,omitempty"`
-	Mem              *string            `json:"mem,omitempty"`
-	MemPerCpu        *string            `json:"memPerCpu,omitempty"`
-	MemPerGpu        *string            `json:"memPerGpu,omitempty"`
-	Nodes            *int32             `json:"nodes,omitempty"`
-	Ntasks           *int32             `json:"ntasks,omitempty"`
-	NtasksPerNode    *int32             `json:"ntasksPerNode,omitempty"`
-	Partition        *string            `json:"partition,omitempty"`
+
+	// Exclude Nodes the job must not run on (`--exclude`), as a Slurm host list such as `node01,gpu[03-05]`.
+	Exclude       *string `json:"exclude,omitempty"`
+	Gpus          *int32  `json:"gpus,omitempty"`
+	GpusPerNode   *int32  `json:"gpusPerNode,omitempty"`
+	Gres          *string `json:"gres,omitempty"`
+	Mem           *string `json:"mem,omitempty"`
+	MemPerCpu     *string `json:"memPerCpu,omitempty"`
+	MemPerGpu     *string `json:"memPerGpu,omitempty"`
+	Nodes         *int32  `json:"nodes,omitempty"`
+	Ntasks        *int32  `json:"ntasks,omitempty"`
+	NtasksPerNode *int32  `json:"ntasksPerNode,omitempty"`
+	Partition     *string `json:"partition,omitempty"`
 
 	// Qos Slurm quality of service (`--qos`).
 	Qos             *string `json:"qos,omitempty"`

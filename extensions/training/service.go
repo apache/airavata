@@ -620,6 +620,7 @@ func configRequest(c *appmodel.BatchJobConfig) *applicationdto.BatchJobConfigReq
 		Constraints:     c.Constraints,
 		Partition:       c.Partition,
 		QOS:             c.QOS,
+		Exclude:         c.Exclude,
 	}
 }
 

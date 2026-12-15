@@ -45,6 +45,7 @@ type JobConfig struct {
 	Gres            *string `json:"gres,omitempty"`
 	Constraints     *string `json:"constraints,omitempty"`
 	Qos             *string `json:"qos,omitempty"`
+	Exclude         *string `json:"exclude,omitempty"`
 }
 
 type ArrayRange struct {
@@ -212,6 +213,8 @@ func Convert(s *Script) *Conversion {
 			setStr(o, &jc.Constraints)
 		case "qos":
 			setStr(o, &jc.Qos)
+		case "exclude":
+			setStr(o, &jc.Exclude)
 		case "gpus":
 			gpus = &s.Options[i]
 		case "gpus-per-node":

@@ -63,6 +63,10 @@ type BatchJobConfig struct {
 	// QOS is the Slurm quality of service the job is submitted under, e.g. "normal".
 	QOS *string `gorm:"column:qos;type:varchar(255)" json:"qos,omitempty"`
 
+	// Exclude lists nodes the job must not run on, in Slurm's --exclude form: a
+	// comma-separated host list such as "node01,gpu[03-05]".
+	Exclude *string `gorm:"column:exclude;type:varchar(1024)" json:"exclude,omitempty"`
+
 	Allocation string `gorm:"column:allocation;type:varchar(255);not null" json:"allocation"`
 
 	Partition *string `gorm:"column:partition;type:varchar(255)" json:"partition,omitempty"`

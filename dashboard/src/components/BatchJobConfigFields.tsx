@@ -29,6 +29,7 @@ const FIELDS: { key: keyof BatchJobConfigDraft; label: string; placeholder?: str
   { key: "gres", label: "GRES", placeholder: "gpu:a100:1" },
   { key: "constraints", label: "Constraints" },
   { key: "qos", label: "QOS", placeholder: "normal" },
+  { key: "exclude", label: "Exclude nodes", placeholder: "node01,gpu[03-05]" },
 ];
 
 export function draftFrom(c: BatchJobConfig | null | undefined): BatchJobConfigDraft {

@@ -215,6 +215,7 @@ type BatchJobConfigRequest struct {
 	Constraints     *string `json:"constraints"`
 	Partition       *string `json:"partition"`
 	QOS             *string `json:"qos"`
+	Exclude         *string `json:"exclude"`
 }
 
 // Validate implements httpx.Validator.
@@ -247,6 +248,7 @@ type BatchJobConfigResponse struct {
 	Constraints      *string `json:"constraints"`
 	Partition        *string `json:"partition"`
 	QOS              *string `json:"qos"`
+	Exclude          *string `json:"exclude"`
 }
 
 // ApplyBatchJobConfigRequest copies a request onto a config entity, preserving the
@@ -271,6 +273,7 @@ func ApplyBatchJobConfigRequest(dst *model.BatchJobConfig, src *BatchJobConfigRe
 	dst.Constraints = src.Constraints
 	dst.Partition = src.Partition
 	dst.QOS = src.QOS
+	dst.Exclude = src.Exclude
 }
 
 // ToBatchJobConfigResponse renders a config entity.
@@ -297,6 +300,7 @@ func ToBatchJobConfigResponse(c *model.BatchJobConfig) *BatchJobConfigResponse {
 		Constraints:      c.Constraints,
 		Partition:        c.Partition,
 		QOS:              c.QOS,
+		Exclude:          c.Exclude,
 	}
 }
 

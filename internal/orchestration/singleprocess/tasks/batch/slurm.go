@@ -27,6 +27,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/flosch/pongo2/v6"
 
@@ -91,6 +92,9 @@ const slurmScriptTemplate = `#!/bin/bash
 {% endif %}
 {% if qos %}
 #SBATCH --qos={{ qos }}
+{% endif %}
+{% if exclude %}
+#SBATCH --exclude={{ exclude }}
 {% endif %}
 
 echo "Airavata process {{ process_id }} starting on $(hostname) at $(date)"
@@ -167,6 +171,7 @@ func buildSlurmScript(
 		"cpus_per_gpu":    optional(jobConfig.CPUsPerGPU),
 		"constraints":     optional(jobConfig.Constraints),
 		"qos":             optional(jobConfig.QOS),
+		"exclude":         hostList(jobConfig.Exclude),
 
 		"inputs":  inputs,
 		"outputs": outputs,
@@ -375,6 +380,20 @@ func stringify(items []any) []string {
 		parts = append(parts, fmt.Sprint(item))
 	}
 	return parts
+}
+
+// hostList renders a node list for --exclude. A person typing one may separate the
+// names with spaces, commas or line breaks, but Slurm takes one comma-separated list
+// with no blanks in it, so every run of separators becomes one comma. A bracketed
+// range such as gpu[03-05,07] keeps its own commas.
+func hostList(p *string) string {
+	if p == nil {
+		return ""
+	}
+	parts := strings.FieldsFunc(*p, func(r rune) bool {
+		return r == ',' || unicode.IsSpace(r)
+	})
+	return strings.Join(parts, ",")
 }
 
 // optional renders a pointer field for the template: the empty string when it is unset,
