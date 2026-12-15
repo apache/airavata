@@ -1,3 +1,22 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements. See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership. The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
 import type { ErrorEnvelope, FieldError } from "./types";
 
 // The built dashboard is served by the API server, so it calls the API on its own
@@ -163,6 +182,7 @@ export const api = {
   get: <T>(path: string) => json<T>("GET", path),
   post: <T>(path: string, body?: unknown) => json<T>("POST", path, body),
   put: <T>(path: string, body?: unknown) => json<T>("PUT", path, body),
+  patch: <T>(path: string, body?: unknown) => json<T>("PATCH", path, body),
   del: (path: string) => json<void>("DELETE", path),
 
   // Saves a file product's content through the browser. The download needs the bearer
@@ -180,6 +200,24 @@ export const api = {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  },
+
+  // Opens a text file in a new tab, fetched with the bearer token as download is. The
+  // tab is opened before the fetch, while the click still counts as a user gesture, so
+  // a popup blocker lets it through.
+  async openInTab(path: string) {
+    const tab = window.open("", "_blank");
+    try {
+      const res = await raw("GET", path);
+      const blob = new Blob([await res.arrayBuffer()], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      if (tab) tab.location.href = url;
+      else window.open(url, "_blank");
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (e) {
+      tab?.close();
+      throw e;
+    }
   },
 
   async upload<T>(path: string, file: File): Promise<T> {

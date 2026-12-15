@@ -1,11 +1,31 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements. See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership. The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
 "use client";
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useBrand } from "@/lib/branding";
 import { useInteractiveAuth } from "@/lib/interactive-auth";
-import { rememberReturnPath, useSession } from "@/lib/session";
+import { NOTEBOOK_PROCESS_PARAM, notebookProcessId } from "@/lib/notebook";
+import { useSession } from "@/lib/session";
 import { AiravataMark, Icon, type IconName } from "./Icons";
 import { InteractiveAuthDialog } from "./InteractiveAuth";
 
@@ -29,7 +49,6 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/storages/", label: "Storages", icon: "database" },
       { href: "/data/", label: "Data products", icon: "file" },
       { href: "/groups/", label: "Groups", icon: "users" },
-      { href: "/notebooks/", label: "Notebooks", icon: "notebook" },
     ],
   },
   {
@@ -45,6 +64,15 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/applications/", label: "Applications", icon: "app" },
       { href: "/processes/", label: "Processes", icon: "activity" },
+      { href: "/workflows/", label: "Workflows", icon: "workflow" },
+    ],
+  },
+  {
+    heading: "Extensions",
+    items: [
+      { href: "/notebooks/", label: "Notebooks", icon: "notebook" },
+      { href: "/training/", label: "Model training", icon: "gpu" },
+      { href: "/folding/", label: "Structure prediction", icon: "fold" },
     ],
   },
 ];
@@ -78,6 +106,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const brand = useBrand();
   const pathname = usePathname();
   const router = useRouter();
+  const wasSignedIn = useRef(false);
   const onLogin = pathname.startsWith("/login");
   const [collapsed, setCollapsed] = useState(false);
 
@@ -100,13 +129,16 @@ export function Shell({ children }: { children: React.ReactNode }) {
   // this app (public/landing/, or the directory AIRAVATA_LANDING_DIR names); anywhere
   // else they are sent to sign in.
   useEffect(() => {
+    if (token) wasSignedIn.current = true;
     if (token !== null || onLogin) return;
     if (pathname === "/") {
       window.location.replace(LANDING_URL);
       return;
     }
-    rememberReturnPath(pathname + (window.location.search || ""));
-    router.replace("/login/");
+    // Resume an incoming notebook link, never the page the user signed out of.
+    const onNotebooks = pathname === "/notebooks" || pathname === "/notebooks/";
+    const id = !wasSignedIn.current && onNotebooks ? notebookProcessId() : null;
+    router.replace(id ? `/login/?${NOTEBOOK_PROCESS_PARAM}=${encodeURIComponent(id)}` : "/login/");
   }, [token, onLogin, pathname, router]);
 
   if (onLogin) return <>{children}</>;

@@ -22,6 +22,11 @@
 package model
 
 import (
+	"errors"
+	"path"
+	"path/filepath"
+	"strings"
+
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
@@ -32,16 +37,88 @@ import (
 type DataStorageType string
 
 const (
-	DataStorageTypeSCP DataStorageType = "SCP"
-	DataStorageTypeHPC DataStorageType = "HPC"
+	DataStorageTypeSCP      DataStorageType = "SCP"
+	DataStorageTypeHPC      DataStorageType = "HPC"
+	DataStorageTypeAiravata DataStorageType = "AIRAVATA"
 )
 
 func (t DataStorageType) Valid() bool {
 	switch t {
-	case DataStorageTypeSCP, DataStorageTypeHPC:
+	case DataStorageTypeSCP, DataStorageTypeHPC, DataStorageTypeAiravata:
 		return true
 	}
 	return false
+}
+
+// AiravataDataStorage is the temporary storage assigned for each user to upload
+// their data to be temporarily stored before submitting jobs when users do not
+// want to use permanent storage.
+//
+// It is a directory on the host Airavata itself runs on, under the configured
+// AiravataDataStoragePath. A user has at most one: the unique index on user_id
+// enforces it even against two concurrent creates.
+type AiravataDataStorage struct {
+	ID                string         `gorm:"column:data_id;primaryKey;type:varchar(36)" json:"dataId"`
+	Name              *string        `gorm:"column:data_name;type:varchar(255)" json:"dataName,omitempty"`
+	DataExpiryTimeout *int           `gorm:"column:data_expiry_timeout;type:int" json:"dataExpiryTimeout,omitempty"`
+	OwnerID           *string        `gorm:"column:user_id;type:varchar(255);uniqueIndex" json:"ownerId,omitempty"`
+	Owner             *iammodel.User `gorm:"references:ID;constraint:OnDelete:RESTRICT,OnUpdate:CASCADE" json:"-"`
+	RootDirectory     *string        `gorm:"column:root_directory;type:varchar(255)" json:"rootDirectory,omitempty"`
+}
+
+// TableName returns the table backing AiravataDataStorage.
+func (AiravataDataStorage) TableName() string { return "airavata_data_storage" }
+
+func (a *AiravataDataStorage) BeforeCreate(tx *gorm.DB) (err error) {
+	if a.ID == "" {
+		a.ID = uuid.New().String()
+	}
+	return
+}
+
+func (a *AiravataDataStorage) OwnedBy() *iammodel.User {
+	return a.Owner
+}
+
+// IsOwnedBy reports whether userID owns this storage. A storage with no owner is owned
+// by nobody, so it must not match the empty principal name.
+func (a *AiravataDataStorage) IsOwnedBy(userID string) bool {
+	return a.OwnerID != nil && *a.OwnerID == userID
+}
+
+// ErrPathOutsideStorage is returned by Resolve for a path that does not name a file
+// inside the storage.
+var ErrPathOutsideStorage = errors.New("path must be relative to the storage and stay inside it")
+
+// CleanStoragePath normalises a data product path on an Airavata storage: slash
+// separated, relative to the storage root, and never climbing out of it. Leading
+// slashes are dropped, so "/inputs/a.txt" and "inputs/a.txt" name the same file.
+func CleanStoragePath(p string) (string, error) {
+	cleaned := path.Clean("/" + strings.ReplaceAll(p, "\\", "/"))
+	rel := strings.TrimPrefix(cleaned, "/")
+	if rel == "" || rel == "." {
+		return "", ErrPathOutsideStorage
+	}
+	return rel, nil
+}
+
+// Resolve turns a product path on this storage into the absolute path on the
+// Airavata host. Product paths are always relative to RootDirectory, so the host's own
+// layout is never part of what a caller registers or sees.
+func (a *AiravataDataStorage) Resolve(p string) (string, error) {
+	if a.RootDirectory == nil || *a.RootDirectory == "" {
+		return "", errors.New("airavata data storage has no root directory")
+	}
+	rel, err := CleanStoragePath(p)
+	if err != nil {
+		return "", err
+	}
+	root := filepath.Clean(*a.RootDirectory)
+	full := filepath.Join(root, filepath.FromSlash(rel))
+	if r, err := filepath.Rel(root, full); err != nil || r == "." || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+		return "", ErrPathOutsideStorage
+	}
+	return full, nil
 }
 
 // SCPDataStorage is a host and account data products can be staged through.

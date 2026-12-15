@@ -38,6 +38,10 @@ import (
 	iamctl "github.com/apache/airavata/api/iam/controller"
 	processctl "github.com/apache/airavata/api/process/controller"
 	sharingctl "github.com/apache/airavata/api/sharing/controller"
+	workflowctl "github.com/apache/airavata/api/workflow/controller"
+	linkspan "github.com/apache/airavata/extensions/linkspan"
+	notebook "github.com/apache/airavata/extensions/linkspan/notebook"
+	training "github.com/apache/airavata/extensions/training"
 )
 
 // New builds the fully wired HTTP handler over an already-assembled object graph.
@@ -62,6 +66,7 @@ func New(cfg config.Config, svcs *app.Services, introspector auth.Introspector) 
 	applicationctl.NewTemplateController(svcs.Template).Register(mux)
 	applicationctl.NewBatchDeploymentController(svcs.BatchDeployment).Register(mux)
 	datactl.NewSCPDataStorageController(svcs.SCPDataStorage).Register(mux)
+	datactl.NewAiravataDataStorageController(svcs.AiravataDataStorage).Register(mux)
 	datactl.NewDataProductController(svcs.DataProduct).Register(mux)
 	datactl.NewDataTransferController(svcs.DataTransfer).Register(mux)
 	datactl.NewVirtualDataDirectoryController(svcs.VirtualDataDirectory).Register(mux)
@@ -82,7 +87,11 @@ func New(cfg config.Config, svcs *app.Services, introspector auth.Introspector) 
 	processctl.NewJobSubmissionTaskController(svcs.JobSubmissionTask).Register(mux)
 	processctl.NewJobMonitoringTaskController(svcs.JobMonitoringTask).Register(mux)
 	processctl.NewInteractiveCommandTaskController(svcs.InteractiveCommandTask).Register(mux)
-	processctl.NewLinkController(svcs.Link).Register(mux)
+	workflowctl.NewTemplateController(svcs.WorkflowTemplate).Register(mux)
+	workflowctl.NewRunController(svcs.WorkflowRun).Register(mux)
+	linkspan.NewLinkController(svcs.Link).Register(mux)
+	notebook.NewController(svcs.Notebook).Register(mux)
+	training.NewController(svcs.Training).Register(mux)
 
 	auth.NewSignIn(cfg.Issuer, cfg.ClientID, cfg.ClientSecret).Register(mux)
 

@@ -21,21 +21,23 @@
 package service
 
 import (
+	"archive/zip"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 
 	"gorm.io/gorm"
 
 	"github.com/apache/airavata/internal/httpx"
 
 	computerepo "github.com/apache/airavata/api/compute/repository"
-	credmodel "github.com/apache/airavata/api/credentials/model"
 	dto "github.com/apache/airavata/api/data/dto"
 	model "github.com/apache/airavata/api/data/model"
 	"github.com/apache/airavata/api/data/repository"
@@ -43,27 +45,14 @@ import (
 	sharingmodel "github.com/apache/airavata/api/sharing/model"
 	sharingrepo "github.com/apache/airavata/api/sharing/repository"
 	sharingsvc "github.com/apache/airavata/api/sharing/service"
+	transport "github.com/apache/airavata/internal/transport"
 )
-
-// Endpoint is the host and account one transfer runs against.
-type Endpoint struct {
-	Host      string
-	Port      int
-	LoginUser string
-	Key       credmodel.SSHCredential
-}
-
-// Transport moves a single file between this server and the host an Endpoint names.
-type Transport interface {
-	Download(ctx context.Context, ep Endpoint, remotePath, localPath string) error
-	Upload(ctx context.Context, ep Endpoint, localPath, remotePath string) error
-	MakeDirectory(ctx context.Context, ep Endpoint, remoteDir string) error
-}
 
 // Download is the handle a caller streams a product's bytes from.
 type Download struct {
-	FileName string
-	Size     int64
+	FileName    string
+	ContentType string
+	Size        int64
 
 	io.ReadCloser
 }
@@ -83,10 +72,10 @@ func (f *stagedFile) Close() error {
 
 type DataTransferService struct {
 	productAccess
-	db        *gorm.DB
-	storages  *repository.SCPDataStorageRepository
-	clusters  *computerepo.SlurmClusterConfigRepository
-	transport Transport
+	db           *gorm.DB
+	clusters     *computerepo.SlurmClusterConfigRepository // TODO: Consider making this a map like storageRepos and transports for consistency
+	storageRepos map[model.DataStorageType]repository.StorageLookup
+	transports   map[model.DataStorageType]transport.Transport[any]
 }
 
 // NewDataTransferService returns a transfer service moving bytes through transport.
@@ -94,10 +83,10 @@ func NewDataTransferService(
 	db *gorm.DB,
 	products *repository.DataProductRepository,
 	sharing *sharingrepo.Repository,
-	storages *repository.SCPDataStorageRepository,
+	storageRepos map[model.DataStorageType]repository.StorageLookup,
 	clusters *computerepo.SlurmClusterConfigRepository,
 	members *iamrepo.GroupMemberRepository,
-	transport Transport,
+	transports map[model.DataStorageType]transport.Transport[any],
 ) *DataTransferService {
 	return &DataTransferService{
 		productAccess: productAccess{
@@ -105,14 +94,16 @@ func NewDataTransferService(
 			products: products,
 			sharing:  sharing,
 		},
-		db:        db,
-		storages:  storages,
-		clusters:  clusters,
-		transport: transport,
+		db:           db,
+		storageRepos: storageRepos,
+		clusters:     clusters,
+		transports:   transports,
 	}
 }
 
-// Download stages the product's remote file locally and returns a handle to it.
+// Download stages the product's remote content locally and returns a handle to it. A
+// file product is served as it is; a directory product is copied down whole and served
+// as a zip archive of it.
 func (s *DataTransferService) Download(ctx context.Context, id string) (*Download, error) {
 	product, err := s.requireProduct(ctx, id)
 	if err != nil {
@@ -121,7 +112,7 @@ func (s *DataTransferService) Download(ctx context.Context, id string) (*Downloa
 	if _, _, err := s.require(ctx, product, sharingmodel.AccessPermissionRead); err != nil {
 		return nil, err
 	}
-	remotePath, ep, err := s.locate(ctx, product)
+	transport, storage, err := s.locateTransferConfig(ctx, product)
 	if err != nil {
 		return nil, err
 	}
@@ -132,11 +123,38 @@ func (s *DataTransferService) Download(ctx context.Context, id string) (*Downloa
 	}
 	// Everything from here to the handed-back handle has to clean the directory up
 	// itself: nothing else knows about it yet.
-	staged := filepath.Join(dir, "content")
+	remotePath := *product.Path
+	name := path.Base(strings.TrimRight(remotePath, "/"))
+	if name == "" || name == "." || name == "/" {
+		name = product.ID
+	}
 
-	if err := s.transport.Download(ctx, ep, remotePath, staged); err != nil {
-		os.RemoveAll(dir)
-		return nil, upstream(err, "Could not read data product %s from %s", product.ID, ep.Host)
+	staged := filepath.Join(dir, "content")
+	contentType := "application/octet-stream"
+	if product.IsFile {
+		if err := transport.Download(ctx, storage, remotePath, staged); err != nil {
+			os.RemoveAll(dir)
+			return nil, upstream(err, "Could not read data product %s from storage %s", product.ID, *product.DataStorageID)
+		}
+	} else {
+		tree := filepath.Join(dir, "tree")
+		if err := os.Mkdir(tree, 0o700); err != nil {
+			os.RemoveAll(dir)
+			return nil, fmt.Errorf("creating staging directory for data product %s: %w", product.ID, err)
+		}
+		if err := transport.DownloadDirectory(ctx, storage, remotePath, tree); err != nil {
+			os.RemoveAll(dir)
+			return nil, upstream(err, "Could not read data product %s from storage %s", product.ID, *product.DataStorageID)
+		}
+		if err := zipDirectory(tree, name, staged); err != nil {
+			os.RemoveAll(dir)
+			return nil, fmt.Errorf("archiving data product %s: %w", product.ID, err)
+		}
+		// The tree is not needed once archived; dropping it now halves the disk a large
+		// directory holds while the archive streams out.
+		os.RemoveAll(tree)
+		name += ".zip"
+		contentType = "application/zip"
 	}
 
 	file, err := os.Open(staged)
@@ -152,10 +170,68 @@ func (s *DataTransferService) Download(ctx context.Context, id string) (*Downloa
 	}
 
 	return &Download{
-		FileName:   path.Base(remotePath),
-		Size:       info.Size(),
-		ReadCloser: &stagedFile{File: file, dir: dir},
+		FileName:    name,
+		ContentType: contentType,
+		Size:        info.Size(),
+		ReadCloser:  &stagedFile{File: file, dir: dir},
 	}, nil
+}
+
+// zipDirectory writes a zip archive of the directory src to dst. Entries sit under a
+// top folder named root, so unpacking the archive gives back one directory rather than
+// scattering its contents beside the archive.
+func zipDirectory(src, root, dst string) error {
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	zw := zip.NewWriter(out)
+	walkErr := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		entry := path.Join(root, filepath.ToSlash(rel))
+		switch {
+		case d.IsDir():
+			_, err := zw.Create(entry + "/")
+			return err
+		case !d.Type().IsRegular():
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		header, err := zip.FileInfoHeader(info)
+		if err != nil {
+			return err
+		}
+		header.Name = entry
+		header.Method = zip.Deflate
+		w, err := zw.CreateHeader(header)
+		if err != nil {
+			return err
+		}
+		in, err := os.Open(p)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		_, err = io.Copy(w, in)
+		return err
+	})
+	closeErr := zw.Close()
+	if err := out.Close(); closeErr == nil {
+		closeErr = err
+	}
+	if walkErr != nil {
+		return walkErr
+	}
+	return closeErr
 }
 
 // Upload writes content to the product's remote path, replacing whatever was there.
@@ -168,7 +244,12 @@ func (s *DataTransferService) Upload(ctx context.Context, id string, content io.
 	if err != nil {
 		return nil, err
 	}
-	remotePath, ep, err := s.locate(ctx, product)
+	if !product.IsFile {
+		return nil, httpx.BadRequest(
+			"Data product %s is a directory: only a file data product can be uploaded", product.ID)
+	}
+
+	transport, storage, err := s.locateTransferConfig(ctx, product)
 	if err != nil {
 		return nil, err
 	}
@@ -182,15 +263,21 @@ func (s *DataTransferService) Upload(ctx context.Context, id string, content io.
 	// The parent directory is created first for the same reason a staging task creates
 	// it: a product may name a path under a directory that no run has made yet, and
 	// scp will not make it.
+	remotePath := *product.Path
 	if remoteDir := path.Dir(remotePath); remoteDir != "." && remoteDir != "/" {
-		if err := s.transport.MakeDirectory(ctx, ep, remoteDir); err != nil {
-			return nil, upstream(err, "Could not create %s on %s for data product %s", remoteDir, ep.Host, product.ID)
+		if err := transport.MakeDirectory(ctx, storage, remoteDir); err != nil {
+			return nil, upstream(err, "Could not create %s on storage %s for data product %s", remoteDir, *product.DataStorageID, product.ID)
 		}
 	}
-	if err := s.transport.Upload(ctx, ep, staged, remotePath); err != nil {
-		return nil, upstream(err, "Could not write data product %s to %s", product.ID, ep.Host)
+	if err := transport.Upload(ctx, storage, staged, remotePath); err != nil {
+		return nil, upstream(err, "Could not write data product %s to storage %s", product.ID, *product.DataStorageID)
 	}
 
+	return s.markProvisioned(ctx, product, held)
+}
+
+// markProvisioned records that a product's content is in place.
+func (s *DataTransferService) markProvisioned(ctx context.Context, product *model.DataProduct, held sharingmodel.AccessPermission) (*dto.DataProductResponse, error) {
 	provisioned := model.ProvisionStatusProvisioned
 	product.ProvisionStatus = &provisioned
 	if err := s.products.Save(ctx, product); err != nil {
@@ -233,62 +320,43 @@ func stage(content io.Reader, productID string) (string, func(), error) {
 	return name, cleanup, nil
 }
 
-func (s *DataTransferService) locate(ctx context.Context, product *model.DataProduct) (string, Endpoint, error) {
-	var ep Endpoint
-
-	if !product.IsFile {
-		return "", ep, httpx.BadRequest(
-			"Data product %s is a directory: only a file data product can be uploaded or downloaded", product.ID)
-	}
+// This returns transport and configuration for the given data product. It handles special cases for HPC storage and other storage types.
+func (s *DataTransferService) locateTransferConfig(ctx context.Context, product *model.DataProduct) (transport.Transport[any], any, error) {
 	if product.Path == nil || *product.Path == "" {
-		return "", ep, httpx.Conflict("Data product %s names no path to transfer", product.ID)
+		return nil, nil, httpx.Conflict("Data product %s names no path to transfer", product.ID)
 	}
 	if product.DataStorageID == nil {
-		return "", ep, httpx.Conflict("Data product %s names no storage to transfer through", product.ID)
+		return nil, nil, httpx.Conflict("Data product %s names no storage to transfer through", product.ID)
 	}
 
-	// A product on HPC storage — an output tracked in place — is reached through the
-	// cluster config the run submitted under, which its storage id names.
+	transport, ok := s.transports[product.DataStorageType]
+	if !ok || transport == nil {
+		return nil, nil, httpx.Conflict("No transport registered for data storage type %s", product.DataStorageType)
+	}
+
+	// Handle special case for HPC storage
 	if product.DataStorageType == model.DataStorageTypeHPC {
 		config, err := s.clusters.FindByID(ctx, *product.DataStorageID)
 		if err != nil {
-			return "", ep, notFoundAs(err, "Slurm cluster config not found: %s", *product.DataStorageID)
+			return nil, nil, notFoundAs(err, "Slurm cluster config not found: %s", *product.DataStorageID)
 		}
-		if config.SlurmCluster == nil || config.SSHCredential == nil {
-			return "", ep, httpx.Conflict(
-				"Slurm cluster config %s is missing the cluster or key a transfer needs", config.ID)
-		}
-		port := config.SlurmCluster.HeadnodePort
-		if port == 0 {
-			port = 22
-		}
-		return *product.Path, Endpoint{
-			Host:      config.SlurmCluster.HeadnodeHost,
-			Port:      port,
-			LoginUser: config.LoginUser,
-			Key:       *config.SSHCredential,
-		}, nil
+		return transport, config, nil
 	}
 
-	storage, err := s.storages.FindByID(ctx, *product.DataStorageID)
+	// For other storage types, locate the repository and storage configuration
+	repository, ok := s.storageRepos[product.DataStorageType]
+	if !ok || repository == nil {
+		return nil, nil, httpx.Conflict("No repository found for data storage type %s", product.DataStorageType)
+	}
+	storage, err := repository.FindByID(ctx, *product.DataStorageID)
 	if err != nil {
-		return "", ep, notFoundAs(err, "SCP data storage not found: %s", *product.DataStorageID)
+		return nil, nil, notFoundAs(err, "Data storage not found: %s with type %s", *product.DataStorageID, product.DataStorageType)
 	}
-	if storage.HostName == nil || storage.LoginUser == nil || storage.SSHCredential == nil {
-		return "", ep, httpx.Conflict(
-			"SCP data storage %s is missing the host, login user or key a transfer needs", storage.ID)
+	if storage == nil {
+		return nil, nil, httpx.Conflict("Data storage %s with type %s is not properly configured", *product.DataStorageID, product.DataStorageType)
 	}
 
-	port := 22
-	if storage.Port != nil && *storage.Port != 0 {
-		port = *storage.Port
-	}
-	return *product.Path, Endpoint{
-		Host:      *storage.HostName,
-		Port:      port,
-		LoginUser: *storage.LoginUser,
-		Key:       *storage.SSHCredential,
-	}, nil
+	return transport, storage, nil
 }
 
 // upstream reports a failure of the host a transfer ran against rather than of the

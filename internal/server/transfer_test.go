@@ -21,20 +21,26 @@
 package server_test
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	datactl "github.com/apache/airavata/api/data/controller"
+	datamodel "github.com/apache/airavata/api/data/model"
+	datarepo "github.com/apache/airavata/api/data/repository"
 	datasvc "github.com/apache/airavata/api/data/service"
 	"github.com/apache/airavata/internal/app"
+	"github.com/apache/airavata/internal/transport"
 )
 
 // fakeTransport stands in for SSH. It records what it was asked to move and serves
@@ -50,7 +56,8 @@ type fakeTransport struct {
 	uploads   []string
 	dirs      []string
 
-	endpoints []datasvc.Endpoint
+	// storages records the storage each operation was handed.
+	storages []datamodel.SCPDataStorage
 
 	// err, when set, fails every operation, standing for an unreachable host.
 	err error
@@ -60,9 +67,9 @@ func newFakeTransport() *fakeTransport {
 	return &fakeTransport{content: map[string]string{}}
 }
 
-func (f *fakeTransport) Download(_ context.Context, ep datasvc.Endpoint, remotePath, localPath string) error {
+func (f *fakeTransport) Download(_ context.Context, storage datamodel.SCPDataStorage, remotePath, localPath string) error {
 	f.downloads = append(f.downloads, remotePath)
-	f.endpoints = append(f.endpoints, ep)
+	f.storages = append(f.storages, storage)
 	if f.err != nil {
 		return f.err
 	}
@@ -73,9 +80,39 @@ func (f *fakeTransport) Download(_ context.Context, ep datasvc.Endpoint, remoteP
 	return os.WriteFile(localPath, []byte(body), 0o600)
 }
 
-func (f *fakeTransport) Upload(_ context.Context, ep datasvc.Endpoint, localPath, remotePath string) error {
+// DownloadDirectory serves every file in content under remotePath, laid out in
+// localPath as it is under remotePath.
+func (f *fakeTransport) DownloadDirectory(_ context.Context, storage datamodel.SCPDataStorage, remotePath, localPath string) error {
+	f.downloads = append(f.downloads, remotePath)
+	f.storages = append(f.storages, storage)
+	if f.err != nil {
+		return f.err
+	}
+	prefix := strings.TrimSuffix(remotePath, "/") + "/"
+	found := false
+	for p, body := range f.content {
+		rel, ok := strings.CutPrefix(p, prefix)
+		if !ok {
+			continue
+		}
+		found = true
+		dst := filepath.Join(localPath, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(dst, []byte(body), 0o600); err != nil {
+			return err
+		}
+	}
+	if !found {
+		return errors.New("no such directory: " + remotePath)
+	}
+	return nil
+}
+
+func (f *fakeTransport) Upload(_ context.Context, storage datamodel.SCPDataStorage, localPath, remotePath string) error {
 	f.uploads = append(f.uploads, remotePath)
-	f.endpoints = append(f.endpoints, ep)
+	f.storages = append(f.storages, storage)
 	if f.err != nil {
 		return f.err
 	}
@@ -87,7 +124,7 @@ func (f *fakeTransport) Upload(_ context.Context, ep datasvc.Endpoint, localPath
 	return nil
 }
 
-func (f *fakeTransport) MakeDirectory(_ context.Context, _ datasvc.Endpoint, remoteDir string) error {
+func (f *fakeTransport) MakeDirectory(_ context.Context, _ datamodel.SCPDataStorage, remoteDir string) error {
 	f.dirs = append(f.dirs, remoteDir)
 	return f.err
 }
@@ -104,7 +141,14 @@ func (h *harness) withFakeTransport() *fakeTransport {
 	fake := newFakeTransport()
 	repos := app.NewRepositories(h.db)
 	h.svcs.DataTransfer = datasvc.NewDataTransferService(
-		h.db, repos.DataProducts, repos.Shares, repos.SCPDataStorages, repos.SlurmClusterConfigs, repos.GroupMembers, fake)
+		h.db, repos.DataProducts, repos.Shares,
+		map[datamodel.DataStorageType]datarepo.StorageLookup{
+			datamodel.DataStorageTypeSCP: datarepo.LookupOf(repos.SCPDataStorages.FindByID),
+		},
+		repos.SlurmClusterConfigs, repos.GroupMembers,
+		map[datamodel.DataStorageType]transport.Transport[any]{
+			datamodel.DataStorageTypeSCP: transport.Erase[datamodel.SCPDataStorage](fake),
+		})
 	h.rebuild()
 	return fake
 }
@@ -182,13 +226,9 @@ func TestDataProductContentRoundTrip(t *testing.T) {
 	if got := fake.content["/scratch/reads"]; got != "ACGT" {
 		t.Errorf("remote content = %q, want ACGT", got)
 	}
-	if len(fake.endpoints) == 0 || fake.endpoints[0].Host != "reads.example.edu" ||
-		fake.endpoints[0].LoginUser != "runner" {
-		t.Errorf("transfer endpoint = %+v, want the storage's host and login user", fake.endpoints)
-	}
-	// Port 22 is supplied when the storage names none, since a transfer needs one.
-	if fake.endpoints[0].Port != 22 {
-		t.Errorf("port = %d, want 22", fake.endpoints[0].Port)
+	if len(fake.storages) == 0 || fake.storages[0].HostName == nil || *fake.storages[0].HostName != "reads.example.edu" ||
+		fake.storages[0].LoginUser == nil || *fake.storages[0].LoginUser != "runner" {
+		t.Errorf("transfer storage = %+v, want the product's storage with its host and login user", fake.storages)
 	}
 	// The parent directory is made first: a product may name a path no run has created.
 	if len(fake.dirs) != 1 || fake.dirs[0] != "/scratch" {
@@ -345,9 +385,10 @@ func TestDataProductContentUnknownProduct(t *testing.T) {
 	}
 }
 
-// A directory product moves as a tree, which single-file SCP does not do. Refusing it
-// beats transferring the one file a recursive copy would have started with.
-func TestDataProductContentRefusesDirectoryProducts(t *testing.T) {
+// A directory product downloads as a zip of its tree, its entries under one folder
+// named for the directory. Uploading to one is still refused: a single body cannot
+// say how it should be unpacked.
+func TestDataProductContentZipsDirectoryProducts(t *testing.T) {
 	h := newHarness(t)
 	fake := h.withFakeTransport()
 
@@ -356,15 +397,53 @@ func TestDataProductContentRefusesDirectoryProducts(t *testing.T) {
 		"dataName": "outputs", "isFile": false, "path": "/scratch/outputs", "dataStorageId": storageID,
 	}, http.StatusCreated)
 	productID := out["dataId"].(string)
+	fake.content["/scratch/outputs/a.txt"] = "alpha"
+	fake.content["/scratch/outputs/sub/b.txt"] = "beta"
+	fake.content["/scratch/other.txt"] = "not part of it"
 
-	if rec := h.download(productID, tokenAlice); rec.Code != http.StatusBadRequest {
-		t.Errorf("download of a directory product: status = %d, want 400", rec.Code)
+	rec := h.download(productID, tokenAlice)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("download of a directory product: status = %d, want 200: %s", rec.Code, rec.Body)
 	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/zip" {
+		t.Errorf("Content-Type = %q, want application/zip", ct)
+	}
+	if cd := rec.Header().Get("Content-Disposition"); !strings.Contains(cd, `filename=outputs.zip`) {
+		t.Errorf("Content-Disposition = %q, want filename outputs.zip", cd)
+	}
+
+	zr, err := zip.NewReader(bytes.NewReader(rec.Body.Bytes()), int64(rec.Body.Len()))
+	if err != nil {
+		t.Fatalf("reading archive: %v", err)
+	}
+	got := map[string]string{}
+	for _, f := range zr.File {
+		if strings.HasSuffix(f.Name, "/") {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatalf("opening %s: %v", f.Name, err)
+		}
+		body, _ := io.ReadAll(rc)
+		rc.Close()
+		got[f.Name] = string(body)
+	}
+	want := map[string]string{"outputs/a.txt": "alpha", "outputs/sub/b.txt": "beta"}
+	if len(got) != len(want) {
+		t.Errorf("archive files = %v, want %v", got, want)
+	}
+	for name, body := range want {
+		if got[name] != body {
+			t.Errorf("archive %s = %q, want %q", name, got[name], body)
+		}
+	}
+
 	if rec := h.upload(productID, tokenAlice, "body"); rec.Code != http.StatusBadRequest {
 		t.Errorf("upload to a directory product: status = %d, want 400", rec.Code)
 	}
-	if fake.touched() {
-		t.Errorf("a directory product reached the host: %+v", fake)
+	if len(fake.uploads)+len(fake.dirs) > 0 {
+		t.Errorf("an upload to a directory product reached the host: %+v", fake)
 	}
 }
 

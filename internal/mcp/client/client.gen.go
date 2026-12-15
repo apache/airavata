@@ -137,13 +137,16 @@ func (e DataProductResponsePermission) Valid() bool {
 
 // Defines values for DataStorageType.
 const (
-	HPC DataStorageType = "HPC"
-	SCP DataStorageType = "SCP"
+	AIRAVATA DataStorageType = "AIRAVATA"
+	HPC      DataStorageType = "HPC"
+	SCP      DataStorageType = "SCP"
 )
 
 // Valid indicates whether the value is a known member of the DataStorageType enum.
 func (e DataStorageType) Valid() bool {
 	switch e {
+	case AIRAVATA:
+		return true
 	case HPC:
 		return true
 	case SCP:
@@ -215,16 +218,22 @@ func (e OnFailureAction) Valid() bool {
 
 // Defines values for ProcessStatusType.
 const (
-	ProcessStatusTypeCOMPLETED ProcessStatusType = "COMPLETED"
-	ProcessStatusTypeCREATED   ProcessStatusType = "CREATED"
-	ProcessStatusTypeFAILED    ProcessStatusType = "FAILED"
-	ProcessStatusTypeRUNNING   ProcessStatusType = "RUNNING"
-	ProcessStatusTypeSUBMITTED ProcessStatusType = "SUBMITTED"
+	ProcessStatusTypeCANCELLED  ProcessStatusType = "CANCELLED"
+	ProcessStatusTypeCANCELLING ProcessStatusType = "CANCELLING"
+	ProcessStatusTypeCOMPLETED  ProcessStatusType = "COMPLETED"
+	ProcessStatusTypeCREATED    ProcessStatusType = "CREATED"
+	ProcessStatusTypeFAILED     ProcessStatusType = "FAILED"
+	ProcessStatusTypeRUNNING    ProcessStatusType = "RUNNING"
+	ProcessStatusTypeSUBMITTED  ProcessStatusType = "SUBMITTED"
 )
 
 // Valid indicates whether the value is a known member of the ProcessStatusType enum.
 func (e ProcessStatusType) Valid() bool {
 	switch e {
+	case ProcessStatusTypeCANCELLED:
+		return true
+	case ProcessStatusTypeCANCELLING:
+		return true
 	case ProcessStatusTypeCOMPLETED:
 		return true
 	case ProcessStatusTypeCREATED:
@@ -260,6 +269,7 @@ func (e ProcessType) Valid() bool {
 
 // Defines values for ProcessWorkflowStatusType.
 const (
+	ProcessWorkflowStatusTypeCANCELLED ProcessWorkflowStatusType = "CANCELLED"
 	ProcessWorkflowStatusTypeFAILED    ProcessWorkflowStatusType = "FAILED"
 	ProcessWorkflowStatusTypeRUNNING   ProcessWorkflowStatusType = "RUNNING"
 	ProcessWorkflowStatusTypeSUCCEEDED ProcessWorkflowStatusType = "SUCCEEDED"
@@ -268,6 +278,8 @@ const (
 // Valid indicates whether the value is a known member of the ProcessWorkflowStatusType enum.
 func (e ProcessWorkflowStatusType) Valid() bool {
 	switch e {
+	case ProcessWorkflowStatusTypeCANCELLED:
+		return true
 	case ProcessWorkflowStatusTypeFAILED:
 		return true
 	case ProcessWorkflowStatusTypeRUNNING:
@@ -281,14 +293,17 @@ func (e ProcessWorkflowStatusType) Valid() bool {
 
 // Defines values for ProcessWorkflowType.
 const (
-	BATCHJOBCOMPLETION ProcessWorkflowType = "BATCH_JOB_COMPLETION"
-	BATCHJOBSUBMISSION ProcessWorkflowType = "BATCH_JOB_SUBMISSION"
-	JOBMONITORING      ProcessWorkflowType = "JOB_MONITORING"
+	BATCHJOBCANCELLATION ProcessWorkflowType = "BATCH_JOB_CANCELLATION"
+	BATCHJOBCOMPLETION   ProcessWorkflowType = "BATCH_JOB_COMPLETION"
+	BATCHJOBSUBMISSION   ProcessWorkflowType = "BATCH_JOB_SUBMISSION"
+	JOBMONITORING        ProcessWorkflowType = "JOB_MONITORING"
 )
 
 // Valid indicates whether the value is a known member of the ProcessWorkflowType enum.
 func (e ProcessWorkflowType) Valid() bool {
 	switch e {
+	case BATCHJOBCANCELLATION:
+		return true
 	case BATCHJOBCOMPLETION:
 		return true
 	case BATCHJOBSUBMISSION:
@@ -594,6 +609,14 @@ func (e Health200JSONResponseBodyStatus) Valid() bool {
 	}
 }
 
+// AiravataDataStorageResponse defines model for AiravataDataStorageResponse.
+type AiravataDataStorageResponse struct {
+	DataExpiryTimeout *int               `json:"dataExpiryTimeout,omitempty"`
+	DataId            openapi_types.UUID `json:"dataId"`
+	DataName          *string            `json:"dataName,omitempty"`
+	OwnerId           *string            `json:"ownerId,omitempty"`
+}
+
 // AuditEvent One change to one record. It names the record and what was done, never the values.
 type AuditEvent struct {
 	Action AuditEventAction `json:"action"`
@@ -819,7 +842,9 @@ type DataProductRequest struct {
 	DataName        string             `json:"dataName"`
 	DataStorageId   openapi_types.UUID `json:"dataStorageId"`
 
-	// DataStorageType Defaults to `SCP`, the only kind `dataStorageId` resolves against.
+	// DataStorageType Defaults to `SCP`. With `AIRAVATA`, `dataStorageId` must be the caller's own
+	// Airavata data storage and `path` is relative to it; a path that climbs out
+	// is clamped to the storage root.
 	DataStorageType *DataStorageType `json:"dataStorageType,omitempty"`
 	IsFile          bool             `json:"isFile"`
 	Path            string           `json:"path"`
@@ -1095,7 +1120,11 @@ type ProcessRequest struct {
 // ProcessResponse The read model for a process, with every section it carries nested inside it.
 type ProcessResponse struct {
 	BatchProcess *BatchProcessResponse `json:"batchProcess,omitempty"`
-	LastStatusId *openapi_types.UUID   `json:"lastStatusId,omitempty"`
+
+	// CancelRequestedAt When cancellation of the process was requested, in milliseconds since the
+	// epoch, or null if it never was. Once set, nothing new starts for the process.
+	CancelRequestedAt *int64              `json:"cancelRequestedAt,omitempty"`
+	LastStatusId      *openapi_types.UUID `json:"lastStatusId,omitempty"`
 
 	// LastWorkflowId The newest recorded workflow's `processWorkflowId`, if any.
 	LastWorkflowId *openapi_types.UUID `json:"lastWorkflowId,omitempty"`
@@ -1826,6 +1855,22 @@ func WithRequestEditorFn(fn RequestEditorFn) ClientOption {
 // The interface specification for the client above.
 type ClientInterface interface {
 
+	// GetMyAiravataDataStorage Get the caller's Airavata data storage
+	//
+	// Returns 404 until the caller has one; create it with `POST` on the same path.
+	//
+	// Corresponds with GET /api/v1/airavata-data-storage/me (the `GetMyAiravataDataStorage` operationId).
+	GetMyAiravataDataStorage(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateMyAiravataDataStorage Create the caller's Airavata data storage
+	//
+	// Gives the caller a storage on the Airavata host. Register a data product on it
+	// with `dataStorageType: AIRAVATA`, this storage's `dataId`, and a path relative
+	// to the storage, then `PUT` the content to `/api/v1/data-products/{dataProductId}/content`.
+	//
+	// Corresponds with POST /api/v1/airavata-data-storage/me (the `CreateMyAiravataDataStorage` operationId).
+	CreateMyAiravataDataStorage(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListApplicationTemplates List application templates
 	//
 	// Catalogue read; any authenticated caller, whatever their role.
@@ -2262,6 +2307,22 @@ type ClientInterface interface {
 	// Corresponds with PUT /api/v1/processes/{processId} (the `UpdateProcess` operationId).
 	UpdateProcess(ctx context.Context, processId ProcessId, body UpdateProcessJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// CancelProcess Cancel a process
+	//
+	// Owner only. Takes no body. Sets the process's `cancelRequestedAt`, after which
+	// nothing new starts for it: launch and retry are refused, no workflow but the
+	// cancellation is started, every task checks the flag before it begins, and the
+	// job monitor takes no further action on the job. A process never launched is
+	// `CANCELLED` at once; otherwise it is `CANCELLING`, its running workflows are
+	// cancelled, and a `BATCH_JOB_CANCELLATION` workflow runs `scancel` on the job if
+	// it is still queued or running, then marks the process `CANCELLED`. Cancelling a
+	// `CANCELLING` process runs the cancellation again. Refused with `409` once the
+	// process has `COMPLETED` or been `CANCELLED`. Answers `202` with the process as
+	// it now stands.
+	//
+	// Corresponds with POST /api/v1/processes/{processId}/cancel (the `CancelProcess` operationId).
+	CancelProcess(ctx context.Context, processId ProcessId, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListDataStagingTasks List a process's data staging tasks
 	//
 	// Corresponds with GET /api/v1/processes/{processId}/data-staging-tasks (the `ListDataStagingTasks` operationId).
@@ -2456,7 +2517,8 @@ type ClientInterface interface {
 	// the job submission, or, once that succeeded, the job completion — and skips
 	// every task that has already completed, so the run picks up at the step that
 	// failed. Refused with `409` while a workflow is still running, before the
-	// process is launched, or when no workflow's latest run failed. Answers `202`
+	// process is launched, when no workflow's latest run failed, or once the process
+	// has been cancelled. Answers `202`
 	// with the process as it now stands.
 	//
 	// Corresponds with POST /api/v1/processes/{processId}/retry (the `RetryProcess` operationId).
@@ -3351,6 +3413,42 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /health (the `Health` operationId).
 	Health(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+}
+
+// GetMyAiravataDataStorage Get the caller's Airavata data storage
+//
+// Returns 404 until the caller has one; create it with `POST` on the same path.
+//
+// Corresponds with GET /api/v1/airavata-data-storage/me (the `GetMyAiravataDataStorage` operationId).
+func (c *Client) GetMyAiravataDataStorage(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetMyAiravataDataStorageRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateMyAiravataDataStorage Create the caller's Airavata data storage
+//
+// Gives the caller a storage on the Airavata host. Register a data product on it
+// with `dataStorageType: AIRAVATA`, this storage's `dataId`, and a path relative
+// to the storage, then `PUT` the content to `/api/v1/data-products/{dataProductId}/content`.
+//
+// Corresponds with POST /api/v1/airavata-data-storage/me (the `CreateMyAiravataDataStorage` operationId).
+func (c *Client) CreateMyAiravataDataStorage(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateMyAiravataDataStorageRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
 }
 
 // ListApplicationTemplates List application templates
@@ -4289,6 +4387,32 @@ func (c *Client) UpdateProcess(ctx context.Context, processId ProcessId, body Up
 	return c.Client.Do(req)
 }
 
+// CancelProcess Cancel a process
+//
+// Owner only. Takes no body. Sets the process's `cancelRequestedAt`, after which
+// nothing new starts for it: launch and retry are refused, no workflow but the
+// cancellation is started, every task checks the flag before it begins, and the
+// job monitor takes no further action on the job. A process never launched is
+// `CANCELLED` at once; otherwise it is `CANCELLING`, its running workflows are
+// cancelled, and a `BATCH_JOB_CANCELLATION` workflow runs `scancel` on the job if
+// it is still queued or running, then marks the process `CANCELLED`. Cancelling a
+// `CANCELLING` process runs the cancellation again. Refused with `409` once the
+// process has `COMPLETED` or been `CANCELLED`. Answers `202` with the process as
+// it now stands.
+//
+// Corresponds with POST /api/v1/processes/{processId}/cancel (the `CancelProcess` operationId).
+func (c *Client) CancelProcess(ctx context.Context, processId ProcessId, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCancelProcessRequest(c.Server, processId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListDataStagingTasks List a process's data staging tasks
 //
 // Corresponds with GET /api/v1/processes/{processId}/data-staging-tasks (the `ListDataStagingTasks` operationId).
@@ -4773,7 +4897,8 @@ func (c *Client) LaunchProcess(ctx context.Context, processId ProcessId, reqEdit
 // the job submission, or, once that succeeded, the job completion — and skips
 // every task that has already completed, so the run picks up at the step that
 // failed. Refused with `409` while a workflow is still running, before the
-// process is launched, or when no workflow's latest run failed. Answers `202`
+// process is launched, when no workflow's latest run failed, or once the process
+// has been cancelled. Answers `202`
 // with the process as it now stands.
 //
 // Corresponds with POST /api/v1/processes/{processId}/retry (the `RetryProcess` operationId).
@@ -6669,6 +6794,60 @@ func (c *Client) Health(ctx context.Context, reqEditors ...RequestEditorFn) (*ht
 	return c.Client.Do(req)
 }
 
+// NewGetMyAiravataDataStorageRequest constructs an http.Request for the GetMyAiravataDataStorage method
+func NewGetMyAiravataDataStorageRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/airavata-data-storage/me")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCreateMyAiravataDataStorageRequest constructs an http.Request for the CreateMyAiravataDataStorage method
+func NewCreateMyAiravataDataStorageRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/airavata-data-storage/me")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListApplicationTemplatesRequest constructs an http.Request for the ListApplicationTemplates method
 func NewListApplicationTemplatesRequest(server string) (*http.Request, error) {
 	var err error
@@ -8159,6 +8338,40 @@ func NewUpdateProcessRequestWithBody(server string, processId ProcessId, content
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewCancelProcessRequest constructs an http.Request for the CancelProcess method
+func NewCancelProcessRequest(server string, processId ProcessId) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "processId", processId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/processes/%s/cancel", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	return req, nil
 }
@@ -11892,6 +12105,26 @@ func WithBaseURL(baseURL string) ClientOption {
 // ClientWithResponsesInterface is the interface specification for the client with responses above.
 type ClientWithResponsesInterface interface {
 
+	// GetMyAiravataDataStorageWithResponse Get the caller's Airavata data storage
+	//
+	// Returns 404 until the caller has one; create it with `POST` on the same path.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/v1/airavata-data-storage/me (the `GetMyAiravataDataStorage` operationId).
+	GetMyAiravataDataStorageWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetMyAiravataDataStorageResponse, error)
+
+	// CreateMyAiravataDataStorageWithResponse Create the caller's Airavata data storage
+	//
+	// Gives the caller a storage on the Airavata host. Register a data product on it
+	// with `dataStorageType: AIRAVATA`, this storage's `dataId`, and a path relative
+	// to the storage, then `PUT` the content to `/api/v1/data-products/{dataProductId}/content`.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /api/v1/airavata-data-storage/me (the `CreateMyAiravataDataStorage` operationId).
+	CreateMyAiravataDataStorageWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*CreateMyAiravataDataStorageResponse, error)
+
 	// ListApplicationTemplatesWithResponse List application templates
 	//
 	// Catalogue read; any authenticated caller, whatever their role.
@@ -12378,6 +12611,24 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PUT /api/v1/processes/{processId} (the `UpdateProcess` operationId).
 	UpdateProcessWithResponse(ctx context.Context, processId ProcessId, body UpdateProcessJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateProcessResponse, error)
 
+	// CancelProcessWithResponse Cancel a process
+	//
+	// Owner only. Takes no body. Sets the process's `cancelRequestedAt`, after which
+	// nothing new starts for it: launch and retry are refused, no workflow but the
+	// cancellation is started, every task checks the flag before it begins, and the
+	// job monitor takes no further action on the job. A process never launched is
+	// `CANCELLED` at once; otherwise it is `CANCELLING`, its running workflows are
+	// cancelled, and a `BATCH_JOB_CANCELLATION` workflow runs `scancel` on the job if
+	// it is still queued or running, then marks the process `CANCELLED`. Cancelling a
+	// `CANCELLING` process runs the cancellation again. Refused with `409` once the
+	// process has `COMPLETED` or been `CANCELLED`. Answers `202` with the process as
+	// it now stands.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /api/v1/processes/{processId}/cancel (the `CancelProcess` operationId).
+	CancelProcessWithResponse(ctx context.Context, processId ProcessId, reqEditors ...RequestEditorFn) (*CancelProcessResponse, error)
+
 	// ListDataStagingTasksWithResponse List a process's data staging tasks
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -12598,7 +12849,8 @@ type ClientWithResponsesInterface interface {
 	// the job submission, or, once that succeeded, the job completion — and skips
 	// every task that has already completed, so the run picks up at the step that
 	// failed. Refused with `409` while a workflow is still running, before the
-	// process is launched, or when no workflow's latest run failed. Answers `202`
+	// process is launched, when no workflow's latest run failed, or once the process
+	// has been cancelled. Answers `202`
 	// with the process as it now stands.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -13585,6 +13837,144 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /health (the `Health` operationId).
 	HealthWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*HealthResponse, error)
+}
+
+// GetMyAiravataDataStorageResponse401Headers the declared response headers of an HTTP 401 response for GetMyAiravataDataStorage
+type GetMyAiravataDataStorageResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type GetMyAiravataDataStorageResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AiravataDataStorageResponse
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *GetMyAiravataDataStorageResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetMyAiravataDataStorageResponse) GetJSON200() *AiravataDataStorageResponse {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetMyAiravataDataStorageResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetMyAiravataDataStorageResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r GetMyAiravataDataStorageResponse) GetJSON500() *InternalError {
+	return r.JSON500
+}
+
+// GetBody returns the raw response body bytes
+func (r GetMyAiravataDataStorageResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetMyAiravataDataStorageResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetMyAiravataDataStorageResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetMyAiravataDataStorageResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// CreateMyAiravataDataStorageResponse401Headers the declared response headers of an HTTP 401 response for CreateMyAiravataDataStorage
+type CreateMyAiravataDataStorageResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type CreateMyAiravataDataStorageResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *AiravataDataStorageResponse
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *CreateMyAiravataDataStorageResponse401Headers
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateMyAiravataDataStorageResponse) GetJSON201() *AiravataDataStorageResponse {
+	return r.JSON201
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CreateMyAiravataDataStorageResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r CreateMyAiravataDataStorageResponse) GetJSON409() *Conflict {
+	return r.JSON409
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r CreateMyAiravataDataStorageResponse) GetJSON500() *InternalError {
+	return r.JSON500
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateMyAiravataDataStorageResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateMyAiravataDataStorageResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateMyAiravataDataStorageResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateMyAiravataDataStorageResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
 }
 
 // ListApplicationTemplatesResponse401Headers the declared response headers of an HTTP 401 response for ListApplicationTemplates
@@ -16728,6 +17118,89 @@ func (r UpdateProcessResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateProcessResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// CancelProcessResponse401Headers the declared response headers of an HTTP 401 response for CancelProcess
+type CancelProcessResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type CancelProcessResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *ProcessResponse
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *CancelProcessResponse401Headers
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r CancelProcessResponse) GetJSON202() *ProcessResponse {
+	return r.JSON202
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CancelProcessResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CancelProcessResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r CancelProcessResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r CancelProcessResponse) GetJSON409() *Conflict {
+	return r.JSON409
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r CancelProcessResponse) GetJSON500() *InternalError {
+	return r.JSON500
+}
+
+// GetBody returns the raw response body bytes
+func (r CancelProcessResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CancelProcessResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CancelProcessResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CancelProcessResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -24527,6 +25000,38 @@ func (r HealthResponse) ContentType() string {
 	return ""
 }
 
+// GetMyAiravataDataStorageWithResponse Get the caller's Airavata data storage
+//
+// Returns 404 until the caller has one; create it with `POST` on the same path.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/v1/airavata-data-storage/me (the `GetMyAiravataDataStorage` operationId).
+func (c *ClientWithResponses) GetMyAiravataDataStorageWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetMyAiravataDataStorageResponse, error) {
+	rsp, err := c.GetMyAiravataDataStorage(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetMyAiravataDataStorageResponse(rsp)
+}
+
+// CreateMyAiravataDataStorageWithResponse Create the caller's Airavata data storage
+//
+// Gives the caller a storage on the Airavata host. Register a data product on it
+// with `dataStorageType: AIRAVATA`, this storage's `dataId`, and a path relative
+// to the storage, then `PUT` the content to `/api/v1/data-products/{dataProductId}/content`.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /api/v1/airavata-data-storage/me (the `CreateMyAiravataDataStorage` operationId).
+func (c *ClientWithResponses) CreateMyAiravataDataStorageWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*CreateMyAiravataDataStorageResponse, error) {
+	rsp, err := c.CreateMyAiravataDataStorage(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateMyAiravataDataStorageResponse(rsp)
+}
+
 // ListApplicationTemplatesWithResponse List application templates
 //
 // Catalogue read; any authenticated caller, whatever their role.
@@ -25313,6 +25818,30 @@ func (c *ClientWithResponses) UpdateProcessWithResponse(ctx context.Context, pro
 	return ParseUpdateProcessResponse(rsp)
 }
 
+// CancelProcessWithResponse Cancel a process
+//
+// Owner only. Takes no body. Sets the process's `cancelRequestedAt`, after which
+// nothing new starts for it: launch and retry are refused, no workflow but the
+// cancellation is started, every task checks the flag before it begins, and the
+// job monitor takes no further action on the job. A process never launched is
+// `CANCELLED` at once; otherwise it is `CANCELLING`, its running workflows are
+// cancelled, and a `BATCH_JOB_CANCELLATION` workflow runs `scancel` on the job if
+// it is still queued or running, then marks the process `CANCELLED`. Cancelling a
+// `CANCELLING` process runs the cancellation again. Refused with `409` once the
+// process has `COMPLETED` or been `CANCELLED`. Answers `202` with the process as
+// it now stands.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /api/v1/processes/{processId}/cancel (the `CancelProcess` operationId).
+func (c *ClientWithResponses) CancelProcessWithResponse(ctx context.Context, processId ProcessId, reqEditors ...RequestEditorFn) (*CancelProcessResponse, error) {
+	rsp, err := c.CancelProcess(ctx, processId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCancelProcessResponse(rsp)
+}
+
 // ListDataStagingTasksWithResponse List a process's data staging tasks
 //
 // Returns a wrapper object for the known response body format(s).
@@ -25707,7 +26236,8 @@ func (c *ClientWithResponses) LaunchProcessWithResponse(ctx context.Context, pro
 // the job submission, or, once that succeeded, the job completion — and skips
 // every task that has already completed, so the run picks up at the step that
 // failed. Refused with `409` while a workflow is still running, before the
-// process is launched, or when no workflow's latest run failed. Answers `202`
+// process is launched, when no workflow's latest run failed, or once the process
+// has been cancelled. Answers `202`
 // with the process as it now stands.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -27293,6 +27823,126 @@ func (c *ClientWithResponses) HealthWithResponse(ctx context.Context, reqEditors
 		return nil, err
 	}
 	return ParseHealthResponse(rsp)
+}
+
+// ParseGetMyAiravataDataStorageResponse parses an HTTP response from a GetMyAiravataDataStorageWithResponse call
+func ParseGetMyAiravataDataStorageResponse(rsp *http.Response) (*GetMyAiravataDataStorageResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetMyAiravataDataStorageResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AiravataDataStorageResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers GetMyAiravataDataStorageResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseCreateMyAiravataDataStorageResponse parses an HTTP response from a CreateMyAiravataDataStorageWithResponse call
+func ParseCreateMyAiravataDataStorageResponse(rsp *http.Response) (*CreateMyAiravataDataStorageResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateMyAiravataDataStorageResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest AiravataDataStorageResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers CreateMyAiravataDataStorageResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
 }
 
 // ParseListApplicationTemplatesResponse parses an HTTP response from a ListApplicationTemplatesWithResponse call
@@ -30108,6 +30758,80 @@ func ParseUpdateProcessResponse(rsp *http.Response) (*UpdateProcessResponse, err
 	switch {
 	case rsp.StatusCode == 401:
 		var headers UpdateProcessResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseCancelProcessResponse parses an HTTP response from a CancelProcessWithResponse call
+func ParseCancelProcessResponse(rsp *http.Response) (*CancelProcessResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CancelProcessResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest ProcessResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers CancelProcessResponse401Headers
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {

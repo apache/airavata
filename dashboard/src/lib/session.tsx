@@ -1,3 +1,22 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements. See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership. The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
@@ -30,42 +49,6 @@ interface Session {
 const SessionContext = createContext<Session | null>(null);
 
 const ME = "/api/v1/users/me";
-const RETURN_TO_KEY = "airavata.login.next";
-
-function sanitizeReturnPath(candidate: string | null | undefined): string | null {
-  if (!candidate) return null;
-  if (!candidate.startsWith("/") || candidate.startsWith("//") || candidate.startsWith("/\\") || candidate.startsWith("/login")) {
-    return null;
-  }
-  return candidate;
-}
-
-// rememberReturnPath stores the signed-out visitor's destination so signing in (via
-// token or CILogon redirect) returns them there instead of dropping them at /.
-export function rememberReturnPath(path: string) {
-  const safe = sanitizeReturnPath(path);
-  if (!safe) return;
-  try {
-    sessionStorage.setItem(RETURN_TO_KEY, safe);
-  } catch {}
-}
-
-// readReturnPath reads ?next= or the stored destination without clearing it yet.
-export function readReturnPath(search?: string): string {
-  const fromQuery = search ? sanitizeReturnPath(new URLSearchParams(search).get("next")) : null;
-  if (fromQuery) return fromQuery;
-  try {
-    return sanitizeReturnPath(sessionStorage.getItem(RETURN_TO_KEY)) ?? "/";
-  } catch {
-    return "/";
-  }
-}
-
-export function clearReturnPath() {
-  try {
-    sessionStorage.removeItem(RETURN_TO_KEY);
-  } catch {}
-}
 
 // loadMe reads the caller, or null when the server can't say. That is never because
 // the token was refused: a refused token signs the browser out instead.

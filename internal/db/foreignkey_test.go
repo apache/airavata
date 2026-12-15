@@ -55,6 +55,7 @@ func TestForeignKeyDirections(t *testing.T) {
 		{"slurm_cluster_configs", "user_id", "users", "user_id"},
 		{"scp_data_storages", "ssh_credential_id", "ssh_credentials", "ssh_credential_id"},
 		{"scp_data_storages", "user_id", "users", "user_id"},
+		{"airavata_data_storage", "user_id", "users", "user_id"},
 		{"data_products", "user_id", "users", "user_id"},
 		// resource_sharings names its resource and its principal by (type, id) and so
 		// carries no foreign key at all: a column cannot reference four resource
@@ -82,6 +83,30 @@ func TestForeignKeyDirections(t *testing.T) {
 		{"job_submission_tasks", "process_id", "processes", "process_id"},
 		{"job_monitoring_tasks", "process_id", "processes", "process_id"},
 		{"interactive_command_tasks", "process_id", "processes", "process_id"},
+		// Workflow mappings name the inputs and outputs of an application template by
+		// name, not by key, since the application repository replaces those rows on
+		// every edit; everything inside a workflow is keyed.
+		{"workflow_templates", "user_id", "users", "user_id"},
+		{"workflow_template_inputs", "workflow_template_id", "workflow_templates", "workflow_template_id"},
+		{"workflow_template_outputs", "workflow_template_id", "workflow_templates", "workflow_template_id"},
+		{"workflow_template_steps", "workflow_template_id", "workflow_templates", "workflow_template_id"},
+		{"workflow_template_steps", "application_template_id", "application_templates", "template_id"},
+		{"workflow_upstream_input_mappings", "workflow_step_id", "workflow_template_steps", "workflow_step_id"},
+		{"workflow_upstream_input_mappings", "upstream_step_id", "workflow_template_steps", "workflow_step_id"},
+		{"workflow_constant_input_mappings", "workflow_step_id", "workflow_template_steps", "workflow_step_id"},
+		{"workflow_input_mappings", "workflow_step_id", "workflow_template_steps", "workflow_step_id"},
+		{"workflow_input_mappings", "workflow_input_id", "workflow_template_inputs", "workflow_input_id"},
+		{"workflow_output_mappings", "workflow_step_id", "workflow_template_steps", "workflow_step_id"},
+		{"workflow_output_mappings", "workflow_output_id", "workflow_template_outputs", "workflow_output_id"},
+		{"workflow_runs", "workflow_template_id", "workflow_templates", "workflow_template_id"},
+		{"workflow_runs", "user_id", "users", "user_id"},
+		{"workflow_run_inputs", "workflow_run_id", "workflow_runs", "workflow_run_id"},
+		{"workflow_run_inputs", "workflow_input_id", "workflow_template_inputs", "workflow_input_id"},
+		{"workflow_step_runs", "workflow_run_id", "workflow_runs", "workflow_run_id"},
+		{"workflow_step_runs", "workflow_step_id", "workflow_template_steps", "workflow_step_id"},
+		{"workflow_step_runs", "process_id", "processes", "process_id"},
+		{"workflow_run_audits", "workflow_run_id", "workflow_runs", "workflow_run_id"},
+		{"workflow_run_audits", "workflow_step_run_id", "workflow_step_runs", "workflow_step_run_id"},
 		// processes.last_status_id and last_workflow_id deliberately have none: a
 		// constraint in that direction would make the two tables mutually dependent,
 		// which PostgreSQL cannot create. See Process.LastStatusID.

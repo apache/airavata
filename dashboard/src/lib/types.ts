@@ -1,3 +1,22 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements. See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership. The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
 // Wire shapes of the Airavata API, mirroring the Go DTOs under api/*/dto.
 
 export type Permission = "READ" | "WRITE";
@@ -305,6 +324,17 @@ export interface SCPDataStorage {
   permission?: Permission;
 }
 
+// The caller's own storage on the Airavata host, for uploaded inputs. At most one per
+// user; data products on it carry paths relative to it.
+export interface AiravataDataStorage {
+  dataId: string;
+  dataName: string | null;
+  dataExpiryTimeout: number | null;
+  ownerId: string | null;
+}
+
+export type DataStorageType = "SCP" | "HPC" | "AIRAVATA";
+
 export type ProvisionStatus =
   | "REGISTERD"
   | "PROVISIONING"
@@ -322,14 +352,21 @@ export interface DataProduct {
   provisionStatus: ProvisionStatus | null;
   ownerId: string | null;
   dataStorageId: string | null;
-  dataStorageType: string;
+  dataStorageType: DataStorageType;
   createdAt: number;
   permission?: Permission;
 }
 
 // Processes
 
-export type ProcessStatusType = "CREATED" | "SUBMITTED" | "RUNNING" | "COMPLETED" | "FAILED";
+export type ProcessStatusType =
+  | "CREATED"
+  | "SUBMITTED"
+  | "RUNNING"
+  | "COMPLETED"
+  | "FAILED"
+  | "CANCELLING"
+  | "CANCELLED";
 
 export interface Mapping {
   templateInputMappingId?: string;
@@ -365,6 +402,8 @@ export interface Process {
   processType: "BATCH_JOB" | "CLOUD_JOB" | null;
   lastStatusId: string | null;
   lastWorkflowId: string | null;
+  // When cancellation was requested (ms since the epoch); once set, nothing new starts.
+  cancelRequestedAt: number | null;
   batchProcess: BatchProcess | null;
 }
 
@@ -386,9 +425,13 @@ export interface ProcessStatus {
   timestamp: number | null;
 }
 
-export type ProcessWorkflowType = "BATCH_JOB_SUBMISSION" | "JOB_MONITORING" | "BATCH_JOB_COMPLETION";
+export type ProcessWorkflowType =
+  | "BATCH_JOB_SUBMISSION"
+  | "JOB_MONITORING"
+  | "BATCH_JOB_COMPLETION"
+  | "BATCH_JOB_CANCELLATION";
 
-export type ProcessWorkflowStatusType = "RUNNING" | "SUCCEEDED" | "FAILED";
+export type ProcessWorkflowStatusType = "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED";
 
 // One workflow run of a process, updated in place as it moves from RUNNING to its
 // outcome. workflowId is the workflow engine's instance id.
@@ -441,4 +484,134 @@ export interface AuditEvent {
 export interface AuditEventPage {
   items: AuditEvent[];
   nextCursor: number | null;
+}
+
+// Workflows (api/workflow/dto). A template request names its steps, workflow inputs and
+// workflow outputs, and its mappings refer to them by name; a response carries ids too.
+// Application inputs and outputs are always referenced by name.
+
+export interface WorkflowInput {
+  id?: string;
+  inputName: string;
+  displayName: string | null;
+  inputDescription: string | null;
+  inputType: InputType | null;
+  isRequired: boolean;
+  // A value document, {"value": "..."} or {"values": [...]}.
+  defaultValue: string | null;
+}
+
+export interface WorkflowOutput {
+  id?: string;
+  outputName: string;
+  displayName: string | null;
+  outputDescription: string | null;
+  outputType: OutputType | null;
+}
+
+export interface UpstreamMapping {
+  id?: string;
+  stepInputName: string;
+  upstreamStepId?: string;
+  upstreamStepName: string;
+  upstreamOutputName: string;
+}
+
+export interface ConstantMapping {
+  id?: string;
+  stepInputName: string;
+  // A value document, {"value": "..."} or {"values": [...]}.
+  constantValue: string;
+}
+
+export interface WorkflowInputMapping {
+  id?: string;
+  stepInputName: string;
+  workflowInputId?: string;
+  workflowInputName: string;
+}
+
+export interface WorkflowOutputMapping {
+  id?: string;
+  stepOutputName: string;
+  workflowOutputId?: string;
+  workflowOutputName: string;
+}
+
+export interface WorkflowStep {
+  id?: string;
+  stepName: string;
+  stepDescription: string;
+  applicationTemplateId: string;
+  upstreamStepInputMappings: UpstreamMapping[];
+  constantInputMappings: ConstantMapping[];
+  workflowInputMappings: WorkflowInputMapping[];
+  workflowOutputMappings: WorkflowOutputMapping[];
+}
+
+export interface WorkflowTemplateRequest {
+  name: string;
+  description: string;
+  version: string;
+  workflowInputs: WorkflowInput[];
+  workflowOutputs: WorkflowOutput[];
+  steps: WorkflowStep[];
+}
+
+export interface WorkflowTemplate extends WorkflowTemplateRequest {
+  id: string;
+  ownerId: string;
+  createdAt: number;
+}
+
+export type WorkflowRunStatus = "PENDING" | "RUNNING" | "COMPLETED" | "FAILED";
+export type WorkflowStepRunStatus =
+  | "PENDING"
+  | "LAUNCHING"
+  | "LAUNCHED"
+  | "COMPLETED"
+  | "FAILED"
+  | "SKIPPED"
+  | "CANCELLED";
+
+export interface WorkflowRunInput {
+  workflowInputId: string;
+  value: string;
+}
+
+export interface WorkflowStepRun {
+  id: string;
+  workflowStepId: string;
+  processId: string;
+  status: WorkflowStepRunStatus;
+  reason: string | null;
+  launchedAt: number | null;
+  endedAt: number | null;
+}
+
+export interface WorkflowRun {
+  id: string;
+  workflowTemplateId: string;
+  status: WorkflowRunStatus;
+  ownerId: string;
+  createdAt: number;
+  inputs: WorkflowRunInput[];
+  stepRuns: WorkflowStepRun[];
+}
+
+export interface WorkflowRunRequest {
+  workflowTemplateId: string;
+  inputs: WorkflowRunInput[];
+  stepRuns: { workflowStepId: string; processId: string }[];
+}
+
+// One change of a run (runStatus set: the status it moved to) or of one of its steps
+// (stepRunStatus set: the status the step moved from).
+export interface WorkflowRunAudit {
+  id: string;
+  workflowStepRunId: string | null;
+  runStatus: WorkflowRunStatus | null;
+  stepRunStatus: WorkflowStepRunStatus | null;
+  reason: string | null;
+  timestamp: number;
 }

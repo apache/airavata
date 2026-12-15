@@ -1,9 +1,28 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements. See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership. The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
 "use client";
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
-import { Alert, Card, formatTime, Id, PageHead, StatusBadge, statusTone, Table, Tabs } from "@/components/ui";
+import { Alert, Card, ConfirmButton, formatTime, Id, PageHead, StatusBadge, statusTone, Table, Tabs } from "@/components/ui";
 import { api, errorText, tryGet } from "@/lib/api";
 import { useDeploymentNames } from "@/lib/catalog";
 import { useResource } from "@/lib/hooks";
@@ -21,7 +40,10 @@ import {
   type TaskType,
 } from "@/lib/types";
 
-const TERMINAL = new Set(["COMPLETED", "FAILED"]);
+const TERMINAL = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
+
+// Statuses a cancel is refused from: there is nothing left to stop.
+const UNCANCELLABLE = new Set(["COMPLETED", "CANCELLED"]);
 const POLL_MS = 5000;
 
 const TASK_KINDS: readonly { path: string; label: string; type: TaskType }[] = [
@@ -41,6 +63,7 @@ const WORKFLOW_LABELS: Record<ProcessWorkflowType, string> = {
   BATCH_JOB_SUBMISSION: "Job submission",
   JOB_MONITORING: "Job monitoring",
   BATCH_JOB_COMPLETION: "Job completion",
+  BATCH_JOB_CANCELLATION: "Job cancellation",
 };
 
 const RESOURCE_LABELS: Record<string, string> = {
@@ -62,7 +85,8 @@ const RESOURCE_LABELS: Record<string, string> = {
 // Whether a retry would be accepted, by the same rule the server applies: no workflow
 // is running, and the latest submission failed, or it succeeded and the latest
 // completion failed. The server decides; this only chooses whether to offer it.
-function canRetry(workflows: ProcessWorkflow[] | null | undefined): boolean {
+function canRetry(process: Process | undefined, workflows: ProcessWorkflow[] | null | undefined): boolean {
+  if (process?.cancelRequestedAt) return false;
   const latest = new Map<string, string | null>();
   for (const w of workflows ?? []) if (w.workflowType) latest.set(w.workflowType, w.status);
   if ([...latest.values()].includes("RUNNING")) return false;
@@ -220,7 +244,7 @@ function ProcessView() {
   const ended = latest && TERMINAL.has(latest.status ?? "") ? latest.timestamp : null;
   const elapsed = started ? duration((ended ?? Date.now()) - started) : null;
 
-  const act = async (action: "launch" | "retry") => {
+  const act = async (action: "launch" | "retry" | "cancel") => {
     setBusy(true);
     setError(null);
     try {
@@ -267,7 +291,7 @@ function ProcessView() {
             {busy ? "Launching…" : "Launch"}
           </button>
         )}
-        {canRetry(d?.workflows) && (
+        {canRetry(d?.process, d?.workflows) && (
           <button
             className="primary"
             disabled={busy}
@@ -276,6 +300,15 @@ function ProcessView() {
           >
             {busy ? "Retrying…" : "Retry"}
           </button>
+        )}
+        {d && latest && !UNCANCELLABLE.has(latest.status ?? "") && (
+          // While CANCELLING this asks again, which reruns a cancellation that failed.
+          <ConfirmButton
+            confirmText={latest.status === "CANCELLING" ? "Retry cancel?" : "Cancel run?"}
+            onConfirm={() => act("cancel")}
+          >
+            {latest.status === "CANCELLING" ? "Cancel again" : "Cancel"}
+          </ConfirmButton>
         )}
       </PageHead>
       <Alert>{detail.error || error}</Alert>
@@ -332,6 +365,18 @@ function ProcessView() {
 
           {tab === "overview" && (
             <>
+              {(latest?.status === "CANCELLING" || latest?.status === "CANCELLED") && (
+                <div className="alert warn">
+                  {latest.status === "CANCELLING" ? (
+                    <>
+                      <strong>This run is being cancelled.</strong> No new work will start; its running workflows
+                      are stopped and its job, if it reached the scheduler, is being cancelled there.
+                    </>
+                  ) : (
+                    <strong>This run was cancelled.</strong>
+                  )}
+                </div>
+              )}
               {latest?.status === "FAILED" && latest.log && (
                 <div className="alert error">
                   <strong>This run failed.</strong>
@@ -507,9 +552,10 @@ function ProcessView() {
 
 // A data staging endpoint, resolved from the storage id and type a task names. An SCP
 // endpoint is a registered storage; an HPC endpoint is a cluster config, reached
-// through the cluster's head node.
+// through the cluster's head node; an AIRAVATA endpoint is the owner's storage on the
+// Airavata host.
 interface Endpoint {
-  kind: "SCP" | "HPC";
+  kind: "SCP" | "HPC" | "AIRAVATA";
   name: string;
   address: string;
 }
@@ -626,6 +672,8 @@ function useEndpoints(tasks: Task[] | null, clusterConfigId: string | null | und
                 address: address(c.loginUser, c.slurmCluster?.headnodeHost, c.slurmCluster?.headnodePort),
               },
             );
+          } else if (type === "AIRAVATA") {
+            out.set(key, { kind: "AIRAVATA", name: "Airavata storage", address: "uploaded files" });
           } else {
             const s = await tryGet<SCPDataStorage>(`/api/v1/scp-data-storages/${id}`);
             out.set(key, s && { kind: "SCP", name: s.dataName || "Storage", address: address(s.loginUser, s.hostName, s.port) });
@@ -749,15 +797,20 @@ function FieldRow({ name, value }: { name: string; value: unknown }) {
   );
 }
 
-type StepState = "done" | "running" | "failed" | "pending";
+type StepState = "done" | "running" | "failed" | "cancelled" | "pending";
 
-const WORKFLOW_STATE: Record<string, StepState> = { SUCCEEDED: "done", RUNNING: "running", FAILED: "failed" };
+const WORKFLOW_STATE: Record<string, StepState> = {
+  SUCCEEDED: "done",
+  RUNNING: "running",
+  FAILED: "failed",
+  CANCELLED: "cancelled",
+};
 const TASK_STATE: Record<string, StepState> = {
   COMPLETED: "done",
   EXECUTING: "running",
   PAUSED: "running",
   FAILED: "failed",
-  CANCELED: "failed",
+  CANCELED: "cancelled",
 };
 
 // Stepper shows where the run is: submission and completion by the latest run of
@@ -787,7 +840,7 @@ function Stepper({ workflows, monitoring }: { workflows: ProcessWorkflow[]; moni
         if (state === "pending") text = "pending";
         return (
           <li key={s.type} className={state}>
-            <span className="marker">{state === "done" ? "✓" : state === "failed" ? "!" : i + 1}</span>
+            <span className="marker">{state === "done" ? "✓" : state === "failed" ? "!" : state === "cancelled" ? "×" : i + 1}</span>
             <span className="step-text">
               <span className="step-label">{s.label}</span>
               <span className="small muted">
@@ -810,7 +863,8 @@ interface MappingRow {
 }
 
 // Mappings lists the run's inputs and outputs. A file mapping's value is a data
-// product id, shown as that product, with a download for file outputs.
+// product id, shown as that product, with a download: a file as it is, a directory
+// as a zip archive.
 function Mappings({ inputs, outputs }: { inputs: MappingRow[]; outputs: MappingRow[] }) {
   const ids = [...inputs, ...outputs].filter((m) => isFileType(m.type as never) && m.value).map((m) => m.value!);
   const products = useResource(
@@ -852,20 +906,23 @@ function Mappings({ inputs, outputs }: { inputs: MappingRow[]; outputs: MappingR
 
   const download = (m: MappingRow) => {
     const p = m.value ? products.data?.get(m.value) : undefined;
-    if (!p?.isFile) return null;
+    if (!p) return null;
+    // A directory product is served as a zip archive of its tree.
+    const name = p.path?.replace(/\/+$/, "").split("/").pop() || p.dataId;
     return (
       <button
         className="small"
+        title={p.isFile ? undefined : "Downloads the directory as a zip archive"}
         onClick={async () => {
           setError(null);
           try {
-            await api.download(`/api/v1/data-products/${p.dataId}/content`, p.path?.split("/").pop() || p.dataId);
+            await api.download(`/api/v1/data-products/${p.dataId}/content`, p.isFile ? name : `${name}.zip`);
           } catch (e) {
             setError(errorText(e));
           }
         }}
       >
-        Download
+        {p.isFile ? "Download" : "Download .zip"}
       </button>
     );
   };

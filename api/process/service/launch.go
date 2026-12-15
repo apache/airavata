@@ -22,6 +22,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"time"
@@ -29,7 +30,7 @@ import (
 	"github.com/apache/airavata/api/process/repository"
 	"gorm.io/gorm"
 
-	"github.com/apache/airavata/internal/orchestration"
+	"github.com/apache/airavata/internal/orchestration/singleprocess"
 
 	"fmt"
 
@@ -132,6 +133,9 @@ func (s *LaunchService) LaunchProcess(ctx context.Context, processID string) (*d
 	if err := s.requireOwnership(ctx, proc); err != nil {
 		return nil, err
 	}
+	if err := requireNotCancelled(proc); err != nil {
+		return nil, err
+	}
 	if err := s.requireNotLaunched(ctx, proc.ProcessID); err != nil {
 		return nil, err
 	}
@@ -152,13 +156,27 @@ func (s *LaunchService) LaunchProcess(ctx context.Context, processID string) (*d
 // requireOwnership allows the run's owner and platform admins. A process with no owner
 // belongs to nobody, so it must not match the empty principal name.
 func (s *LaunchService) requireOwnership(ctx context.Context, proc *dto.Response) error {
+	return requireOwnershipTo(ctx, proc, "launch")
+}
+
+// requireOwnershipTo is requireOwnership for an action named in the refusal.
+func requireOwnershipTo(ctx context.Context, proc *dto.Response, action string) error {
 	principal, err := auth.RequireAuthenticated(ctx)
 	if err != nil {
 		return err
 	}
 	owned := proc.UserID != nil && *proc.UserID == principal.Name
 	if !owned && !principal.Can(permission.ProcessManageAny) {
-		return httpx.Forbidden("Access denied: you may only launch your own processes")
+		return httpx.Forbidden("Access denied: you may only %s your own processes", action)
+	}
+	return nil
+}
+
+// requireNotCancelled reports a conflict for a process whose cancellation was requested:
+// such a process starts no new work, whether by launch or by retry.
+func requireNotCancelled(proc *dto.Response) error {
+	if proc.CancelRequestedAt != nil {
+		return httpx.Conflict("Process %s has been cancelled", proc.ProcessID)
 	}
 	return nil
 }
@@ -280,6 +298,9 @@ func (s *LaunchService) launchBatchProcess(ctx context.Context, process *dto.Res
 	slog.Info("Created tasks for process. Now launching those", "processId", process.ProcessID)
 	workflowId, err := s.executionEngine.LaunchBatchJobSubmission(ctx, process.ProcessID)
 
+	if errors.Is(err, orchestration.ErrProcessCancelled) {
+		return httpx.Conflict("Process %s was cancelled while it was being launched", process.ProcessID)
+	}
 	if err != nil {
 		slog.Error("Failed to launch batch job submission", "processId", process.ProcessID, "error", err)
 		return err
@@ -346,7 +367,8 @@ func (s *LaunchService) createOutputStagingTasks(ctx context.Context, processId 
 			return fmt.Errorf("Output mapping %s has no output type", output.TemplateOutputMappingID)
 		}
 
-		if *tempOutput.OutputType == appmod.TemplateOutputTypeFile {
+		isFile := *tempOutput.OutputType == appmod.TemplateOutputTypeFile
+		if isFile || *tempOutput.OutputType == appmod.TemplateOutputTypeDirectory {
 
 			dataProductId := output.Value
 			if dataProductId == nil || *dataProductId == "" {
@@ -363,7 +385,7 @@ func (s *LaunchService) createOutputStagingTasks(ctx context.Context, processId 
 				status := datamodel.ProvisionStatusRegistered
 				product := &datamodel.DataProduct{
 					DataName:        &tempOutput.OutputName,
-					IsFile:          true,
+					IsFile:          isFile,
 					Path:            &sourcePath,
 					ProvisionStatus: &status,
 					OwnerID:         ownerID,
@@ -385,7 +407,16 @@ func (s *LaunchService) createOutputStagingTasks(ctx context.Context, processId 
 				if err != nil {
 					return fmt.Errorf("Failed to find data product %s: %v", *dataProductId, err)
 				}
-				destStorageID, destStorageType, destPath = dataProduct.DataStorageID, datamodel.DataStorageTypeSCP, dataProduct.Path
+				// A directory output is copied into a directory data product, its contents
+				// landing under the product's path.
+				if !isFile && dataProduct.IsFile {
+					return fmt.Errorf("Directory output %s must be copied to a directory data product, and %s is not one", tempOutput.OutputName, *dataProductId)
+				}
+				destStorageID, destStorageType, destPath = dataProduct.DataStorageID, dataProduct.DataStorageType, dataProduct.Path
+				// Products registered before the type was recorded are SCP.
+				if destStorageType == "" {
+					destStorageType = datamodel.DataStorageTypeSCP
+				}
 			}
 
 			failureAction := procmodel.OnFailureActionRetry
@@ -400,6 +431,7 @@ func (s *LaunchService) createOutputStagingTasks(ctx context.Context, processId 
 				DestinationDataStorageID:   destStorageID,
 				DestinationDataStorageType: &destStorageType,
 				DestinationPath:            destPath,
+				IsDirectory:                !isFile,
 				OnFailure:                  &failureAction,
 				RetryCount:                 &retryCount,
 				TaskOrder:                  &taskOrder,
@@ -428,8 +460,10 @@ func (s *LaunchService) createInputStagingTasks(ctx context.Context, processId s
 			return fmt.Errorf("Input mapping %s has no input type", input.TemplateInputMappingID)
 		}
 
-		if *tempInput.InputType == appmod.TemplateInputTypeFile {
-			// Create a data staging task for the file input
+		// A file input is copied to <work dir>/<input name>; a directory input is copied
+		// whole into a directory there.
+		isFile := *tempInput.InputType == appmod.TemplateInputTypeFile
+		if isFile || *tempInput.InputType == appmod.TemplateInputTypeDirectory {
 			dataProductId := input.Value
 			if dataProductId == nil || *dataProductId == "" {
 				return fmt.Errorf("Input mapping %s has no value", input.TemplateInputMappingID)
@@ -439,8 +473,12 @@ func (s *LaunchService) createInputStagingTasks(ctx context.Context, processId s
 			if err != nil {
 				return fmt.Errorf("Failed to find data product %s: %v", *dataProductId, err)
 			}
+			if dataProduct.IsFile != isFile {
+				return fmt.Errorf("Input %s is a %s, but data product %s is not", tempInput.InputName,
+					map[bool]string{true: "file", false: "directory"}[isFile], *dataProductId)
+			}
 
-			destPath := workingDir + "/" + *&tempInput.InputName
+			destPath := workingDir + "/" + tempInput.InputName
 
 			failureAction := procmodel.OnFailureActionRetry
 			retryCount := 3
@@ -455,6 +493,7 @@ func (s *LaunchService) createInputStagingTasks(ctx context.Context, processId s
 				DestinationDataStorageID:   &clusterConfig.SlurmClusterConfigID,
 				DestinationDataStorageType: &hpcStorageType,
 				DestinationPath:            &destPath,
+				IsDirectory:                !isFile,
 				OnFailure:                  &failureAction,
 				RetryCount:                 &retryCount,
 				TaskOrder:                  &taskOrder,
@@ -467,10 +506,6 @@ func (s *LaunchService) createInputStagingTasks(ctx context.Context, processId s
 
 		if *tempInput.InputType == appmod.TemplateInputTypeFileList {
 			// Create a data staging task for the list input
-		}
-
-		if *tempInput.InputType == appmod.TemplateInputTypeDirectory {
-			// Create a data staging task for the directory input
 		}
 	}
 	return nil

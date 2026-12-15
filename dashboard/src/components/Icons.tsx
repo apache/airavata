@@ -1,3 +1,22 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements. See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership. The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
 // Icons for the navigation rail, drawn inline so the dashboard carries no icon
 // dependency and every glyph follows the text colour (stroke="currentColor").
 
@@ -54,6 +73,9 @@ export type IconName =
   | "logout"
   | "folder"
   | "close"
+  | "gpu"
+  | "fold"
+  | "workflow"
   | "sidebar"
   | "chevron-left"
   | "chevron-right";
@@ -149,6 +171,32 @@ const PATHS: Record<IconName, React.ReactNode> = {
   logout: <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" />,
   folder: <path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2.5h8.4A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z" />,
   close: <path d="M6 6l12 12M18 6 6 18" />,
+  // A chain folding back on itself: a helix turn feeding a hairpin.
+  fold: (
+    <>
+      <path d="M4 20c0-3 3-3 3-6s-3-3-3-6 3-3 3-5" />
+      <path d="M7 3c2 0 3 2 5 2s3-2 5-2" />
+      <path d="M17 3c2 1.5 2 4 0 5.5s-2 4 0 5.5 2 4 0 6.5" />
+      <circle cx="4" cy="20" r="1" />
+      <circle cx="17" cy="20.5" r="1" />
+    </>
+  ),
+  // Three steps, one feeding two.
+  workflow: (
+    <>
+      <rect x="2" y="9" width="6" height="6" rx="1.5" />
+      <rect x="16" y="3" width="6" height="6" rx="1.5" />
+      <rect x="16" y="15" width="6" height="6" rx="1.5" />
+      <path d="M8 12h3c1.5 0 2-1 2-2.5S13.5 6 15 6h1M11 12c1.5 0 2 1 2 2.5s.5 3.5 2 3.5h1" />
+    </>
+  ),
+  gpu: (
+    <>
+      <rect x="5" y="5" width="14" height="14" rx="2" />
+      <rect x="9" y="9" width="6" height="6" rx="1" />
+      <path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3" />
+    </>
+  ),
 };
 
 export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {

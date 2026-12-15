@@ -1,3 +1,22 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements. See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership. The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
 "use client";
 
 import { createLiteServiceManager, JupyterReactTheme, Kernel, Notebook, NotebookToolbar } from "@datalayer/jupyter-react";
@@ -6,15 +25,16 @@ import type { INotebookContent } from "@jupyterlab/nbformat";
 import type { NotebookModel } from "@jupyterlab/notebook";
 import { ServerConnection, ServiceManager } from "@jupyterlab/services";
 import type { Contents } from "@jupyterlab/services";
-import { usePathname } from "next/navigation";
+import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { API_BASE, api, ApiError, errorText, getToken } from "@/lib/api";
 import { latestStatus, useDeploymentNames, withStatuses } from "@/lib/catalog";
 import { useResource } from "@/lib/hooks";
-import type { JupyterServer, Process } from "@/lib/types";
+import { NOTEBOOK_PROCESS_PARAM, NOTEBOOK_SOURCE_KEY, notebookProcessId } from "@/lib/notebook";
+import type { JupyterServer, Process, ProcessStatus } from "@/lib/types";
 import { Icon } from "./Icons";
 import { isNotebook, NotebookFiles } from "./NotebookFiles";
-import { Alert } from "./ui";
+import { Alert, ConfirmButton, StatusBadge } from "./ui";
 
 // jupyter-react's lite server registers a service worker at the origin root, which would
 // sit in front of every request to the API server. It only syncs files between the
@@ -27,7 +47,7 @@ PageConfig.Extension.disabled.push("@jupyterlite/server-extension:service-worker
 type Source = { kind: "browser" } | { kind: "process"; processId: string };
 
 // The source chosen last, and the notebook open last in each (per-browser conveniences).
-const SOURCE_KEY = "airavata.notebook.source";
+const SOURCE_KEY = NOTEBOOK_SOURCE_KEY;
 const LAST_OPEN_KEY = "airavata.notebook.open";
 // Whether the files panel is open, and how wide it was dragged to.
 const FILES_OPEN_KEY = "airavata.notebook.files-open";
@@ -107,7 +127,14 @@ function writeStored(key: string, value: string | null) {
   } catch {}
 }
 
+// The process named in the address (a launch navigates here with ?process=), else the
+// source chosen last.
 function readSource(): Source {
+  const fromUrl = notebookProcessId();
+  if (fromUrl) {
+    writeStored(SOURCE_KEY, fromUrl);
+    return { kind: "process", processId: fromUrl };
+  }
   const id = readStored(SOURCE_KEY);
   return id ? { kind: "process", processId: id } : { kind: "browser" };
 }
@@ -191,33 +218,18 @@ function useKernel(serviceManager: ServiceManager.IManager | null, initCode: str
   return { kernel, error };
 }
 
-function processIdFromPath(pathname: string): string | null {
-  const match = /^\/notebooks\/([^/]+)\/?$/.exec(pathname);
-  if (!match) return null;
-  try {
-    return decodeURIComponent(match[1]);
-  } catch {
-    return match[1];
-  }
-}
-
-function notebookUrl(source: Source): string {
-  return source.kind === "process"
-    ? `/dashboard/notebooks/${encodeURIComponent(source.processId)}/`
-    : "/dashboard/notebooks/";
-}
-
 // NotebookView is the Notebooks page: a choice of where notebooks run, then a file
 // browser over that place's files beside the open notebook.
 export default function NotebookView() {
-  const pathname = usePathname();
-  const urlProcessId = processIdFromPath(pathname);
-  const [storedSource, setStoredSource] = useState<Source>(readSource);
-  const source: Source = urlProcessId ? { kind: "process", processId: urlProcessId } : storedSource;
+  const [source, setSourceState] = useState<Source>(readSource);
   const setSource = (next: Source) => {
     writeStored(SOURCE_KEY, next.kind === "process" ? next.processId : null);
-    setStoredSource(next);
-    window.history.replaceState(null, "", notebookUrl(next));
+    setSourceState(next);
+    // Refreshing after a switch must not reopen the previous process.
+    const url = new URL(window.location.href);
+    if (next.kind === "process") url.searchParams.set(NOTEBOOK_PROCESS_PARAM, next.processId);
+    else url.searchParams.delete(NOTEBOOK_PROCESS_PARAM);
+    window.history.replaceState(null, "", url);
   };
   return (
     <div className="stack">
@@ -225,7 +237,7 @@ export default function NotebookView() {
       {source.kind === "browser" ? (
         <BrowserWorkspace key="browser" />
       ) : (
-        <ProcessWorkspace key={source.processId} processId={source.processId} />
+        <ProcessSession key={source.processId} processId={source.processId} />
       )}
     </div>
   );
@@ -286,6 +298,66 @@ function BrowserWorkspace() {
   return <Workspace serviceManager={serviceManager} kernel={kernel} storeKey={LAST_OPEN_KEY} welcome />;
 }
 
+// Statuses a process's job can no longer link from.
+const ENDED = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
+const STATUS_POLL_MS = 10_000;
+
+// ProcessSession is a process's notebook session: where its job stands, a way to stop
+// it, and its Jupyter Server while the job can still link. A job that has ended shows
+// why rather than waiting on a link that will not come.
+function ProcessSession({ processId }: { processId: string }) {
+  const statuses = useResource(
+    () => api.get<ProcessStatus[]>(`/api/v1/processes/${processId}/statuses`),
+    [processId],
+    STATUS_POLL_MS,
+  );
+  const [stopError, setStopError] = useState<string | null>(null);
+  const latest = statuses.data?.length ? statuses.data[statuses.data.length - 1] : null;
+  const status = latest?.status ?? null;
+  const ended = ENDED.has(status ?? "");
+
+  const stop = async () => {
+    setStopError(null);
+    try {
+      await api.post(`/api/v1/processes/${processId}/cancel`);
+      await statuses.reload();
+    } catch (e) {
+      setStopError(errorText(e));
+    }
+  };
+
+  return (
+    <>
+      <div className="nb-session">
+        <span className="small muted">Process</span>
+        <Link href={`/processes/view/?id=${processId}`} className="small">
+          {processId.slice(0, 8)}
+        </Link>
+        {status && <StatusBadge status={status} />}
+        {status && !ended && (
+          // While CANCELLING this asks again, which reruns a cancellation that failed.
+          <ConfirmButton
+            confirmText={status === "CANCELLING" ? "Stop again?" : "Stop this session?"}
+            onConfirm={() => stop()}
+          >
+            {status === "CANCELLING" ? "Stop again" : "Stop session"}
+          </ConfirmButton>
+        )}
+      </div>
+      <Alert>{stopError}</Alert>
+      {ended ? (
+        <Alert kind={status === "COMPLETED" ? "info" : "warn"}>
+          This session&apos;s job has {status === "COMPLETED" ? "finished" : status === "CANCELLED" ? "been stopped" : "failed"}
+          {latest?.log ? `: ${latest.log}` : "."} Launch another to keep working; files it saved stay in its work
+          directory on the cluster.
+        </Alert>
+      ) : (
+        <ProcessWorkspace processId={processId} />
+      )}
+    </>
+  );
+}
+
 // ProcessWorkspace opens the Jupyter Server of a process's job once its Linkspan has
 // linked to Airavata, polling until then; the job may still be queued or building its
 // Python environment.
@@ -297,7 +369,7 @@ function ProcessWorkspace({ processId }: { processId: string }) {
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try {
-        const next = await api.get<JupyterServer>(`/api/v1/processes/${encodeURIComponent(processId)}/jupyter-server`);
+        const next = await api.get<JupyterServer>(`/api/v1/processes/${processId}/jupyter-server`);
         if (cancelled) return;
         setError(null);
         // Keep the object while nothing changed, so the service manager is not rebuilt.

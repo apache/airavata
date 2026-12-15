@@ -65,7 +65,7 @@ func TestAutoMigrateCreatesEveryTable(t *testing.T) {
 		"ssh_credentials",
 		"slurm_clusters", "cluster_partitions",
 		"slurm_cluster_configs",
-		"scp_data_storages",
+		"scp_data_storages", "airavata_data_storage",
 		"data_products", "resource_sharings",
 		"virtual_data_directories", "virtual_data_files",
 		"application_templates", "application_template_inputs", "application_template_outputs",
@@ -74,6 +74,10 @@ func TestAutoMigrateCreatesEveryTable(t *testing.T) {
 		"process_template_input_mappings", "process_template_output_mappings",
 		"data_staging_tasks", "job_submission_tasks", "job_monitoring_tasks",
 		"interactive_command_tasks", "task_statuses", "process_workflows",
+		"workflow_templates", "workflow_template_inputs", "workflow_template_outputs",
+		"workflow_template_steps", "workflow_upstream_input_mappings",
+		"workflow_constant_input_mappings", "workflow_input_mappings", "workflow_output_mappings",
+		"workflow_runs", "workflow_run_inputs", "workflow_step_runs", "workflow_run_audits",
 	}
 	for _, table := range want {
 		if !gdb.Migrator().HasTable(table) {

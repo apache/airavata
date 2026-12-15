@@ -34,6 +34,9 @@ import (
 	iammodel "github.com/apache/airavata/api/iam/model"
 	processmodel "github.com/apache/airavata/api/process/model"
 	sharingmodel "github.com/apache/airavata/api/sharing/model"
+	workflowmodel "github.com/apache/airavata/api/workflow/model"
+	linkspan "github.com/apache/airavata/extensions/linkspan"
+	trainingmodel "github.com/apache/airavata/extensions/training/model"
 )
 
 // Entities lists every persistent model, ordered so that a table is always created
@@ -56,6 +59,7 @@ func Entities() []any {
 		&iammodel.Group{},
 		&computemodel.SlurmCluster{},
 		&datamodel.SCPDataStorage{},
+		&datamodel.AiravataDataStorage{},
 		&datamodel.DataProduct{},
 		&applicationmodel.TemplateInput{},
 		&applicationmodel.TemplateOutput{},
@@ -114,7 +118,23 @@ func Entities() []any {
 		&processmodel.ProcessWorkflow{},
 
 		// The secrets a process's job is handed so its Linkspan can link back.
-		&processmodel.ProcessLink{},
+		&linkspan.ProcessLink{},
+
+		&trainingmodel.TrainingRun{},
+		&trainingmodel.TrainingRunAttempt{},
+
+		&workflowmodel.WorkflowTemplate{},
+		&workflowmodel.WorkflowInput{},
+		&workflowmodel.WorkflowOutput{},
+		&workflowmodel.WorkflowStep{},
+		&workflowmodel.UpstreamStepInputMapping{},
+		&workflowmodel.ConstantInputMapping{},
+		&workflowmodel.WorkflowInputMapping{},
+		&workflowmodel.WorkflowOutputMapping{},
+		&workflowmodel.WorkflowRun{},
+		&workflowmodel.WorkflowRunInput{},
+		&workflowmodel.WorkflowStepRun{},
+		&workflowmodel.WorkflowRunAudit{},
 
 		// The append-only record of what callers did. It references nothing, so it
 		// outlives the users and resources it describes.
@@ -132,7 +152,15 @@ func AutoMigrate(gdb *gorm.DB) error {
 	if err := gdb.AutoMigrate(Entities()...); err != nil {
 		return err
 	}
-	return seedRolePermissions(gdb)
+	if err := seedRolePermissions(gdb); err != nil {
+		return err
+	}
+	// The same templates the 0022 and 0024 migrations insert, for databases AutoMigrate
+	// builds.
+	if err := trainingmodel.SeedTemplate(gdb); err != nil {
+		return err
+	}
+	return linkspan.SeedNotebookTemplate(gdb)
 }
 
 // seedRolePermissions gives a fresh schema the default grants, the way migration

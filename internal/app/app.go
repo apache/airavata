@@ -32,16 +32,17 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/apache/airavata/internal/config"
-	"github.com/apache/airavata/internal/link"
 
 	applicationrepo "github.com/apache/airavata/api/application/repository"
 	applicationsvc "github.com/apache/airavata/api/application/service"
 	auditrepo "github.com/apache/airavata/api/audit/repository"
 	auditsvc "github.com/apache/airavata/api/audit/service"
+	computemodel "github.com/apache/airavata/api/compute/model"
 	computerepo "github.com/apache/airavata/api/compute/repository"
 	computesvc "github.com/apache/airavata/api/compute/service"
 	credentialsrepo "github.com/apache/airavata/api/credentials/repository"
 	credentialssvc "github.com/apache/airavata/api/credentials/service"
+	datamodel "github.com/apache/airavata/api/data/model"
 	datarepo "github.com/apache/airavata/api/data/repository"
 	datasvc "github.com/apache/airavata/api/data/service"
 	iamrepo "github.com/apache/airavata/api/iam/repository"
@@ -50,8 +51,16 @@ import (
 	processsvc "github.com/apache/airavata/api/process/service"
 	sharingrepo "github.com/apache/airavata/api/sharing/repository"
 	sharingsvc "github.com/apache/airavata/api/sharing/service"
-	orchestration "github.com/apache/airavata/internal/orchestration"
+	workflowrepo "github.com/apache/airavata/api/workflow/repository"
+	workflowsvc "github.com/apache/airavata/api/workflow/service"
+	linkspan "github.com/apache/airavata/extensions/linkspan"
+	notebook "github.com/apache/airavata/extensions/linkspan/notebook"
+	training "github.com/apache/airavata/extensions/training"
+	"github.com/apache/airavata/internal/orchestration/multiprocess"
+	orchestration "github.com/apache/airavata/internal/orchestration/singleprocess"
+	"github.com/apache/airavata/internal/orchestration/singleprocess/events"
 	"github.com/apache/airavata/internal/ssh"
+	"github.com/apache/airavata/internal/transport"
 	"github.com/cschleiden/go-workflows/backend"
 )
 
@@ -99,7 +108,10 @@ type Services struct {
 	BatchDeployment *applicationsvc.BatchDeploymentService
 
 	// Data.
-	SCPDataStorage              *datasvc.SCPDataStorageService
+	SCPDataStorage *datasvc.SCPDataStorageService
+	// AiravataDataStorage manages each user's storage on the Airavata host. Internal:
+	// no route reaches it.
+	AiravataDataStorage         *datasvc.AiravataDataStorageService
 	SCPDataStorageSharing       *sharingsvc.Service
 	DataProduct                 *datasvc.DataProductService
 	DataProductSharing          *sharingsvc.Service
@@ -122,9 +134,22 @@ type Services struct {
 	// Launch is a higher-level service that orchestrates the other services to submit
 	// a process and its tasks, and to monitor the job until it completes.
 	Launch *processsvc.LaunchService
-	Link   *processsvc.LinkService
+	Link   *linkspan.LinkService
+	// Workflows: templates that chain application templates, and runs that launch one
+	// already-created process per step.
+	WorkflowTemplate *workflowsvc.TemplateService
+	WorkflowRun      *workflowsvc.RunService
+
+	// Notebook launches notebook sessions: processes of the Jupyter Notebook template
+	// whose job links back through Link.
+	Notebook *notebook.Service
+	// Training runs model trainings as processes of the bash runner template.
+	Training *training.Service
 
 	ExecutionEngine *orchestration.ExecutionEngine
+	// ProcessEvents is where extensions subscribe to process lifecycle events — a
+	// process's job starting, the process completing or failing.
+	ProcessEvents *events.Bus
 }
 
 type Repositories struct {
@@ -140,6 +165,7 @@ type Repositories struct {
 	Templates               *applicationrepo.TemplateRepository
 	BatchDeployments        *applicationrepo.BatchDeploymentRepository
 	SCPDataStorages         *datarepo.SCPDataStorageRepository
+	AiravataDataStorages    *datarepo.AiravataDataStorageRepository
 	DataProducts            *datarepo.DataProductRepository
 	VirtualDataDirectories  *datarepo.VirtualDataDirectoryRepository
 	VirtualDataFiles        *datarepo.VirtualDataFileRepository
@@ -153,7 +179,10 @@ type Repositories struct {
 	JobSubmissionTasks      *processrepo.JobSubmissionTaskRepository
 	JobMonitoringTasks      *processrepo.JobMonitoringTaskRepository
 	InteractiveCommandTasks *processrepo.InteractiveCommandTaskRepository
-	Links                   *processrepo.LinkRepository
+	Links                   *linkspan.LinkRepository
+	TrainingRuns            *training.Repository
+	WorkflowTemplates       *workflowrepo.TemplateRepository
+	WorkflowRuns            *workflowrepo.RunRepository
 }
 
 func NewRepositories(db *gorm.DB) *Repositories {
@@ -170,6 +199,7 @@ func NewRepositories(db *gorm.DB) *Repositories {
 		Templates:               applicationrepo.NewTemplateRepository(db),
 		BatchDeployments:        applicationrepo.NewBatchDeploymentRepository(db),
 		SCPDataStorages:         datarepo.NewSCPDataStorageRepository(db),
+		AiravataDataStorages:    datarepo.NewAiravataDataStorageRepository(db),
 		DataProducts:            datarepo.NewDataProductRepository(db),
 		VirtualDataDirectories:  datarepo.NewVirtualDataDirectoryRepository(db),
 		VirtualDataFiles:        datarepo.NewVirtualDataFileRepository(db),
@@ -183,7 +213,10 @@ func NewRepositories(db *gorm.DB) *Repositories {
 		JobSubmissionTasks:      processrepo.NewJobSubmissionTaskRepository(db),
 		JobMonitoringTasks:      processrepo.NewJobMonitoringTaskRepository(db),
 		InteractiveCommandTasks: processrepo.NewInteractiveCommandTaskRepository(db),
-		Links:                   processrepo.NewLinkRepository(db),
+		Links:                   linkspan.NewLinkRepository(db),
+		TrainingRuns:            training.NewRepository(db),
+		WorkflowTemplates:       workflowrepo.NewTemplateRepository(db),
+		WorkflowRuns:            workflowrepo.NewRunRepository(db),
 	}
 }
 
@@ -231,23 +264,57 @@ func NewServices(cfg config.Config, db *gorm.DB, repos *Repositories, workflowBa
 	slurmClusterConfigSharingSvc := computesvc.NewSlurmClusterConfigSharingService(db, clusterConfigs, shares, groups, users, groupMembers)
 	clusterPartitionSvc := computesvc.NewClusterPartitionService(db, partitions, clusters)
 	scpDataStorageSvc := datasvc.NewSCPDataStorageService(db, storages, shares, keyAccess, products, users, groupMembers)
+	airavataDataStorageSvc := datasvc.NewAiravataDataStorageService(db, repos.AiravataDataStorages, users, cfg.AiravataDataStoragePath)
 	scpDataStorageSharingSvc := datasvc.NewSCPDataStorageSharingService(db, storages, shares, groups, users, groupMembers)
-	dataProductSvc := datasvc.NewDataProductService(db, products, shares, storages, users, groupMembers)
+	dataProductSvc := datasvc.NewDataProductService(db, products, shares, storages, repos.AiravataDataStorages, users, groupMembers)
 	dataProductSharingSvc := datasvc.NewDataProductSharingService(db, products, shares, groups, users, groupMembers)
 
 	sshContext := ssh.NewGlobalSSHContext()
+	sshContext.ConnectionPool.SetIdleTimeout(cfg.SSHIdleTimeout)
 
-	dataTransferSvc := datasvc.NewDataTransferService(db, products, shares, storages, clusterConfigs, groupMembers, datasvc.NewSCPTransport(sshContext))
+	storageLookups := map[datamodel.DataStorageType]datarepo.StorageLookup{
+		datamodel.DataStorageTypeSCP:      datarepo.LookupOf(storages.FindByID),
+		datamodel.DataStorageTypeAiravata: datarepo.LookupOf(repos.AiravataDataStorages.FindByID),
+	}
+	transports := map[datamodel.DataStorageType]transport.Transport[any]{
+		datamodel.DataStorageTypeSCP:      transport.Erase[datamodel.SCPDataStorage](transport.NewSCPTransport(sshContext)),
+		datamodel.DataStorageTypeHPC:      transport.Erase[computemodel.SlurmClusterConfig](transport.NewHPCTransport(sshContext)),
+		datamodel.DataStorageTypeAiravata: transport.Erase[datamodel.AiravataDataStorage](&transport.AiravataTransport{}),
+	}
+	dataTransferSvc := datasvc.NewDataTransferService(db, products, shares, storageLookups, clusterConfigs, groupMembers, transports)
 	virtualDataDirectorySvc := datasvc.NewVirtualDataDirectoryService(db, virtualDirs, virtualFiles, shares, products, users, groupMembers)
 	virtualDataFileSvc := datasvc.NewVirtualDataFileService(db, virtualDirs, virtualFiles, shares, products, groupMembers)
 	virtualDataDirectorySharingSvc := datasvc.NewVirtualDataDirectorySharingService(db, virtualDirs, shares, groups, users, groupMembers)
 	sshCredentialSvc := credentialssvc.NewSSHCredentialService(sshCredentials, users, clusterConfigs, storages)
 
-	linkSvc := processsvc.NewLinkService(repos.Links, processes, link.NewRegistry(), cfg.PublicURL)
+	linkSvc := linkspan.NewLinkService(repos.Links, processes, linkspan.NewRegistry(), cfg.PublicURL)
+
+	// Created before the engine publishes to it; extensions subscribe to it below.
+	processEvents := events.NewBus()
 
 	executionEngine := orchestration.NewExecutionEngine(stagingTasks, submissionTasks,
-		monitoringTasks, products, storages, clusterConfigs, processes, deployments, templates, batchStatus, statuses, repos.TaskStatuses, processWorkflows, workflowBackend, sshContext, linkSvc)
+		monitoringTasks, products, storages, repos.AiravataDataStorages, clusterConfigs, processes, deployments, templates, batchStatus, statuses, repos.TaskStatuses, processWorkflows, workflowBackend, sshContext, processEvents)
+
+	launchSvc := processsvc.NewLaunchService(db, processSvs, batchDeploymentSvc,
+		templateSvc, slurmClusterSvc, slurmClusterConfigSvc,
+		sshCredentialSvc, scpDataStorageSvc, dataProductSvc, statusSvc, stagingTasks, submissionTasks,
+		monitoringTasks, commandTasks, processWorkflows, executionEngine)
+
+	// GPU telemetry is mocked until jobs export DCGM; a source reading dcgm-exporter
+	// replaces MockMetrics here.
+	trainingSvc := training.NewService(repos.TrainingRuns, processes, statuses, deployments, templates,
+		processSvs, statusSvc, launchSvc, training.MockMetrics{},
+		training.NewSSHLogSource(clusterConfigs, submissionTasks, sshContext), cfg.TrainingTemplateID)
+	// Applies each run's time limit preset when one of its attempts ends.
+	trainingSvc.Subscribe(processEvents)
+	// Completes or fails workflow steps as their processes end, and feeds and launches
+	// the steps that become ready.
+	workflowEngine := multiprocess.NewMultiProcessWorkflowEngine(repos.WorkflowRuns, repos.WorkflowTemplates, processes, templates, launchSvc)
+	workflowEngine.Subscribe(processEvents)
 	executionEngine.StartEngine()
+
+	notebookSvc := notebook.NewService(linkSvc, deployments, templates, processSvs, statusSvc, launchSvc,
+		airavataDataStorageSvc, dataProductSvc, dataTransferSvc, cfg.NotebookTemplateID)
 
 	return &Services{
 		Config: cfg,
@@ -280,6 +347,7 @@ func NewServices(cfg config.Config, db *gorm.DB, repos *Repositories, workflowBa
 		BatchDeployment: batchDeploymentSvc,
 
 		SCPDataStorage:        scpDataStorageSvc,
+		AiravataDataStorage:   airavataDataStorageSvc,
 		SCPDataStorageSharing: scpDataStorageSharingSvc,
 		DataProduct:           dataProductSvc,
 		DataProductSharing:    dataProductSharingSvc,
@@ -298,13 +366,17 @@ func NewServices(cfg config.Config, db *gorm.DB, repos *Repositories, workflowBa
 		JobMonitoringTask:      processsvc.NewJobMonitoringTaskService(db, monitoringTasks, processes),
 		InteractiveCommandTask: processsvc.NewInteractiveCommandTaskService(db, commandTasks, processes),
 
-		Launch: processsvc.NewLaunchService(db, processSvs, batchDeploymentSvc,
-			templateSvc, slurmClusterSvc, slurmClusterConfigSvc,
-			sshCredentialSvc, scpDataStorageSvc, dataProductSvc, statusSvc, stagingTasks, submissionTasks,
-			monitoringTasks, commandTasks, processWorkflows, executionEngine),
+		Launch: launchSvc,
 
-		Link: linkSvc,
+		WorkflowTemplate: workflowsvc.NewTemplateService(db, repos.WorkflowTemplates, templates, users),
+		WorkflowRun: workflowsvc.NewRunService(db, repos.WorkflowRuns, repos.WorkflowTemplates, templates,
+			deployments, processes, stagingTasks, submissionTasks, users, workflowEngine),
+
+		Link:     linkSvc,
+		Notebook: notebookSvc,
+		Training: trainingSvc,
 
 		ExecutionEngine: executionEngine,
+		ProcessEvents:   processEvents,
 	}
 }

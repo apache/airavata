@@ -1,3 +1,22 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements. See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership. The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
 "use client";
 
 import { useRouter } from "next/navigation";
@@ -10,6 +29,7 @@ import {
 } from "@/components/BatchJobConfigFields";
 import { RegisterProduct } from "@/components/RegisterProduct";
 import { Alert, Card, Field, PageHead, strOrNull } from "@/components/ui";
+import { pickFile, uploadToAiravataStorage } from "@/lib/airavataStorage";
 import { api, ApiError, errorText } from "@/lib/api";
 import { useDeploymentNames } from "@/lib/catalog";
 import { useResource } from "@/lib/hooks";
@@ -75,6 +95,8 @@ export default function NewProcessPage() {
   const [registerFor, setRegisterFor] = useState<{ kind: "input" | "output"; id: string; isFile: boolean } | null>(
     null,
   );
+  // The input whose file is being uploaded, if any.
+  const [uploading, setUploading] = useState<string | null>(null);
   const [busy, setBusy] = useState<"create" | "launch" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<Process | null>(null);
@@ -135,6 +157,23 @@ export default function NewProcessPage() {
     }
   };
 
+  // Upload a local file to the caller's Airavata storage as a new data product and
+  // select it for the input.
+  const uploadFor = (id: string) =>
+    pickFile(async (file) => {
+      setUploading(id);
+      setError(null);
+      try {
+        const product = await uploadToAiravataStorage(file);
+        await products.reload();
+        setInputs((x) => ({ ...x, [id]: product.dataId }));
+      } catch (e) {
+        setError(`Uploading ${file.name} failed: ${errorText(e)}`);
+      } finally {
+        setUploading(null);
+      }
+    });
+
   const productOptions = (type: string | null) =>
     (products.data ?? []).filter((p) => (type === "FILE" ? p.isFile : type ? !p.isFile || type === "FILE_LIST" : true));
 
@@ -142,13 +181,26 @@ export default function NewProcessPage() {
     <div className="row" style={{ flexWrap: "nowrap" }}>
       <select value={value} onChange={(e) => set(e.target.value)}>
         <option value="">{kind === "input" ? "Select a data product…" : "Not collected"}</option>
-        {kind === "output" && type === "FILE" && <option value="TRACK_IN_PLACE">Track in place (no copy)</option>}
+        {kind === "output" && (type === "FILE" || type === "DIRECTORY") && (
+          <option value="TRACK_IN_PLACE">Track in place (no copy)</option>
+        )}
         {productOptions(type).map((p) => (
           <option key={p.dataId} value={p.dataId}>
-            {p.dataName} — {p.path}
+            {p.dataName} — {p.dataStorageType === "AIRAVATA" ? "uploaded" : p.path}
           </option>
         ))}
       </select>
+      {kind === "input" && type === "FILE" && (
+        <button
+          type="button"
+          className="small"
+          disabled={uploading !== null}
+          title="Upload a file from this computer to your Airavata storage"
+          onClick={() => uploadFor(id)}
+        >
+          {uploading === id ? "Uploading…" : "Upload…"}
+        </button>
+      )}
       <button type="button" className="small" onClick={() => setRegisterFor({ kind, id, isFile: type === "FILE" })}>
         New…
       </button>
@@ -292,11 +344,11 @@ export default function NewProcessPage() {
       )}
       <Alert>{error}</Alert>
       <div className="row">
-        <button className="primary" disabled={!ready || !!busy} onClick={() => void submit(true)}>
+        <button className="primary" disabled={!ready || !!busy || uploading !== null} onClick={() => void submit(true)}>
           {busy === "launch" ? "Launching…" : created ? "Launch" : "Create and launch"}
         </button>
         {!created && (
-          <button disabled={!ready || !!busy} onClick={() => void submit(false)}>
+          <button disabled={!ready || !!busy || uploading !== null} onClick={() => void submit(false)}>
             {busy === "create" ? "Creating…" : "Create only"}
           </button>
         )}

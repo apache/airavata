@@ -29,6 +29,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Config is the resolved server configuration.
@@ -77,6 +78,23 @@ type Config struct {
 	// PublicURL is where compute nodes reach this server, http(s)://host[:port]. A
 	// job's Linkspan dials its ws(s) form to link back; see internal/link.
 	PublicURL string
+
+	// AiravataDataStoragePath is the directory on this host under which each user's
+	// AiravataDataStorage directory is created.
+	AiravataDataStoragePath string
+
+	// TrainingTemplateID is the bash runner template model training runs are
+	// deployments of. Empty means the one the migrations seed.
+	TrainingTemplateID string
+
+	// NotebookTemplateID is the Jupyter Notebook template notebook sessions are
+	// deployments of. Empty means the one the migrations seed.
+	NotebookTemplateID string
+
+	// SSHIdleTimeout is how long a pooled SSH connection nobody is using stays open
+	// for the next caller, from AIRAVATA_SSH_IDLE_TIMEOUT (a Go duration, such as 30m
+	// or 2h). Zero means the pool's default.
+	SSHIdleTimeout time.Duration
 }
 
 // Load reads configuration from the environment, applying the same defaults the Java
@@ -104,6 +122,17 @@ func load() (Config, error) {
 		DashboardDir:              dashboardDir(),
 		LandingDir:                env("AIRAVATA_LANDING_DIR", ""),
 		PublicURL:                 env("AIRAVATA_PUBLIC_URL", "http://localhost:"+env("SERVER_PORT", "9095")),
+		AiravataDataStoragePath:   env("AIRAVATA_DATA_STORAGE_PATH", "/tmp/airavata/data-storage"),
+		TrainingTemplateID:        env("AIRAVATA_TRAINING_TEMPLATE_ID", ""),
+		NotebookTemplateID:        env("AIRAVATA_NOTEBOOK_TEMPLATE_ID", ""),
+	}
+
+	if raw := env("AIRAVATA_SSH_IDLE_TIMEOUT", ""); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil || d <= 0 {
+			return Config{}, fmt.Errorf("AIRAVATA_SSH_IDLE_TIMEOUT %q is not a positive duration such as 30m or 2h", raw)
+		}
+		cfg.SSHIdleTimeout = d
 	}
 
 	// Without a root account and without CILogon credentials there is no way to

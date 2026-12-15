@@ -72,29 +72,37 @@ func TestDashboardServesStaticExport(t *testing.T) {
 	}
 }
 
-func TestDashboardServesNotebooksSubpath(t *testing.T) {
+func TestDashboardNotebookLinks(t *testing.T) {
 	h := newDashboardHarness(t, map[string]string{
-		"index.html":           "home",
-		"notebooks/index.html": "notebooks",
-		"notebooks/index.txt":  "notebooks-rsc",
-		"404.html":             "missing",
+		"index.html":               "home",
+		"notebooks/index.html":     "notebooks",
+		"notebooks/new/index.html": "launch",
+		"notebooks/index.txt":      "payload",
+		"404.html":                 "missing",
 	})
-
+	const id = "78187d97-433b-4fb6-b7fa-311ace68a64e"
+	for _, suffix := range []string{"", "/", "?process=other"} {
+		rec := h.do(http.MethodGet, "/dashboard/notebooks/"+id+suffix, "", nil)
+		if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/dashboard/notebooks/?process="+id {
+			t.Errorf("suffix %q: got %d to %q", suffix, rec.Code, rec.Header().Get("Location"))
+		}
+	}
 	for _, tc := range []struct {
-		path       string
-		wantStatus int
-		wantBody   string
+		path   string
+		status int
+		body   string
 	}{
 		{"/dashboard/notebooks/", http.StatusOK, "notebooks"},
-		{"/dashboard/notebooks/proc-123", http.StatusOK, "notebooks"},
-		{"/dashboard/notebooks/proc-123/", http.StatusOK, "notebooks"},
-		{"/dashboard/notebooks/proc-123/index.txt", http.StatusOK, "notebooks-rsc"},
+		{"/dashboard/notebooks/?process=proc-123", http.StatusOK, "notebooks"},
+		{"/dashboard/notebooks/new/", http.StatusOK, "launch"},
+		{"/dashboard/notebooks/index.txt", http.StatusOK, "payload"},
+		{"/dashboard/notebooks/missing.js", http.StatusNotFound, "missing"},
 		{"/dashboard/notebooks/proc-123/extra", http.StatusNotFound, "missing"},
 		{"/dashboard/processes/proc-123", http.StatusNotFound, "missing"},
 	} {
 		rec := h.do(http.MethodGet, tc.path, "", nil)
-		if rec.Code != tc.wantStatus || !strings.Contains(rec.Body.String(), tc.wantBody) {
-			t.Errorf("GET %s = %d %q, want %d containing %q", tc.path, rec.Code, rec.Body.String(), tc.wantStatus, tc.wantBody)
+		if rec.Code != tc.status || rec.Body.String() != tc.body {
+			t.Errorf("GET %s = %d %q, want %d %q", tc.path, rec.Code, rec.Body.String(), tc.status, tc.body)
 		}
 	}
 }
@@ -155,8 +163,9 @@ func TestLandingDirReplacesStandardLanding(t *testing.T) {
 	}
 
 	h.cfg.LandingDir = writeFiles(t, map[string]string{
-		"index.html":      "external landing",
-		"images/logo.png": "logo",
+		"index.html":           "external landing",
+		"notebooks/index.html": "landing notebooks",
+		"images/logo.png":      "logo",
 	})
 	h.srv = server.New(h.cfg, h.svcs, h.introspector)
 
@@ -167,6 +176,7 @@ func TestLandingDirReplacesStandardLanding(t *testing.T) {
 	}{
 		{"/dashboard/landing/", http.StatusOK, "external landing"},
 		{"/dashboard/landing/images/logo.png", http.StatusOK, "logo"},
+		{"/dashboard/landing/notebooks/proc-123", http.StatusNotFound, ""},
 		{"/dashboard/landing/no-such-file.png", http.StatusNotFound, ""},
 		// The rest of the dashboard is untouched.
 		{"/dashboard/", http.StatusOK, "home"},
