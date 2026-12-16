@@ -344,6 +344,18 @@ func TestArrayAndDependency(t *testing.T) {
 	}
 }
 
+func TestExplicitMLLoads(t *testing.T) {
+	c := Convert(mustParse(t, "ml purge\nml load gcc/12.2 openmpi\nml add python\nml unload python\n"))
+	want := []SoftwareRequirement{
+		{Manager: "module", Name: "gcc", Version: "12.2", Line: 2},
+		{Manager: "module", Name: "openmpi", Line: 2},
+		{Manager: "module", Name: "python", Line: 3},
+	}
+	if !reflect.DeepEqual(c.Software, want) {
+		t.Fatalf("software = %v, want %v", c.Software, want)
+	}
+}
+
 func TestSoftwareAndContainers(t *testing.T) {
 	c := Convert(mustParse(t, `#!/bin/bash
 #SBATCH -t 10
