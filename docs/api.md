@@ -118,6 +118,8 @@ POST /api/v1/ssh-credentials
 
 Requires an authenticated principal with a `users` row (see INSTALL.md's "Owning resources requires a matching `users` row"). The owner is taken from the token — there is no owner field in the body — and is not transferable afterwards. Stores the keypair used to authenticate to a host — a cluster head node through a [cluster config](#slurm-cluster-configs), or a data host through an [SCP data storage](#scp-data-storages); `privateKey` and `passphrase` are write-only — they are never returned by any read endpoint.
 
+A credential may also carry an **OpenSSH user certificate** for its key — the one-line `id_<type>-cert.pub` file a site's SSH certificate authority issues (`ssh-keygen -s`). When it does, every login presents the key wrapped in the certificate first, so a host that trusts the authority accepts it without the public key being installed in `authorized_keys`; the bare key is still offered after it for hosts that do not. The certificate is checked when it is registered: it must parse as a user certificate, must not have expired, and must have been issued for this credential's `privateKey`. If `publicKey` is left blank, it is filled in from the certificate. A certificate is public material, so unlike the private key it is returned on reads, along with when it is valid and which logins (principals) it names. Certificates are usually short-lived: renew one by sending the new certificate in a `PUT`. Once a stored certificate has expired, logins offer only the bare key, and a refused login names the expiry.
+
 **curl example**
 
 The example below captures `sshCredentialId` from the response into `$SSH_CREDENTIAL_ID` (requires `jq`), for use by the cluster config and the data storage below.
@@ -145,6 +147,7 @@ echo "$SSH_CREDENTIAL_ID"
 | `privateKey` | string \| null | required on create; omit on update to keep the stored secret |
 | `passphrase` | string \| null | optional |
 | `password` | string \| null | optional, write-only; answers the login's password prompt; ignored unless `fullInteractive` |
+| `certificate` | string \| null | optional; an OpenSSH user certificate issued for `privateKey` (contents of `id_<type>-cert.pub`). On update, `null` or absent keeps the stored certificate, `""` removes it, and any other value replaces it |
 | `fullInteractive` | boolean | optional, default `false`; also answer keyboard-interactive prompts (OTP, Duo) after the key |
 
 ```json
@@ -158,14 +161,16 @@ echo "$SSH_CREDENTIAL_ID"
 
 **Response — `201 Created`**
 
-`sshCredentialId` is server-generated (UUID); `ownerId` is resolved from the caller's token, not a request field. Note `privateKey` and `passphrase` are absent from the response — they cannot leak through this endpoint.
+`sshCredentialId` is server-generated (UUID); `ownerId` is resolved from the caller's token, not a request field. Note `privateKey` and `passphrase` are absent from the response — they cannot leak through this endpoint. `isCertificate` says whether the credential has a certificate; when it does, `certificate`, `certificateValidAfter`, `certificateValidBefore` (absent if it never expires) and `certificatePrincipals` are returned too.
 
 ```json
 {
   "sshCredentialId": "8b1a9953-c461-4a3d-9d2f-0a1b2c3d4e5f",
   "sshCredentialName": "hpc-key",
   "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleKeyDoNotUse airavata@hpc",
-  "ownerId": "cilogon:12345"
+  "fullInteractive": false,
+  "ownerId": "cilogon:12345",
+  "isCertificate": false
 }
 ```
 
@@ -174,6 +179,7 @@ echo "$SSH_CREDENTIAL_ID"
 | Status | Cause |
 |---|---|
 | `400 Bad Request` | `sshCredentialName` or `publicKey` blank, or `privateKey` missing on create |
+| `400 Bad Request` | `certificate` is not an OpenSSH user certificate, has expired, was not issued for `privateKey`, or is given without a `privateKey` |
 | `401 Unauthorized` | no token — every route here needs one, reads included |
 | `403 Forbidden` | the credential belongs to another user |
 | `404 Not Found` | no such credential, or the caller has no `users` row |

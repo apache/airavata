@@ -31,10 +31,17 @@ export function CreateCredential({ onClose, onCreated }: { onClose: () => void; 
     publicKey: "",
     privateKey: "",
     passphrase: null,
+    certificate: null,
     fullInteractive: false,
   });
   const save = useAction(async () => {
-    onCreated(await api.post<SSHCredential>("/api/v1/ssh-credentials", { ...form, passphrase: form.passphrase || null }));
+    onCreated(
+      await api.post<SSHCredential>("/api/v1/ssh-credentials", {
+        ...form,
+        passphrase: form.passphrase || null,
+        certificate: form.certificate?.trim() || null,
+      }),
+    );
   });
   const set = (patch: Partial<SSHCredentialRequest>) => setForm((f) => ({ ...f, ...patch }));
 
@@ -60,7 +67,7 @@ export function CreateCredential({ onClose, onCreated }: { onClose: () => void; 
             style={{ minHeight: 60 }}
             value={form.publicKey}
             onChange={(e) => set({ publicKey: e.target.value })}
-            placeholder="ssh-ed25519 AAAA… user@host"
+            placeholder="ssh-ed25519 AAAA… user@host (filled from the certificate if left blank)"
           />
         </Field>
         <Field label="Private key">
@@ -76,6 +83,14 @@ export function CreateCredential({ onClose, onCreated }: { onClose: () => void; 
             autoComplete="new-password"
             value={form.passphrase ?? ""}
             onChange={(e) => set({ passphrase: e.target.value })}
+          />
+        </Field>
+        <Field label="Certificate" hint="optional — for hosts that trust an SSH certificate authority">
+          <textarea
+            style={{ minHeight: 60 }}
+            value={form.certificate ?? ""}
+            onChange={(e) => set({ certificate: e.target.value })}
+            placeholder="ssh-ed25519-cert-v01@openssh.com AAAA… (contents of id_ed25519-cert.pub)"
           />
         </Field>
         <label className="check">

@@ -152,6 +152,12 @@ export interface SSHCredential {
   publicKey: string;
   fullInteractive: boolean;
   ownerId: string;
+  // OpenSSH user certificate presented with the key, and what it is good for.
+  isCertificate: boolean;
+  certificate?: string;
+  certificateValidAfter?: string;
+  certificateValidBefore?: string;
+  certificatePrincipals?: string[];
 }
 
 export interface SSHCredentialRequest {
@@ -159,6 +165,8 @@ export interface SSHCredentialRequest {
   publicKey: string;
   privateKey: string | null;
   passphrase: string | null;
+  // On update: null keeps the stored certificate, "" removes it.
+  certificate: string | null;
   fullInteractive: boolean;
 }
 
