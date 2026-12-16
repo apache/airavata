@@ -135,7 +135,7 @@ func TestBuildSlurmScript(t *testing.T) {
 
 	// A resource the run did not ask for leaves no directive behind, and no blank line
 	// where one would have been.
-	for _, unwanted := range []string{"--ntasks", "--mem-per-cpu", "--gres", "--constraint", "--qos", "\n\n\n"} {
+	for _, unwanted := range []string{"--ntasks", "--mem-per-cpu", "--gres", "--constraint", "--qos", "--exclude", "\n\n\n"} {
 		if strings.Contains(script, unwanted) {
 			t.Errorf("script should not contain %q\n---\n%s", unwanted, script)
 		}
@@ -282,5 +282,36 @@ func TestBuildSlurmScriptQOS(t *testing.T) {
 	}
 	if !strings.Contains(script, "#SBATCH --qos=high\n") {
 		t.Errorf("script is missing the qos directive\n---\n%s", script)
+	}
+}
+
+// Nodes to exclude become one --exclude directive, with whatever separators the person
+// typed turned into the single comma-separated list Slurm reads.
+func TestBuildSlurmScriptExclude(t *testing.T) {
+	process, deployment, template, clusterConfig := scriptFixture()
+	exclude := " node01, node02\ngpu[03-05,07]  node09 ,"
+	process.BatchProcess.BatchJobConfig.Exclude = &exclude
+
+	script, err := buildSlurmScript(process, deployment, template, clusterConfig, &execution.GlobalJobConfigs{})
+	if err != nil {
+		t.Fatalf("buildSlurmScript: %v", err)
+	}
+	if !strings.Contains(script, "#SBATCH --exclude=node01,node02,gpu[03-05,07],node09\n") {
+		t.Errorf("script is missing the exclude directive\n---\n%s", script)
+	}
+}
+
+// An exclude list of nothing but separators asks for nothing.
+func TestBuildSlurmScriptBlankExclude(t *testing.T) {
+	process, deployment, template, clusterConfig := scriptFixture()
+	exclude := " , \n"
+	process.BatchProcess.BatchJobConfig.Exclude = &exclude
+
+	script, err := buildSlurmScript(process, deployment, template, clusterConfig, &execution.GlobalJobConfigs{})
+	if err != nil {
+		t.Fatalf("buildSlurmScript: %v", err)
+	}
+	if strings.Contains(script, "--exclude") {
+		t.Errorf("script should not carry an exclude directive\n---\n%s", script)
 	}
 }

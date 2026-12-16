@@ -224,6 +224,7 @@ func TestConvertSplit(t *testing.T) {
 #SBATCH --gpus=4
 #SBATCH --gpus-per-node=2
 #SBATCH --qos=high
+#SBATCH -x node[01-02]
 #SBATCH --exclusive
 #SBATCH --signal=B:USR1@60
 
@@ -243,7 +244,8 @@ srun ./app
 	if jc.WallTimeMinutes != 1440 || jc.Allocation != "proj" || c.Partition != "gpu" || *jc.Nodes != 2 ||
 		*jc.Ntasks != 8 || *jc.NtasksPerNode != 4 || *jc.CpusPerTask != 2 || *jc.Mem != "16G" ||
 		*jc.MemPerCpu != "2G" || *jc.MemPerGpu != "8G" || *jc.CpusPerGpu != "4" || *jc.Gres != "gpu:1" ||
-		*jc.Constraints != "skylake" || *jc.Gpus != 4 || *jc.GpusPerNode != 2 || *jc.Qos != "high" {
+		*jc.Constraints != "skylake" || *jc.Gpus != 4 || *jc.GpusPerNode != 2 || *jc.Qos != "high" ||
+		*jc.Exclude != "node[01-02]" {
 		t.Fatalf("job config %+v", jc)
 	}
 	if c.Registrable {

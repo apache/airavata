@@ -74,6 +74,7 @@ func Render(c *Conversion) string {
 	str("cpus-per-gpu", jc.CpusPerGpu)
 	str("constraint", jc.Constraints)
 	str("qos", jc.Qos)
+	str("exclude", jc.Exclude)
 	for _, o := range c.Unsupported {
 		name := "--" + o.Name
 		if o.Unknown {

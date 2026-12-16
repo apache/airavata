@@ -300,6 +300,7 @@ export interface BatchJobConfig {
   constraints?: string | null;
   partition?: string | null;
   qos?: string | null;
+  exclude?: string | null;
 }
 
 export interface BatchDeployment {

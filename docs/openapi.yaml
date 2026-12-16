@@ -4016,6 +4016,7 @@ components:
         constraints: { type: [string, "null"] }
         partition: { type: [string, "null"] }
         qos: { type: [string, "null"], description: "Slurm quality of service (`--qos`)." }
+        exclude: { type: [string, "null"], description: "Nodes the job must not run on (`--exclude`), as a Slurm host list such as `node01,gpu[03-05]`." }
       required: [wallTimeMinutes, allocation]
 
     BatchJobConfigResponse:
@@ -4039,6 +4040,7 @@ components:
         constraints: { type: [string, "null"] }
         partition: { type: [string, "null"] }
         qos: { type: [string, "null"], description: "Slurm quality of service (`--qos`)." }
+        exclude: { type: [string, "null"], description: "Nodes the job must not run on (`--exclude`), as a Slurm host list such as `node01,gpu[03-05]`." }
       required: [batchJobConfigId, wallTimeMinutes, allocation]
 
     BatchDeploymentRequest:

@@ -1304,6 +1304,7 @@ DEPLOYMENT_ID=$(curl -s -X POST localhost:9095/api/v1/slurm-deployments \
 | `defaultBatchJobConfig.constraints` | string \| null | optional |
 | `defaultBatchJobConfig.partition` | string \| null | optional |
 | `defaultBatchJobConfig.qos` | string \| null | optional |
+| `defaultBatchJobConfig.exclude` | string \| null | optional |
 
 ```json
 {
