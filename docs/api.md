@@ -4,7 +4,7 @@ Base URL: `http://localhost:9095` (default `SERVER_PORT` is `9095`; override via
 
 This page is the narrative reference, with a worked `curl` example per endpoint. [`openapi.yaml`](openapi.yaml) beside it is the same API as a machine-readable OpenAPI 3.1 description, for client generation and for loading into Swagger UI or Redoc.\n\nSharing works the same way for every record that supports it, so it is documented once in **[sharing.md](sharing.md)** — the access model, who may grant what, and worked examples — rather than repeated under each resource below.
 
-All request/response bodies are JSON (`Content-Type: application/json`). Writes require an `Authorization: Bearer <token>` header for a principal with `ADMIN` or `SUPER_ADMIN` authority; catalog reads (`GET` on clusters, partitions, application templates and batch deployments) need a token but no particular role — any authenticated caller may read them; anonymous callers get `401`. [SSH credentials](#ssh-credentials), [groups](#groups), [cluster configs](#slurm-cluster-configs), [data products](#data-products) and [SCP data storages](#scp-data-storages) are the exception on writes — they are reached through ownership (and, for all but a credential, sharing rules) rather than platform roles, so any authenticated caller may create them, and reads are limited to their owner and whoever they are shared with. See INSTALL.md for how to obtain the root token.
+All request/response bodies are JSON (`Content-Type: application/json`). Writes require an `Authorization: Bearer <token>` header for a principal with `ADMIN` or `SUPER_ADMIN` authority; catalog reads (`GET` on clusters, partitions, application templates and batch deployments) need a token but no particular role — any authenticated caller may read them; anonymous callers get `401`. [SSH credentials](#ssh-credentials), [credentials](#credentials), [groups](#groups), [cluster configs](#slurm-cluster-configs), [data products](#data-products) and [SCP data storages](#scp-data-storages) are the exception on writes — they are reached through ownership (and, for all but a credential, sharing rules) rather than platform roles, so any authenticated caller may create them, and reads are limited to their owner and whoever they are shared with. See INSTALL.md for how to obtain the root token.
 
 ## Error responses
 
@@ -1666,6 +1666,57 @@ curl -s -X POST localhost:9095/api/v1/data-products/"$DATA_PRODUCT_ID"/shares \
 ```
 
 The request body, the response shape and the errors are identical for all four shareable records and are documented once in **[sharing.md](sharing.md)**.
+
+## Credentials
+
+A credential is a registered secret that is not an SSH key, such as a cloud access key. The rules are the SSH credential's: registering one is self-service, everything else is the owner's alone (**platform admins included**), there is no share, and the secret is write-only — no read endpoint returns it. A record that presents a credential may only be given one its caller owns.
+
+```
+GET    /api/v1/credentials                 # the caller's own credentials
+POST   /api/v1/credentials
+GET    /api/v1/credentials/{credentialId}  (owner)
+PUT    /api/v1/credentials/{credentialId}  (owner)
+DELETE /api/v1/credentials/{credentialId}  (owner)
+```
+
+**Request body**
+
+| Field | Type | Notes |
+|---|---|---|
+| `credentialName` | string | required, cannot be blank, at most 255 characters |
+| `kind` | string | required; one of the kinds below; cannot change on update |
+| `secret` | object \| null | required on create; omit on update to keep the stored secret; write-only |
+
+| `kind` | `secret` | Shown in `public` |
+|---|---|---|
+| `AWS_ACCESS_KEY` | `{accessKeyId, secretAccessKey, sessionToken?}` | `accessKeyId` |
+
+Each kind is added with the feature that uses it, so the server stores no secret it cannot use.
+
+Unknown fields in a secret are rejected (`400`).
+
+```bash
+curl -s -X POST localhost:9095/api/v1/credentials \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"credentialName": "lab-bucket", "kind": "AWS_ACCESS_KEY",
+       "secret": {"accessKeyId": "AKIAEXAMPLE", "secretAccessKey": "example-do-not-use"}}'
+```
+
+**Response — `201 Created`**
+
+```json
+{
+  "credentialId": "0d6e…",
+  "credentialName": "lab-bucket",
+  "kind": "AWS_ACCESS_KEY",
+  "public": {"accessKeyId": "AKIAEXAMPLE"},
+  "ownerId": "alice",
+  "createdAt": 1763856000000,
+  "updatedAt": 1763856000000
+}
+```
+
+Deleting a credential that a record still presents is `409 Conflict`.
 
 ## Groups
 
