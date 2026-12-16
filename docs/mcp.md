@@ -8,6 +8,23 @@ the REST API in [api.md](api.md): it never touches the database, and it can do o
 It speaks MCP 2026-07-28 and stays compatible with 2025-11-25 clients. This is Part A of
 `airavata-mcp-server-plan.md`: everything here works against today's `airavata-server`.
 
+## Test the MCP server locally
+
+From the repository root, run these checks with Go before setting up an Airavata deployment:
+
+```bash
+go test -v -count=1 -run '^(TestToolsets|TestPlanAndLaunchOnce|TestLaunchDeclined)$' ./internal/mcp/server
+```
+
+Look for a pass for each test and a final `PASS`. The tests connect an in-memory MCP client to the
+server and use a local HTTP test server in place of the Airavata REST API. They check which tools
+are available by default, an accepted launch and a declined launch. No account, database or cluster
+is needed, and no job is submitted to a scheduler.
+
+To try the tools against real resources, use a running `airavata-server` instance you have access to.
+It can run [locally](../README.md) or on a remote host. Set `AIRAVATA_MCP_API_URL` to that instance's
+base URL and follow the sign-in and client setup below.
+
 ## Install and sign in
 
 ```bash
