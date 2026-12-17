@@ -76,6 +76,25 @@ func TestPartitionFit(t *testing.T) {
 	}
 }
 
+func TestMultiNodePartitionFit(t *testing.T) {
+	p := &client.ClusterPartitionResponse{MaxProcessors: i32(16), CpuPerNode: i32(8), Gres: s("gpu:a100:2,shard:8")}
+	r := Request{WallTimeMinutes: 60, Nodes: i32(2), Ntasks: i32(8), CpusPerTask: i32(2), Gpus: i32(4)}
+	if f := Check(r, p); !f.Fits {
+		t.Fatalf("request at both per-node limits was refused: %v", f.Violations)
+	}
+
+	r.Gpus = i32(5)
+	if Check(r, p).Fits {
+		t.Error("five GPUs cannot fit on two nodes with two GPUs each")
+	}
+
+	r.Gpus = i32(4)
+	p.MaxProcessors = i32(15)
+	if Check(r, p).Fits {
+		t.Error("16 cores exceed the total processor limit despite fitting per node")
+	}
+}
+
 func TestOverlayKeepsUnsetFields(t *testing.T) {
 	base := Request{WallTimeMinutes: 60, Allocation: "abc", Cpus: i32(8)}
 	got := base.Overlay(Request{WallTimeMinutes: 120, Gpus: i32(1)})
