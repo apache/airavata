@@ -190,8 +190,13 @@ export const api = {
   async download(path: string, fallbackName: string) {
     const res = await raw("GET", path);
     const disposition = res.headers.get("Content-Disposition") ?? "";
-    const match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition);
-    const name = match ? decodeURIComponent(match[1]) : fallbackName;
+    // Only filename*= is percent-encoded. A quoted filename= may hold ";" and
+    // backslash-escaped quotes.
+    const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+    const plain = /filename=(?:"((?:\\.|[^"\\])*)"|([^;]+))/i.exec(disposition);
+    const name = encoded
+      ? decodeURIComponent(encoded[1])
+      : (plain?.[1]?.replace(/\\(.)/g, "$1") ?? plain?.[2] ?? fallbackName);
     const url = URL.createObjectURL(await res.blob());
     const a = document.createElement("a");
     a.href = url;
