@@ -95,7 +95,9 @@ func NewExecutionEngine(dataStagingTasks *processrepo.DataStagingTaskRepository,
 	return &ExecutionEngine{
 		workflows: workflows.New(
 			data.New(processes, dataStagingTasks, dataProducts, scpStorages, airavataStorages, slurmClusterConfigs, sshContext, tracker),
-			batch.New(processes, jobSubmissionTasks, slurmClusterConfigs, batchDeployments, templates, batchStatus, sshContext, tracker),
+			batch.New(processes, jobSubmissionTasks, batchStatus,
+				batch.NewSlurmScheduler(slurmClusterConfigs, batchDeployments, templates, sshContext),
+				tracker),
 			monitoring.New(processes, jobMonitoringTasks, tracker),
 			dataStagingTasks, jobSubmissionTasks, jobMonitoringTasks, processStatus,
 			processWorkflows, processes, bus,
