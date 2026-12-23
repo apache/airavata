@@ -250,8 +250,8 @@ function TemplateEditor({
       <div className="form">
         {template && (
           <Alert kind="warn">
-            Saving replaces every input and output declaration, which gives them new ids. Existing processes keep
-            pointing at the old ones.
+            Saving replaces every input and output declaration. Existing processes lose the values of any you
+            remove or rename.
           </Alert>
         )}
         <div className="form-grid">

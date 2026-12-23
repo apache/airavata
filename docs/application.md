@@ -39,7 +39,7 @@ A template has a name, an optional description, and two lists of declarations:
 }
 ```
 
-Inputs and outputs belong to the template. They are created, replaced and deleted with it, and an update replaces the whole list, which gives every declaration a new `inputId`/`outputId`. A template that still has deployments cannot be deleted (`409 Conflict`).
+Inputs and outputs belong to the template. They are created, replaced and deleted with it, and an update replaces the whole list, which gives every added or renamed declaration a new `inputId`/`outputId`. A template that still has deployments cannot be deleted (`409 Conflict`).
 
 ### Input declarations
 

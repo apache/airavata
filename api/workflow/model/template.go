@@ -25,8 +25,8 @@
 // Within a workflow template, everything is keyed and constrained: a mapping names its
 // upstream step, workflow input or workflow output by id. The inputs and outputs of a
 // step's application template are named instead (StepInputName, StepOutputName). The
-// application repository replaces those rows wholesale on every edit, so their ids do
-// not survive one while their names do, and a foreign key to them would either block
+// application repository deletes those rows when an edit removes or renames them, and
+// a foreign key to them would either block
 // the edit (RESTRICT) or silently drop the mapping (CASCADE).
 package model
 

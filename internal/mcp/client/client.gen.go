@@ -1923,7 +1923,7 @@ type ClientInterface interface {
 	//
 	// Requires `ADMIN` or `SUPER_ADMIN` authority. Declarations are replaced
 	// wholesale: `inputId` and `outputId` in the body are ignored and child ids are
-	// regenerated rather than matched.
+	// matched by name.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -1934,7 +1934,7 @@ type ClientInterface interface {
 	//
 	// Requires `ADMIN` or `SUPER_ADMIN` authority. Declarations are replaced
 	// wholesale: `inputId` and `outputId` in the body are ignored and child ids are
-	// regenerated rather than matched.
+	// matched by name.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -3553,7 +3553,7 @@ func (c *Client) GetApplicationTemplate(ctx context.Context, templateId Template
 //
 // Requires `ADMIN` or `SUPER_ADMIN` authority. Declarations are replaced
 // wholesale: `inputId` and `outputId` in the body are ignored and child ids are
-// regenerated rather than matched.
+// matched by name.
 //
 // Takes any type of body and a specified content type.
 //
@@ -3574,7 +3574,7 @@ func (c *Client) UpdateApplicationTemplateWithBody(ctx context.Context, template
 //
 // Requires `ADMIN` or `SUPER_ADMIN` authority. Declarations are replaced
 // wholesale: `inputId` and `outputId` in the body are ignored and child ids are
-// regenerated rather than matched.
+// matched by name.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -12183,7 +12183,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// Requires `ADMIN` or `SUPER_ADMIN` authority. Declarations are replaced
 	// wholesale: `inputId` and `outputId` in the body are ignored and child ids are
-	// regenerated rather than matched.
+	// matched by name.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -12194,7 +12194,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// Requires `ADMIN` or `SUPER_ADMIN` authority. Declarations are replaced
 	// wholesale: `inputId` and `outputId` in the body are ignored and child ids are
-	// regenerated rather than matched.
+	// matched by name.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -25120,7 +25120,7 @@ func (c *ClientWithResponses) GetApplicationTemplateWithResponse(ctx context.Con
 //
 // Requires `ADMIN` or `SUPER_ADMIN` authority. Declarations are replaced
 // wholesale: `inputId` and `outputId` in the body are ignored and child ids are
-// regenerated rather than matched.
+// matched by name.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -25137,7 +25137,7 @@ func (c *ClientWithResponses) UpdateApplicationTemplateWithBodyWithResponse(ctx 
 //
 // Requires `ADMIN` or `SUPER_ADMIN` authority. Declarations are replaced
 // wholesale: `inputId` and `outputId` in the body are ignored and child ids are
-// regenerated rather than matched.
+// matched by name.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
