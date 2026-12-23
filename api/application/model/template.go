@@ -93,8 +93,6 @@ type Template struct {
 
 	Inputs  []TemplateInput  `gorm:"foreignKey:TemplateID;references:ID;constraint:OnDelete:CASCADE,OnUpdate:CASCADE" json:"inputs,omitempty"`
 	Outputs []TemplateOutput `gorm:"foreignKey:TemplateID;references:ID;constraint:OnDelete:CASCADE,OnUpdate:CASCADE" json:"outputs,omitempty"`
-
-	Version string `gorm:"column:version;type:varchar(255)" json:"version,omitempty"`
 }
 
 // TableName returns the table backing Template.
