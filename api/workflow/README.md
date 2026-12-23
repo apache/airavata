@@ -142,9 +142,9 @@ process), cancellation and monitoring unchanged. A step run maps one-to-one to i
 process (`process_id` is unique).
 
 **2. Application inputs and outputs are referenced by name. Everything inside a
-workflow is referenced by id.** The application repository deletes and recreates a
-template's inputs and outputs on every edit, so their ids change while their names stay
-the same. A foreign key to them would either block every edit of an application used in
+workflow is referenced by id.** The application repository deletes a template's inputs
+and outputs that an edit removes or renames. A foreign key to them would either block
+every such edit of an application used in
 a workflow (`RESTRICT`), or silently delete the workflow's mappings (`CASCADE`). Steps,
 workflow inputs and workflow outputs are owned by the workflow template and keyed with
 foreign keys, so the database checks those links.

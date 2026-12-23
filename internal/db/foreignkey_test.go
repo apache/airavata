@@ -84,8 +84,8 @@ func TestForeignKeyDirections(t *testing.T) {
 		{"job_monitoring_tasks", "process_id", "processes", "process_id"},
 		{"interactive_command_tasks", "process_id", "processes", "process_id"},
 		// Workflow mappings name the inputs and outputs of an application template by
-		// name, not by key, since the application repository replaces those rows on
-		// every edit; everything inside a workflow is keyed.
+		// name, not by key, since the application repository deletes those rows when
+		// an edit removes or renames them; everything inside a workflow is keyed.
 		{"workflow_templates", "user_id", "users", "user_id"},
 		{"workflow_template_inputs", "workflow_template_id", "workflow_templates", "workflow_template_id"},
 		{"workflow_template_outputs", "workflow_template_id", "workflow_templates", "workflow_template_id"},

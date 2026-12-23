@@ -29,7 +29,7 @@ import (
 // TemplateInputDTO is one declared input, used for both reads and writes.
 //
 // InputID is echoed back on reads but ignored on writes: an update replaces the
-// declaration set wholesale, so child ids are regenerated rather than matched.
+// declaration set wholesale, and child ids are matched by name.
 //
 // Java: org.apache.airavata.application.dto.template.ApplicationTemplateInputDto
 type TemplateInputDTO struct {

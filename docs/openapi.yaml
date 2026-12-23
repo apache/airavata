@@ -1508,7 +1508,7 @@ paths:
       description: |
         Requires `ADMIN` or `SUPER_ADMIN` authority. Declarations are replaced
         wholesale: `inputId` and `outputId` in the body are ignored and child ids are
-        regenerated rather than matched.
+        matched by name.
       operationId: updateApplicationTemplate
       requestBody:
         required: true

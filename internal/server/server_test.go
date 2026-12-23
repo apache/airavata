@@ -1747,6 +1747,20 @@ func TestProcessCarriesItsTemplateMappings(t *testing.T) {
 		t.Errorf("outputMappings = %v, want one", section["outputMappings"])
 	}
 
+	// Editing the template keeps them.
+	template := h.mustDo(http.MethodPut, "/api/v1/application-templates/"+deployment["templateId"].(string), tokenAdmin, map[string]any{
+		"templateName": "mappings",
+		"inputs":       []any{map[string]any{"inputName": "sequence", "inputType": "FILE", "displayName": "Relabelled"}},
+		"outputs":      []any{map[string]any{"outputName": "model", "outputType": "FILE"}},
+	}, http.StatusOK)
+	if got := template["inputs"].([]any)[0].(map[string]any)["displayName"]; got != "Relabelled" {
+		t.Errorf("displayName after template edit = %v, want Relabelled", got)
+	}
+	section = h.mustDo(http.MethodGet, "/api/v1/processes/"+processID, tokenAlice, nil, http.StatusOK)["batchProcess"].(map[string]any)
+	if len(section["inputMappings"].([]any)) != 1 || len(section["outputMappings"].([]any)) != 1 {
+		t.Errorf("mappings after template edit = %v, %v, want one each", section["inputMappings"], section["outputMappings"])
+	}
+
 	// An update replaces the set rather than merging into it, so dropping a mapping
 	// from the body drops it from the process.
 	updated := h.mustDo(http.MethodPut, "/api/v1/processes/"+processID, tokenAdmin, map[string]any{
