@@ -52,6 +52,30 @@ func isolate(t *testing.T) {
 	}
 }
 
+// FetchSystemConfigs caches the first load, so later environment changes cannot
+// replace the configuration the server started with.
+func TestFetchSystemConfigsLoadsOnce(t *testing.T) {
+	isolate(t)
+	t.Setenv("SERVER_PORT", "8080")
+
+	first, err := FetchSystemConfigs()
+	if err != nil {
+		t.Fatalf("FetchSystemConfigs: %v", err)
+	}
+	if first.HTTPAddr != ":8080" {
+		t.Errorf("HTTPAddr = %q, want :8080", first.HTTPAddr)
+	}
+
+	t.Setenv("SERVER_PORT", "9999")
+	second, err := FetchSystemConfigs()
+	if err != nil {
+		t.Fatalf("FetchSystemConfigs: %v", err)
+	}
+	if second.HTTPAddr != ":8080" {
+		t.Errorf("HTTPAddr after environment change = %q, want cached :8080", second.HTTPAddr)
+	}
+}
+
 func TestDefaults(t *testing.T) {
 	isolate(t)
 
