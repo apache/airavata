@@ -223,6 +223,33 @@ func (t virtualTree) requireNotDescendant(ctx context.Context, movingID string, 
 	return nil
 }
 
+// requireSameOwner refuses a move that would place a directory in another owner's
+// dataset. Ownership is inherited from any ancestor, so otherwise a grantee with
+// WRITE could move a shared directory under their own root and become its owner for
+// control checks. Creation already keeps a dataset to one owner by inheriting the
+// parent's.
+func (t virtualTree) requireSameOwner(ctx context.Context, moving, destination *model.VirtualDataDirectory) error {
+	lineage, err := t.lineageOf(ctx, destination)
+	if err != nil {
+		return err
+	}
+	for i := range lineage {
+		if directoryOwner(&lineage[i]) != directoryOwner(moving) {
+			return httpx.Conflict(
+				"Virtual data directory %s cannot be moved into another owner's dataset", moving.ID)
+		}
+	}
+	return nil
+}
+
+// directoryOwner returns d's owner id, or the empty string when it has no owner.
+func directoryOwner(d *model.VirtualDataDirectory) string {
+	if d.OwnerID == nil {
+		return ""
+	}
+	return *d.OwnerID
+}
+
 // requireNameFree refuses a name already taken by a sibling, of either kind: one
 // directory listing holds both, so a file and a directory cannot share a name there.
 //

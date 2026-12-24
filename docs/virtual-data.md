@@ -101,7 +101,7 @@ GET /api/v1/virtual-data-files/{id}                              # one file
 `PUT` replaces a node, and the same call renames it, moves it (by changing `parentDirectoryId`) or points it at a different product.
 
 - An update replaces the whole node. To rename a nested directory, send its `parentDirectoryId` back too. Leaving it out moves the directory out to become a root.
-- A move needs `WRITE` on both the old and the new parent. A directory cannot be moved into its own subtree.
+- A move needs `WRITE` on both the old and the new parent. A directory cannot be moved into its own subtree, or into a dataset owned by someone else: every directory in a dataset belongs to its root's owner.
 - A container that still has entries cannot be turned into a product-backed directory (`409 Conflict`).
 
 ### Deleting

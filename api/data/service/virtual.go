@@ -284,6 +284,9 @@ func (s *VirtualDataDirectoryService) Update(ctx context.Context, id string, req
 			if err := tree.requireNotDescendant(ctx, dir.ID, parent); err != nil {
 				return err
 			}
+			if err := tree.requireSameOwner(ctx, dir, parent); err != nil {
+				return err
+			}
 		}
 		if err := tree.requireNameFree(ctx, req.ParentDirectoryID, ownerID, req.Name(), dir.ID); err != nil {
 			return err

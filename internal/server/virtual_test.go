@@ -327,6 +327,44 @@ func TestVirtualDatasetDeleteCascadesButKeepsProducts(t *testing.T) {
 	h.mustDo(http.MethodGet, "/api/v1/data-products/"+productID, tokenAlice, nil, http.StatusOK)
 }
 
+// Moving a directory into another owner's dataset is refused: ownership is inherited
+// from ancestors, so otherwise a WRITE grantee could move a shared directory under
+// their own root and gain control of it. Moves within the shared dataset still work.
+func TestVirtualDatasetRefusesMoveIntoAnotherOwnersDataset(t *testing.T) {
+	h := newHarness(t)
+
+	aliceRoot := h.seedDataset("alice-ds", tokenAlice)
+	bobRoot := h.seedDataset("bob-ds", tokenBob)
+	h.mustDo(http.MethodPost, "/api/v1/virtual-data-directories/"+aliceRoot+"/shares", tokenAlice,
+		map[string]any{"principalType": "USER", "principalId": "bob", "permission": "WRITE"}, http.StatusCreated)
+
+	// Bob cannot move Alice's root into his own dataset.
+	h.mustDo(http.MethodPut, "/api/v1/virtual-data-directories/"+aliceRoot, tokenBob, map[string]any{
+		"directoryName": "alice-ds", "parentDirectoryId": bobRoot,
+	}, http.StatusConflict)
+	// Nor move a directory he added inside Alice's dataset into his own.
+	sub := h.mustDo(http.MethodPost, "/api/v1/virtual-data-directories", tokenBob, map[string]any{
+		"directoryName": "shared-work", "parentDirectoryId": aliceRoot,
+	}, http.StatusCreated)
+	subID := sub["virtualDataDirectoryId"].(string)
+	h.mustDo(http.MethodPut, "/api/v1/virtual-data-directories/"+subID, tokenBob, map[string]any{
+		"directoryName": "shared-work", "parentDirectoryId": bobRoot,
+	}, http.StatusConflict)
+
+	// Within Alice's dataset Bob's WRITE still lets him move directories around.
+	other := h.mustDo(http.MethodPost, "/api/v1/virtual-data-directories", tokenBob, map[string]any{
+		"directoryName": "other-work", "parentDirectoryId": aliceRoot,
+	}, http.StatusCreated)
+	otherID := other["virtualDataDirectoryId"].(string)
+	h.mustDo(http.MethodPut, "/api/v1/virtual-data-directories/"+subID, tokenBob, map[string]any{
+		"directoryName": "moved-work", "parentDirectoryId": otherID,
+	}, http.StatusOK)
+
+	// Alice's dataset remains hers: Bob still cannot delete its root.
+	h.mustDo(http.MethodDelete, "/api/v1/virtual-data-directories/"+aliceRoot, tokenBob, nil, http.StatusForbidden)
+	h.mustDo(http.MethodGet, "/api/v1/virtual-data-directories/"+aliceRoot, tokenAlice, nil, http.StatusOK)
+}
+
 // A node name is one path segment, so a separator in it would let a tree describe a
 // location it does not have.
 func TestVirtualDatasetValidation(t *testing.T) {
