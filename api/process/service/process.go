@@ -25,6 +25,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"gorm.io/gorm"
@@ -82,6 +83,7 @@ type ProcessService struct {
 	db          *gorm.DB
 	processes   *repository.ProcessRepository
 	deployments *applicationrepo.BatchDeploymentRepository
+	templates   *applicationrepo.TemplateRepository
 	configs     *computesvc.ConfigAccess
 	users       *iamrepo.UserRepository
 	statuses    *StatusService
@@ -92,6 +94,7 @@ func NewProcessService(
 	db *gorm.DB,
 	processes *repository.ProcessRepository,
 	deployments *applicationrepo.BatchDeploymentRepository,
+	templates *applicationrepo.TemplateRepository,
 	configs *computesvc.ConfigAccess,
 	users *iamrepo.UserRepository,
 	statuses *StatusService,
@@ -100,6 +103,7 @@ func NewProcessService(
 		db:          db,
 		processes:   processes,
 		deployments: deployments,
+		templates:   templates,
 		configs:     configs,
 		users:       users,
 		statuses:    statuses,
@@ -293,6 +297,9 @@ func (s *ProcessService) saveBatchProcess(
 	if err != nil {
 		return nil, notFoundAs(err, "Deployment not found: %s", req.DeploymentID)
 	}
+	if err := s.checkMappings(ctx, tx, deployment, req); err != nil {
+		return nil, err
+	}
 	clusterConfig, err := s.resolveClusterConfig(ctx, tx, req)
 	if err != nil {
 		return nil, err
@@ -349,6 +356,54 @@ func (s *ProcessService) resolveClusterConfig(
 		return nil, httpx.BadRequest("Slurm cluster config id cannot be blank")
 	}
 	return s.configs.WithTx(tx).RequireUsable(ctx, *req.SlurmClusterConfigID)
+}
+
+// checkMappings checks each mapping names an input or output of the deployment's
+// template. Without it an unknown id fails on the foreign key as a 500 and an id from
+// another template is stored.
+//
+// Required inputs are not checked here: a workflow step's process leaves the inputs an
+// upstream step feeds empty, and the engine fills them before launch.
+func (s *ProcessService) checkMappings(
+	ctx context.Context,
+	tx *gorm.DB,
+	deployment *applicationmodel.BatchDeployment,
+	req *dto.BatchProcessRequest,
+) error {
+	if deployment.TemplateID == nil {
+		return nil
+	}
+	template, err := s.templates.WithTx(tx).FindByID(ctx, *deployment.TemplateID)
+	if err != nil {
+		return notFoundAs(err, "Template not found: %s", *deployment.TemplateID)
+	}
+
+	declaredInputs := make(map[string]bool, len(template.Inputs))
+	for _, in := range template.Inputs {
+		declaredInputs[in.ID] = true
+	}
+	declaredOutputs := make(map[string]bool, len(template.Outputs))
+	for _, out := range template.Outputs {
+		declaredOutputs[out.ID] = true
+	}
+
+	var c httpx.Constraints
+	for i, m := range req.InputMappings {
+		if !declaredInputs[m.TemplateInputID] {
+			c.Add(fmt.Sprintf("batchProcess.inputMappings[%d].templateInputId", i),
+				"The deployment's template has no input with id "+m.TemplateInputID)
+		}
+	}
+	for i, m := range req.OutputMappings {
+		if !declaredOutputs[m.TemplateOutputID] {
+			c.Add(fmt.Sprintf("batchProcess.outputMappings[%d].templateOutputId", i),
+				"The deployment's template has no output with id "+m.TemplateOutputID)
+		}
+	}
+	if len(c.Fields()) > 0 {
+		return httpx.Invalid(c.Fields())
+	}
+	return nil
 }
 
 // saveMappings replaces a batch process's template input and output mapping sets.

@@ -1631,6 +1631,65 @@ func (h *harness) seedDeploymentWithIO(name string) (deployment map[string]any, 
 	return deployment, configID, inputs[0].(map[string]any)["inputId"].(string), outputs[0].(map[string]any)["outputId"].(string)
 }
 
+// A process's mappings must name inputs and outputs of its deployment's template.
+// Otherwise an unknown id fails on the foreign key and an id from another template is
+// stored against the wrong declaration.
+func TestProcessMappingsMustMatchTheDeploymentTemplate(t *testing.T) {
+	h := newHarness(t)
+	deployment, configID, inputID, outputID := h.seedDeploymentWithIO("matching")
+	_, _, otherInputID, otherOutputID := h.seedDeploymentWithIO("other")
+
+	input := map[string]any{"templateInputId": inputID, "value": `{"value": "/scratch/in.fasta"}`}
+	output := map[string]any{"templateOutputId": outputID, "value": `{"value": "/scratch/out.pdb"}`}
+	body := func(inputs, outputs []any) map[string]any {
+		return map[string]any{
+			"processType": "BATCH_JOB",
+			"batchProcess": map[string]any{
+				"deploymentId":         deployment["deploymentId"],
+				"slurmClusterConfigId": configID,
+				"batchJobConfig":       map[string]any{"wallTimeMinutes": 10, "allocation": "A"},
+				"inputMappings":        inputs,
+				"outputMappings":       outputs,
+			},
+		}
+	}
+
+	cases := []struct {
+		name    string
+		inputs  []any
+		outputs []any
+		field   string
+	}{
+		{"unknown input id", []any{input, map[string]any{"templateInputId": "no-such-input"}}, nil,
+			"batchProcess.inputMappings[1].templateInputId"},
+		{"input of another template", []any{map[string]any{"templateInputId": otherInputID}}, nil,
+			"batchProcess.inputMappings[0].templateInputId"},
+		{"unknown output id", nil, []any{output, map[string]any{"templateOutputId": "no-such-output"}},
+			"batchProcess.outputMappings[1].templateOutputId"},
+		{"output of another template", nil, []any{map[string]any{"templateOutputId": otherOutputID}},
+			"batchProcess.outputMappings[0].templateOutputId"},
+	}
+	for _, tc := range cases {
+		rec := h.do(http.MethodPost, "/api/v1/processes", tokenAlice, body(tc.inputs, tc.outputs))
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400: %s", tc.name, rec.Code, rec.Body.String())
+			continue
+		}
+		if field := firstFieldError(t, rec); field != tc.field {
+			t.Errorf("%s: field = %q, want %q", tc.name, field, tc.field)
+		}
+	}
+
+	// An update replaces the mappings, so it is held to the same rule.
+	created := h.mustDo(http.MethodPost, "/api/v1/processes", tokenAlice,
+		body([]any{input}, []any{output}), http.StatusCreated)
+	rec := h.do(http.MethodPut, "/api/v1/processes/"+created["processId"].(string), tokenAdmin,
+		body([]any{map[string]any{"templateInputId": otherInputID}}, nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("update with another template's input: status = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+}
+
 // A batch job is not a resource of its own: it is configured as a section of the
 // process body, so which sections a body may carry follows from its process type.
 func TestProcessRejectsSectionsThatDoNotMatchItsType(t *testing.T) {
