@@ -111,6 +111,8 @@ type DataProductService struct {
 	storages         *repository.SCPDataStorageRepository
 	airavataStorages *repository.AiravataDataStorageRepository
 	users            *iamrepo.UserRepository
+	virtualDirs      *repository.VirtualDataDirectoryRepository
+	virtualFiles     *repository.VirtualDataFileRepository
 }
 
 // NewDataProductService returns a data product service.
@@ -122,6 +124,8 @@ func NewDataProductService(
 	airavataStorages *repository.AiravataDataStorageRepository,
 	users *iamrepo.UserRepository,
 	members *iamrepo.GroupMemberRepository,
+	virtualDirs *repository.VirtualDataDirectoryRepository,
+	virtualFiles *repository.VirtualDataFileRepository,
 ) *DataProductService {
 	return &DataProductService{
 		productAccess: productAccess{
@@ -133,6 +137,8 @@ func NewDataProductService(
 		storages:         storages,
 		airavataStorages: airavataStorages,
 		users:            users,
+		virtualDirs:      virtualDirs,
+		virtualFiles:     virtualFiles,
 	}
 }
 
@@ -299,6 +305,18 @@ func (s *DataProductService) Delete(ctx context.Context, id string) error {
 	}
 
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		dirs, err := s.virtualDirs.WithTx(tx).CountByDataProductID(ctx, product.ID)
+		if err != nil {
+			return err
+		}
+		files, err := s.virtualFiles.WithTx(tx).CountByDataProductID(ctx, product.ID)
+		if err != nil {
+			return err
+		}
+		if dirs+files > 0 {
+			return httpx.Conflict(
+				"Data product %s is still used by a virtual dataset; remove its entries first", product.ID)
+		}
 		if err := s.sharing.WithTx(tx).DeleteByResources(ctx, sharingmodel.ResourceTypeDataProduct, []string{product.ID}); err != nil {
 			return err
 		}
