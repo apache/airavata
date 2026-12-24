@@ -297,6 +297,12 @@ func (s *ProcessService) saveBatchProcess(
 	if err != nil {
 		return nil, err
 	}
+	// The job is submitted on the config's cluster but scripted from the deployment, so
+	// the two must name the same cluster.
+	if deployment.ClusterID != nil && *deployment.ClusterID != clusterConfig.SlurmClusterID {
+		return nil, httpx.BadRequest("Slurm cluster config %s is on Slurm cluster %s, but deployment %s is on Slurm cluster %s",
+			clusterConfig.ID, clusterConfig.SlurmClusterID, deployment.ID, *deployment.ClusterID)
+	}
 	// A disabled config takes no new processes. An edit that keeps the config a
 	// process already has is not a new one, so it is let through.
 	if existing == nil || existing.SlurmClusterConfigID != clusterConfig.ID {
