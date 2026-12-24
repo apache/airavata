@@ -327,6 +327,45 @@ func TestVirtualDatasetDeleteCascadesButKeepsProducts(t *testing.T) {
 	h.mustDo(http.MethodGet, "/api/v1/data-products/"+productID, tokenAlice, nil, http.StatusOK)
 }
 
+// A product that a virtual dataset still cites cannot be deleted. It is refused as
+// a conflict before the delete reaches the database, and removing the entries frees
+// the product again.
+func TestVirtualDatasetProductInUseCannotBeDeleted(t *testing.T) {
+	h := newHarness(t)
+
+	_, fileProduct := h.seedProduct("in-use-file", tokenAlice)
+	dirProduct := h.seedDirectoryProduct("in-use-dir", tokenAlice)
+	root := h.seedDataset("experiment", tokenAlice)
+
+	file := h.mustDo(http.MethodPost, "/api/v1/virtual-data-files", tokenAlice, map[string]any{
+		"fileName": "energy.log", "parentDirectoryId": root, "dataProductId": fileProduct,
+	}, http.StatusCreated)
+	fileID := file["virtualDataFileId"].(string)
+	grafted := h.mustDo(http.MethodPost, "/api/v1/virtual-data-directories", tokenAlice, map[string]any{
+		"directoryName": "staged", "parentDirectoryId": root, "dataProductId": dirProduct,
+	}, http.StatusCreated)
+	graftedID := grafted["virtualDataDirectoryId"].(string)
+
+	for _, productID := range []string{fileProduct, dirProduct} {
+		rec := h.do(http.MethodDelete, "/api/v1/data-products/"+productID, tokenAlice, nil)
+		if rec.Code != http.StatusConflict {
+			t.Errorf("delete product still in a virtual dataset: status = %d, want 409\nbody: %s", rec.Code, rec.Body.String())
+		}
+	}
+
+	// The refused delete leaves the products and the entries citing them intact.
+	h.mustDo(http.MethodGet, "/api/v1/data-products/"+fileProduct, tokenAlice, nil, http.StatusOK)
+	h.mustDo(http.MethodGet, "/api/v1/data-products/"+dirProduct, tokenAlice, nil, http.StatusOK)
+	h.mustDo(http.MethodGet, "/api/v1/virtual-data-files/"+fileID, tokenAlice, nil, http.StatusOK)
+	h.mustDo(http.MethodGet, "/api/v1/virtual-data-directories/"+graftedID, tokenAlice, nil, http.StatusOK)
+
+	// Removing the entries releases the products for deletion.
+	h.mustDo(http.MethodDelete, "/api/v1/virtual-data-files/"+fileID, tokenAlice, nil, http.StatusNoContent)
+	h.mustDo(http.MethodDelete, "/api/v1/virtual-data-directories/"+graftedID, tokenAlice, nil, http.StatusNoContent)
+	h.mustDo(http.MethodDelete, "/api/v1/data-products/"+fileProduct, tokenAlice, nil, http.StatusNoContent)
+	h.mustDo(http.MethodDelete, "/api/v1/data-products/"+dirProduct, tokenAlice, nil, http.StatusNoContent)
+}
+
 // A node name is one path segment, so a separator in it would let a tree describe a
 // location it does not have.
 func TestVirtualDatasetValidation(t *testing.T) {

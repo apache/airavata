@@ -266,7 +266,7 @@ func NewServices(cfg config.Config, db *gorm.DB, repos *Repositories, workflowBa
 	scpDataStorageSvc := datasvc.NewSCPDataStorageService(db, storages, shares, keyAccess, products, users, groupMembers)
 	airavataDataStorageSvc := datasvc.NewAiravataDataStorageService(db, repos.AiravataDataStorages, users, cfg.AiravataDataStoragePath)
 	scpDataStorageSharingSvc := datasvc.NewSCPDataStorageSharingService(db, storages, shares, groups, users, groupMembers)
-	dataProductSvc := datasvc.NewDataProductService(db, products, shares, storages, repos.AiravataDataStorages, users, groupMembers)
+	dataProductSvc := datasvc.NewDataProductService(db, products, shares, storages, repos.AiravataDataStorages, users, groupMembers, virtualDirs, virtualFiles)
 	dataProductSharingSvc := datasvc.NewDataProductSharingService(db, products, shares, groups, users, groupMembers)
 
 	sshContext := ssh.NewGlobalSSHContext()
