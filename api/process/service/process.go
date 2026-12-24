@@ -82,6 +82,7 @@ type ProcessService struct {
 	db          *gorm.DB
 	processes   *repository.ProcessRepository
 	deployments *applicationrepo.BatchDeploymentRepository
+	templates   *applicationrepo.TemplateRepository
 	configs     *computesvc.ConfigAccess
 	users       *iamrepo.UserRepository
 	statuses    *StatusService
@@ -92,6 +93,7 @@ func NewProcessService(
 	db *gorm.DB,
 	processes *repository.ProcessRepository,
 	deployments *applicationrepo.BatchDeploymentRepository,
+	templates *applicationrepo.TemplateRepository,
 	configs *computesvc.ConfigAccess,
 	users *iamrepo.UserRepository,
 	statuses *StatusService,
@@ -100,6 +102,7 @@ func NewProcessService(
 		db:          db,
 		processes:   processes,
 		deployments: deployments,
+		templates:   templates,
 		configs:     configs,
 		users:       users,
 		statuses:    statuses,
