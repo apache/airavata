@@ -88,7 +88,6 @@
                 <include>org.apache.airavata:airavata-commons:jar</include>
                 <include>org.apache.airavata:airavata-data-models:jar</include>
                 <include>commons-cli:commons-cli</include>
-                <include>commons-pool:commons-pool</include>
                 <include>org.apache.thrift:libthrift:jar</include>
 
                 <!-- kafka specific jars -->
@@ -96,26 +95,15 @@
                 <include>at.yawk.lz4:lz4-java:jar</include>
                 <include>org.xerial.snappy:snappy-java:jar</include>
 
-                <!-- curator and zookeeper jars -->
-                <include>org.apache.curator:curator-framework:jar</include>
-                <include>org.apache.curator:curator-client:jar</include>
-                <include>com.google.guava:guava:jar</include>
-                <include>org.apache.zookeeper:zookeeper:jar</include>
-                <include>jline:jline:jar</include>
-                <include>org.jboss.netty:netty:jar</include>
-
                 <include>com.google.code.gson:gson:jar</include>
 
                 <!-- logging jars -->
                 <include>org.slf4j:slf4j-api:jar</include>
-                <include>org.slf4j:log4j-over-slf4j:jar</include>
                 <include>org.apache.logging.log4j:log4j-api</include>
                 <include>org.apache.logging.log4j:log4j-core</include>
                 <include>org.apache.logging.log4j:log4j-slf4j2-impl</include>
-                <include>org.apache.logging.log4j:log4j-1.2-api</include>
 
                 <include>org.apache.commons:commons-pool2:jar</include>
-                <include>org.json:json:jar</include>
 
                 <include>org.apache.airavata:platform-monitoring:jar</include>
                 <include>io.prometheus:simpleclient:jar</include>

@@ -7,10 +7,6 @@ import org.apache.airavata.model.job.JobModel;
 import org.apache.airavata.monitor.kafka.MessageProducer;
 import org.apache.airavata.registry.api.RegistryService;
 import org.apache.commons.pool2.impl.GenericObjectPoolConfig;
-import org.apache.curator.RetryPolicy;
-import org.apache.curator.framework.CuratorFramework;
-import org.apache.curator.framework.CuratorFrameworkFactory;
-import org.apache.curator.retry.ExponentialBackoffRetry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -22,13 +18,9 @@ public class AbstractMonitor {
     private static final Logger log = LoggerFactory.getLogger(AbstractMonitor.class);
 
     private MessageProducer messageProducer;
-    private CuratorFramework curatorClient;
     private ThriftClientPool<RegistryService.Client> registryClientPool;
 
     public AbstractMonitor() throws ApplicationSettingsException {
-        RetryPolicy retryPolicy = new ExponentialBackoffRetry(1000, 3);
-        this.curatorClient = CuratorFrameworkFactory.newClient(ServerSettings.getZookeeperConnection(), retryPolicy);
-        this.curatorClient.start();
         this.initRegistryClientPool();
         messageProducer = new MessageProducer();
     }

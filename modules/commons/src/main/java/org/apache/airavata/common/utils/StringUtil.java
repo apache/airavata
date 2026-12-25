@@ -391,7 +391,7 @@ public class StringUtil {
 	            }else{
 	            	opt=arg.substring(0, pos);
 	            }
-                options.addOption(opt, hasArgs, "");
+                options.addOption(opt, opt, hasArgs, "");
             }
             i++;
         }

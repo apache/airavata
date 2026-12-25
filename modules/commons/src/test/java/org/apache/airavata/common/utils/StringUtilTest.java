@@ -17,27 +17,19 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.airavata.security.configurations;
+package org.apache.airavata.common.utils;
 
-import org.apache.airavata.security.UserStore;
-import org.w3c.dom.Node;
+import org.junit.Assert;
+import org.junit.Test;
 
-/**
- * Test user store class.
- */
-public class TestUserStore implements UserStore {
-    @Override
-    public boolean authenticate(String userName, Object credentials) {
-        return false;  //To change body of implemented methods use File | Settings | File Templates.
-    }
+public class StringUtilTest {
 
-    @Override
-    public boolean authenticate(Object credentials) {
-        return false;  //To change body of implemented methods use File | Settings | File Templates.
-    }
-
-    @Override
-    public void configure(Node node) throws RuntimeException {
-        //To change body of implemented methods use File | Settings | File Templates.
+    @Test
+    public void readsServerStartOptions() throws Exception {
+        StringUtil.CommandLineParameters parsed =
+                StringUtil.getCommandLineParser(new String[]{"--servers=api-orch", "--api.server.port=8930", "stop"});
+        Assert.assertEquals("api-orch", parsed.getParameters().get("servers"));
+        Assert.assertEquals("8930", parsed.getParameters().get("api.server.port"));
+        Assert.assertEquals("stop", parsed.getArguments().get(0));
     }
 }

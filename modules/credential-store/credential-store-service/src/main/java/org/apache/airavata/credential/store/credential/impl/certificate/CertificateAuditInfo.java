@@ -22,13 +22,11 @@ package org.apache.airavata.credential.store.credential.impl.certificate;
 import org.apache.airavata.credential.store.credential.AuditInfo;
 import org.apache.airavata.credential.store.credential.CommunityUser;
 
-import javax.xml.bind.annotation.XmlRootElement;
 import java.util.Date;
 
 /**
  * Audit information related to community credential.
  */
-@XmlRootElement
 public class CertificateAuditInfo implements AuditInfo {
 
     private static final long serialVersionUID = 13213123L;

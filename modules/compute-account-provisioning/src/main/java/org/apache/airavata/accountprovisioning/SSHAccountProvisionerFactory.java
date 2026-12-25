@@ -26,12 +26,15 @@ import java.util.ServiceLoader;
 
 public class SSHAccountProvisionerFactory {
 
-    private static ServiceLoader<SSHAccountProvisionerProvider> sshAccountProvisionerProviders = ServiceLoader.load(SSHAccountProvisionerProvider.class);
+    // read once at class load: a ServiceLoader is not safe for the API's parallel requests
+    private static final List<SSHAccountProvisionerProvider> sshAccountProvisionerProviders = new ArrayList<>();
+
+    static {
+        ServiceLoader.load(SSHAccountProvisionerProvider.class).forEach(sshAccountProvisionerProviders::add);
+    }
 
     public static List<SSHAccountProvisionerProvider> getSSHAccountProvisionerProviders() {
-        List<SSHAccountProvisionerProvider> providers = new ArrayList<>();
-        sshAccountProvisionerProviders.forEach(providers::add);
-        return providers;
+        return new ArrayList<>(sshAccountProvisionerProviders);
     }
 
     public static List<ConfigParam> getSSHAccountProvisionerConfigParams(String provisionerName) {

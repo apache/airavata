@@ -20,15 +20,16 @@
 package org.apache.airavata.helix.impl.task.parsing;
 
 import com.github.dockerjava.api.DockerClient;
+import com.github.dockerjava.api.async.ResultCallback;
 import com.github.dockerjava.api.command.CreateContainerResponse;
 import com.github.dockerjava.api.command.LogContainerCmd;
+import com.github.dockerjava.api.command.PullImageResultCallback;
+import com.github.dockerjava.api.command.WaitContainerResultCallback;
 import com.github.dockerjava.api.model.Bind;
 import com.github.dockerjava.api.model.Frame;
 import com.github.dockerjava.core.DefaultDockerClientConfig;
-import com.github.dockerjava.core.DockerClientBuilder;
-import com.github.dockerjava.core.command.LogContainerResultCallback;
-import com.github.dockerjava.core.command.PullImageResultCallback;
-import com.github.dockerjava.core.command.WaitContainerResultCallback;
+import com.github.dockerjava.core.DockerClientImpl;
+import com.github.dockerjava.httpclient5.ApacheDockerHttpClient;
 import org.apache.airavata.agents.api.AgentException;
 import org.apache.airavata.agents.api.StorageResourceAdaptor;
 import org.apache.airavata.common.exception.ApplicationSettingsException;
@@ -231,15 +232,15 @@ public class DataParsingTask extends AbstractTask {
 
     }
 
-    private void runContainer(Parser parser, String containerId, String localInputDir, String localOutputDir, Map<String, String> properties) throws ApplicationSettingsException {
-        DefaultDockerClientConfig.Builder config = DefaultDockerClientConfig.createDefaultConfigBuilder();
-
-        DockerClient dockerClient = DockerClientBuilder.getInstance(config).build();
+    private void runContainer(Parser parser, String containerId, String localInputDir, String localOutputDir, Map<String, String> properties) throws ApplicationSettingsException, InterruptedException {
+        DefaultDockerClientConfig config = DefaultDockerClientConfig.createDefaultConfigBuilder().build();
+        DockerClient dockerClient = DockerClientImpl.getInstance(config,
+                new ApacheDockerHttpClient.Builder().dockerHost(config.getDockerHost()).sslConfig(config.getSSLConfig()).build());
 
         logger.info("Pulling image " + parser.getImageName());
         dockerClient.pullImageCmd(parser.getImageName().split(":")[0])
                 .withTag(parser.getImageName().split(":")[1])
-                .exec(new PullImageResultCallback()).awaitSuccess();
+                .exec(new PullImageResultCallback()).awaitCompletion();
 
         logger.info("Successfully pulled image " + parser.getImageName());
 
@@ -272,7 +273,7 @@ public class DataParsingTask extends AbstractTask {
 
 
             try {
-                logContainerCmd.exec(new LogContainerResultCallback() {
+                logContainerCmd.exec(new ResultCallback.Adapter<Frame>() {
                     @Override
                     public void onNext(Frame item) {
                         dockerLogs.append(item.toString());

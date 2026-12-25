@@ -34,7 +34,16 @@
         <dependency>
             <groupId>com.hierynomus</groupId>
             <artifactId>sshj</artifactId>
-            <version>0.39.0</version>
+            <version>0.50.0</version>
+        </dependency>
+        <!-- Optional in sshj, needed to read the gateways' PEM keys -->
+        <dependency>
+            <groupId>org.bouncycastle</groupId>
+            <artifactId>bcprov-jdk18on</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.bouncycastle</groupId>
+            <artifactId>bcpkix-jdk18on</artifactId>
         </dependency>
         <dependency>
             <groupId>org.apache.airavata</groupId>
@@ -42,7 +51,7 @@
             <version>${project.version}</version>
             <exclusions>
                 <exclusion>
-                    <groupId>com.jcraft</groupId>
+                    <groupId>com.github.mwiede</groupId>
                     <artifactId>jsch</artifactId>
                 </exclusion>
             </exclusions>

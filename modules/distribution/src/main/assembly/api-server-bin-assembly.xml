@@ -111,7 +111,6 @@
                 <include>*.sh</include>
                 <include>*.bat</include>
                 <include>logo.txt</include>
-                <include>startNetworkServer</include>
             </includes>
         </fileSet>
         <fileSet>
@@ -153,22 +152,21 @@
         <dependencySet>
             <useProjectArtifact>false</useProjectArtifact>
             <outputDirectory>lib</outputDirectory>
-            <outputFileNameMapping>${artifact.artifactId}.${artifact.extension}</outputFileNameMapping>
-            <includes>
-                <include>org.apache.derby:derby:jar</include>
-                <include>org.apache.derby:derbytools:jar</include>
-                <include>org.apache.derby:derbynet:jar</include>
-                <include>org.apache.derby:derbyclient:jar</include>
-            </includes>
-        </dependencySet>
-        <dependencySet>
-            <useProjectArtifact>false</useProjectArtifact>
-            <outputDirectory>lib</outputDirectory>
             <includes>
                 <include>*:*:jar</include>
             </includes>
             <excludes>
-                <exclude>mysql:mysql-connector-java</exclude>
+                <exclude>org.apache.derby:*</exclude>
+                <!-- classes also in helix-core, commons-math3, jcl-over-slf4j and geronimo-jta -->
+                <exclude>org.apache.helix:helix-common</exclude>
+                <exclude>org.apache.helix:zookeeper-api</exclude>
+                <exclude>org.apache.helix:metrics-common</exclude>
+                <exclude>org.apache.helix:metadata-store-directory-common</exclude>
+                <exclude>org.apache.commons:commons-math</exclude>
+                <exclude>commons-logging:commons-logging</exclude>
+                <exclude>jakarta.transaction:jakarta.transaction-api</exclude>
+                <exclude>junit:junit</exclude>
+                <exclude>org.hamcrest:*</exclude>
             </excludes>
         </dependencySet>
 
