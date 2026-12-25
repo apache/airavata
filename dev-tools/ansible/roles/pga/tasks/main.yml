@@ -17,13 +17,17 @@
 # specific language governing permissions and limitations
 # under the License.
 #
-
 ---
+- name: Check that the host runs Ubuntu 24.04
+  assert:
+    that: ansible_distribution == "Ubuntu" and ansible_distribution_version == "24.04"
+    fail_msg: The portal needs PHP 8.3, which this role installs only on Ubuntu 24.04
+
+- import_tasks: install_php.yml
+
 - name: Create root directory
   file: path="{{ doc_root_dir }}" state=directory owner="{{user}}" group="{{group}}"
   become: yes
-
-- include_tasks: install_deps_{{ ansible_distribution }}_{{ ansible_distribution_major_version }}.yml
 
 - name: Git clone php gateway
   git:
@@ -35,120 +39,61 @@
   become: yes
   become_user: "{{user}}"
 
-- name: Create user data dir {{ real_user_data_dir }}
-  file: path="{{ real_user_data_dir }}" state=directory owner="{{user}}" group="{{group}}" mode=0777
-  become: yes
-
-- name: Symlink user data dir {{ user_data_dir }} to {{ real_user_data_dir }}
-  file: src="{{ real_user_data_dir }}" dest="{{ user_data_dir }}" state=link owner="{{user}}" group="{{group}}"
-  become: yes
-  when: user_data_dir != real_user_data_dir
-
-- name: Create experiment data dir {{ experiment_data_dir }}
-  file: path="{{ experiment_data_dir }}" state=directory owner="{{user}}" group="{{group}}" mode=0777 recurse=yes follow=yes
-  become: yes
-
-# SELinux configuration
-- name: set selinux to enforcing
-  selinux: state=enforcing policy=targeted
-  become: yes
-  when: ansible_os_family == "RedHat"
-
-- name: set selinux context to allow read on public directory
-  sefcontext:
-    target: "{{ doc_root_dir }}/public(/.*)?"
-    setype: httpd_sys_content_t
-    state: present
-  become: yes
-  notify:
-    - restart httpd
-  when: ansible_os_family == "RedHat"
-
-- name: set selinux context to allow read/write on storage directory
-  sefcontext:
-    target: "{{ doc_root_dir }}/app/storage(/.*)?"
-    setype: httpd_sys_rw_content_t
-    state: present
-  become: yes
-  notify:
-    - restart httpd
-  when: ansible_os_family == "RedHat"
-
-- name: set selinux context to allow read/write on the user data directory
-  sefcontext:
-    # For SELinux file contexts, the real path without symbolic links must be used
-    target: "{{ real_user_data_dir }}(/.*)?"
-    setype: httpd_sys_rw_content_t
-    state: present
-  become: yes
-  notify:
-    - restart httpd
-  when: ansible_os_family == "RedHat"
-
-- name: allow httpd to connect out to the network
-  seboolean:
-    name: httpd_can_network_connect
-    state: yes
-    persistent: yes
-  become: yes
-  notify:
-    - restart httpd
-  when: ansible_os_family == "RedHat"
-
-# step 6: Change pga configurations
-- name: Copy pga config file
-  template: src={{ pga_config_template }} dest="{{ doc_root_dir }}/app/config/pga_config.php" owner="{{user}}" group="{{group}}"
-  become: yes
-
-- name: Checkout the portal theme (if a custom theme is defined)
-  git:
-   repo: "{{ portal_theme_repo }}"
-   dest: "{{ doc_root_dir }}/public/themes/{{ portal_theme }}"
-   version: "master"
-   update: yes
-  when: portal_theme != "base" and portal_theme_repo != ""
-  become: yes
-  become_user: "{{user}}"
-
-- name: give read permissions to doc root
-  file: path="{{ doc_root_dir }}" state=directory mode=a+rX owner="{{user}}" group="{{group}}" recurse=yes
-  become: yes
-
-- name: give write permissions to storage dir
-  file: path="{{ doc_root_dir }}/app/storage" state=directory mode=0777 owner="{{user}}" group="{{group}}" recurse=yes
-  become: yes
-
 - name: Run composer install
-  composer: command=install working_dir="{{ doc_root_dir }}" no_plugins=yes
+  composer:
+    command: install
+    working_dir: "{{ doc_root_dir }}"
+    composer_executable: /usr/local/bin/composer.phar
+    executable: /usr/bin/php8.3
   become: yes
   become_user: "{{user}}"
 
-# For SELinux, need to apply file contexts, but I'm not sure why since the contexts were created before the files/directories
-- name: run restorecon on those directories
-  command: restorecon -R {{ doc_root_dir }} {{ user_data_dir }}
+- name: Set up configuration, theme and user data of a new portal
+  import_tasks: new_portal.yml
+  when: pga_copy_from is not defined
+
+- name: Copy configuration and theme of the previous portal
+  command: cp -a {{ pga_copy_from }}/{{ item }} {{ doc_root_dir }}/{{ item }}
+  args:
+    creates: "{{ doc_root_dir }}/{{ item }}"
+  loop:
+    - app/config/pga_config.php
+    - public/themes/{{ portal_theme }}
   become: yes
-  when: ansible_os_family == "RedHat"
+  when: pga_copy_from is defined
+
+- name: Create the environment file
+  copy:
+    src: "{{ doc_root_dir }}/.env.example"
+    dest: "{{ doc_root_dir }}/.env"
+    remote_src: yes
+    force: no
+  become: yes
+
+- name: Hide the files with secrets from other users
+  file: path="{{ doc_root_dir }}/{{ item }}" owner="{{user}}" group="www-data" mode="0640"
+  loop:
+    - .env
+    - app/config/pga_config.php
+  become: yes
+
+- name: Let the web server write logs, sessions and its cache
+  file: path="{{ doc_root_dir }}/app/storage" state=directory owner="www-data" group="www-data" recurse=yes
+  become: yes
+
+- name: Create the application key
+  shell: grep -q '^APP_KEY=.' .env || php8.3 artisan key:generate --force
+  args:
+    chdir: "{{ doc_root_dir }}"
+  register: application_key
+  changed_when: application_key.stdout != ""
+  become: yes
+  become_user: "{{user}}"
 
 - name: copy virtual host config file
-  template: src={{ pga_vhost_template }} dest={{ httpd_confd_file_location[ansible_os_family] }} backup=yes
+  template: src={{ vhost_ssl | ternary(pga_ssl_vhost_template, pga_vhost_template) }} dest=/etc/apache2/sites-available/{{ pga_site }}.conf backup=yes
   become: yes
-  notify:
-    - restart httpd
-  when: not vhost_ssl
-
-- name: copy SSL enabled virtual host config file
-  template: src={{ pga_ssl_vhost_template }} dest={{ httpd_confd_file_location[ansible_os_family] }} backup=yes
-  become: yes
-  notify:
-    - restart httpd
-  when: vhost_ssl
-
-- name: Enable site in Apache (Debian)
-  command: a2ensite pga-{{ gateway_id }}
-  become: yes
-  notify:
-    - restart httpd
-  when: ansible_os_family == "Debian"
+  notify: restart httpd
 
 - name: copy pga user's SSH key for the gateway data store
   authorized_key:
@@ -156,3 +101,22 @@
     key: "{{ gateway_data_store_ssh_public_key }}"
   become: yes
   when: gateway_data_store_ssh_public_key != ""
+
+# --skip-tags swap prepares the new portal and leaves the previous one running
+- name: Swap the sites
+  tags: swap
+  become: yes
+  notify: restart httpd
+  block:
+    - name: Disable the previous site
+      command: a2dissite {{ pga_previous_site }}
+      args:
+        removes: /etc/apache2/sites-enabled/{{ pga_previous_site }}.conf
+      when: pga_previous_site is defined
+
+    - name: Enable the site
+      command: a2ensite {{ pga_site }}
+      args:
+        creates: /etc/apache2/sites-enabled/{{ pga_site }}.conf
+
+...

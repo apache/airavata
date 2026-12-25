@@ -25,35 +25,29 @@ user_data_dir: "/var/www/user_data"
 real_user_data_dir: "{{ user_data_dir }}"
 vhost_servername: "{{ groups['pga'][0] }}"
 vhost_ssl: False
-httpd_confd_file_location:
- RedHat: "/etc/httpd/conf.d/pga-{{ gateway_id }}.conf"
- Debian: "/etc/apache2/sites-available/pga-{{ gateway_id }}.conf"
-default_conf_file_location:
- RedHat: "/etc/httpd/conf.d/default.conf"
- Debian: "/etc/apache2/sites-available/default.conf"
-ssl_conf_file_location:
- RedHat: "/etc/httpd/conf.d/ssl.conf"
- # TODO: Debian file layout is different, so we really need a different ssl.conf for Debian
- Debian: "/etc/apache2/mods-available/ssl.conf"
-httpd_name:
- Debian: apache2
- RedHat: httpd
 httpd_log_dir:
  Debian: /var/log/apache2
  RedHat: /var/log/httpd
 
-# PHP Config values set in httpd vhost config
+# PHP Config values set in the PHP-FPM pool
 
 # Allow uploading files up to 64MB in size.
 # NOTE: if you change one of these values you will need to change the other one likewise.
 php_upload_max_filesize: "64M"
 php_post_max_size: "64M"
+php_fpm_socket: "/run/php/{{ gateway_id }}.sock"
+# Choose by the memory of the host
+php_fpm_max_children: 20
+
+pga_site: "pga-{{ gateway_id }}"
+# To replace a running portal, set these: its directory, whose configuration and theme are copied once
+# instead of being created from the variables below, and its site, which is disabled
+#pga_copy_from: "/var/www/portals/old"
+#pga_previous_site: "pga-old"
 
 pga_vhost_template: "pga-vhost.conf.j2"
 pga_ssl_vhost_template: "pga-ssl-vhost.conf.j2"
 pga_config_template: "pga_config.php.j2"
-pga_default_conf_template: "default.conf.j2"
-pga_ssl_conf_template: "ssl.conf.j2"
 
 ## WSO2 IS related variables
 tenant_domain: "prod.testdrive"

@@ -9,7 +9,7 @@ MariaDB).
 Note: the following assumes a Bash shell.
 
 1.  Download and install the latest version of Python. Minimum required version
-    is 3.8. See https://www.python.org/downloads/ or use your system's package
+    is 3.11. See https://www.python.org/downloads/ or use your system's package
     manager.
 2.  Create a virtual environment in this directory
 
@@ -31,7 +31,11 @@ Now you should be ready to run `ansible-playbook` and other ansible commands.
 
 - Centos 7
 - Rocky Linux 8
-- The PGA should also work on Ubuntu 16
+- Ubuntu 24.04, for the role `pga` only. Of the PGA playbooks only
+  `pga-scigap-prod.yml` works there, on a host that already runs Apache
+
+Ansible needs Python 3.8 or later on the servers. CentOS 7 and Rocky Linux 8
+have older versions by default.
 
 ## Roles
 
@@ -58,6 +62,9 @@ Now you should be ready to run `ansible-playbook` and other ansible commands.
 - Deploy Keycloak IAM server:
   `ansible-playbook -i inventories/path/to/inventory/dir keycloak.yml`
 - Deploy PGA: `ansible-playbook -i inventories/path/to/inventory/dir pga.yml`
+- Deploy the SciGaP portal beside the running one, then swap them:
+  `ansible-playbook -i inventories/scigap/production pga-scigap-prod.yml --ask-vault-pass --skip-tags swap`,
+  then the same without `--skip-tags swap`
 - Deploy everything:
   `ansible-playbook -i inventories/path/to/inventory/dir site.yml`
 

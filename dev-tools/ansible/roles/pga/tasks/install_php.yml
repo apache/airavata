@@ -1,0 +1,84 @@
+#
+#
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+---
+# Ubuntu's own PHP 8.3, beside any PHP that other sites on the host use
+
+- name: Take PHP 8.3 from Ubuntu, not from another archive
+  copy:
+    dest: /etc/apt/preferences.d/php-from-ubuntu
+    content: |
+      Package: php8.3*
+      Pin: release o=Ubuntu
+      Pin-Priority: 1001
+  become: yes
+
+- name: Find the PHP version of the php command
+  command: readlink -f /usr/bin/php
+  register: php_command
+  changed_when: false
+
+- name: Install PHP 8.3
+  apt:
+    name:
+      - acl # lets Ansible become the unprivileged portal user
+      - git
+      - unzip
+      - php8.3-fpm
+      - php8.3-cli
+      - php8.3-curl
+      - php8.3-mbstring
+      - php8.3-xml
+    update_cache: yes
+    install_recommends: no
+    allow_downgrade: yes
+  become: yes
+  register: php_packages
+
+- name: Keep the php command on its version for the rest of the host
+  alternatives: name=php path={{ php_command.stdout }}
+  become: yes
+  when: php_packages is changed and php_command.stdout != "/usr/bin/php"
+
+# Ubuntu's composer package can pull in another PHP version
+- name: Install Composer
+  get_url:
+    url: https://getcomposer.org/download/2.11.4/composer.phar
+    checksum: sha256:564e8ef1c09f08d3e3244b652e61379ee5153a8ea014debce0490ac9f81ec8de
+    dest: /usr/local/bin/composer.phar
+    mode: "0755"
+  become: yes
+
+- name: Copy the PHP-FPM pool of the portal
+  template: src=fpm-pool.conf.j2 dest=/etc/php/8.3/fpm/pool.d/{{ gateway_id }}.conf
+  become: yes
+  notify: restart php-fpm
+
+- name: Let Apache pass PHP requests to PHP-FPM
+  command: a2enmod proxy_fcgi
+  args:
+    creates: /etc/apache2/mods-enabled/proxy_fcgi.load
+  become: yes
+  notify: restart httpd
+
+# Now, since a later failure would drop the pending restart
+- name: Start the pool
+  meta: flush_handlers
+
+...

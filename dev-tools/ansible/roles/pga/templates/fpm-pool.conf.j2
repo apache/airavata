@@ -1,0 +1,14 @@
+; {{ ansible_managed }}
+[{{ gateway_id }}]
+user = www-data
+group = www-data
+listen = {{ php_fpm_socket }}
+listen.owner = www-data
+listen.group = www-data
+pm = dynamic
+pm.max_children = {{ php_fpm_max_children }}
+pm.start_servers = 4
+pm.min_spare_servers = 2
+pm.max_spare_servers = 6
+php_admin_value[upload_max_filesize] = {{ php_upload_max_filesize }}
+php_admin_value[post_max_size] = {{ php_post_max_size }}

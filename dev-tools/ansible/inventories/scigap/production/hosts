@@ -19,7 +19,7 @@ scigap03.sciencegateways.iu.edu ansible_user=root
 scigap03.sciencegateways.iu.edu ansible_user=root
 
 [pga]
-gf4.ucs.indiana.edu ansible_user=root
+scigap.org ansible_user=exouser
 
 [keycloak]
 gf7.ucs.indiana.edu ansible_user=root

@@ -21,6 +21,9 @@
     DocumentRoot {{ doc_root_dir }}/public
     <Directory "{{ doc_root_dir }}/public">
        AllowOverride All
+       <FilesMatch \.php$>
+           SetHandler "proxy:unix:{{ php_fpm_socket }}|fcgi://{{ gateway_id }}"
+       </FilesMatch>
     </Directory>
     ErrorLog {{ httpd_log_dir[ansible_os_family] }}/{{ gateway_id }}.error.log
     CustomLog {{ httpd_log_dir[ansible_os_family] }}/{{ gateway_id }}.requests.log combined

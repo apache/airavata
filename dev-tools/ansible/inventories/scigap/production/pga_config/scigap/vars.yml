@@ -22,7 +22,13 @@
 pga_repo: "https://github.com/apache/airavata-php-gateway.git"
 user: "pga"
 group: "pga"
-doc_root_dir: "/var/www/portals/scigap"
+# The tested commit of branch scigap-prod-202612. A new value updates the portal in place
+pga_git_branch: "b8fba69bb00219a5c4609c2cb5c875e19c9d3181"
+doc_root_dir: "/var/www/portals/scigap-next"
+pga_site: "pga-scigap-next"
+# The PHP 5.6 portal. Its configuration is current, unlike some values below
+pga_copy_from: "/var/www/portals/scigap"
+pga_previous_site: "pga-scigap"
 vhost_servername: "scigap.org"
 #vhost_servername: "beta.scigap.org"
 vhost_ssl: True

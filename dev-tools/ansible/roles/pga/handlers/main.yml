@@ -17,17 +17,13 @@
 # specific language governing permissions and limitations
 # under the License.
 #
-
 ---
-
-- name: composer update
-  composer: command=update working_dir="{{ doc_root_dir }}"
-  become: yes
-
-- name: start httpd
-  service: name={{ httpd_name[ansible_os_family] }} state=started enabled=yes
+- name: restart php-fpm
+  shell: php-fpm8.3 -t && systemctl restart php8.3-fpm
   become: yes
 
 - name: restart httpd
-  service: name={{ httpd_name[ansible_os_family] }} state=restarted enabled=yes
+  shell: apachectl configtest && systemctl reload apache2
   become: yes
+
+...

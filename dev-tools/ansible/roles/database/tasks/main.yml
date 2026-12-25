@@ -144,7 +144,7 @@
   become_user: root
   when: ansible_distribution == 'Rocky'
 
-- include: secure_install.yml
+- include_tasks: secure_install.yml
 
 - name: create databases
   mysql_db: name="{{ item }}" state=present encoding=utf8
@@ -173,7 +173,7 @@
               host_all=yes
               priv=*.*:ALL,GRANT state=present
 
-- include: keycloak.yml
+- include_tasks: keycloak.yml
   when: "'keycloak' in groups"
 
 - name: allow only selected networks to access DB
