@@ -47,17 +47,20 @@ import org.apache.airavata.model.appcatalog.computeresource.JobSubmissionInterfa
 import org.apache.airavata.model.appcatalog.computeresource.JobSubmissionProtocol;
 import org.apache.airavata.model.appcatalog.computeresource.SSHJobSubmission;
 import org.apache.airavata.model.credential.store.SSHCredential;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.*;
 import java.security.PublicKey;
 import java.util.*;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 
 public class SSHJAgentAdaptor implements AgentAdaptor {
 
     private final static Logger logger = LoggerFactory.getLogger(SSHJAgentAdaptor.class);
+    private static final int FILE_CHECK_ATTEMPTS = 3;
 
     private PoolingSSHJClient sshjClient;
 
@@ -463,6 +466,19 @@ public class SSHJAgentAdaptor implements AgentAdaptor {
 
     @Override
     public Boolean doesFileExist(String filePath) throws AgentException {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return checkFileExists(filePath);
+            } catch (AgentException e) {
+                if (attempt == FILE_CHECK_ATTEMPTS || ExceptionUtils.indexOfType(e, TimeoutException.class) == -1) {
+                    throw e;
+                }
+                logger.warn("Checking file {} timed out on attempt {} of {}. Retrying", filePath, attempt, FILE_CHECK_ATTEMPTS);
+            }
+        }
+    }
+
+    private boolean checkFileExists(String filePath) throws AgentException {
         SFTPClientWrapper sftpClient = null;
         try {
             sftpClient = sshjClient.newSFTPClientWrapper();
