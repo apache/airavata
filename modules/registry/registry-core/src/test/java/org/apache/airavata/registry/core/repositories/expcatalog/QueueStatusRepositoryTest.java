@@ -48,7 +48,7 @@ public class QueueStatusRepositoryTest extends TestBase {
         queueStatusModel.setHostName("host");
         queueStatusModel.setQueueName("queue");
         queueStatusModel.setQueueUp(true);
-        queueStatusModel.setRunningJobs(1);
+        queueStatusModel.setRunningJobs(178);
         queueStatusModel.setQueuedJobs(2);
         queueStatusModel.setTime(System.currentTimeMillis());
 
@@ -58,6 +58,7 @@ public class QueueStatusRepositoryTest extends TestBase {
         List<QueueStatusModel> queueStatusModelList = queueStatusRepository.getLatestQueueStatuses();
         assertTrue(queueStatusModelList.size() == 1);
         assertEquals(queueStatusModel.getHostName(), queueStatusModelList.get(0).getHostName());
+        assertEquals(178, queueStatusModelList.get(0).getRunningJobs());
     }
 
 }

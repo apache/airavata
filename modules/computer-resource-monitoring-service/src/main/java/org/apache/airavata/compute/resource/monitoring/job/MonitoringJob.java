@@ -1,6 +1,7 @@
 package org.apache.airavata.compute.resource.monitoring.job;
 
 import org.apache.airavata.agents.api.AgentAdaptor;
+import org.apache.airavata.agents.api.AgentException;
 import org.apache.airavata.agents.api.CommandOutput;
 import org.apache.airavata.compute.resource.monitoring.job.output.OutputParser;
 import org.apache.airavata.compute.resource.monitoring.job.output.OutputParserImpl;
@@ -94,7 +95,12 @@ public class MonitoringJob extends ComputeResourceMonitor implements Job {
                 subList(startIndex, endIndex);
 
         for (ComputeResourcePolicy computeResourcePolicy : computeResourcePolicyList) {
-            updateComputeResource(client, adaptorSupport, metaSchedulerGateway, username, computeResourcePolicy);
+            try {
+                updateComputeResource(client, adaptorSupport, metaSchedulerGateway, username, computeResourcePolicy);
+            } catch (AgentException ex) {
+                // An unreachable cluster must not stop the checks of the others
+                LOGGER.error("Could not check compute resource {}", computeResourcePolicy.getComputeResourceId(), ex);
+            }
         }
     }
 
@@ -169,8 +175,8 @@ public class MonitoringJob extends ComputeResourceMonitor implements Job {
                         pendingJobCommand = resourceJobManager.getJobManagerCommands().get(JobManagerCommand.SHOW_NO_OF_PENDING_JOBS);
                     }
 
-                    String runningJobsCommand = runningJobCommand + "-h -t running -r | wc -l";
-                    String pendingJobsCommand = pendingJobCommand + "-h -t pending -r | wc -l";
+                    String runningJobsCommand = runningJobCommand + " -h -t running -r -p " + queue + " | wc -l";
+                    String pendingJobsCommand = pendingJobCommand + " -h -t pending -r -p " + queue + " | wc -l";
 
                     CommandOutput runningJobsCommandOutput = adaptor.executeCommand(runningJobsCommand, null);
 
