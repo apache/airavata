@@ -20,10 +20,12 @@
 
 ---
 - hosts: keycloak
-  tags: keycloak
+  name: Deploy Keycloak with its database
+  become: yes
   roles:
-    - env_setup
-    - letsencrypt
-    - keycloak
-
-...
+    - {role: env_setup, tags: always}
+    - {role: mariadb, tags: mariadb}
+    - {role: java, tags: keycloak}
+    - {role: keycloak, tags: keycloak}
+    - {role: letsencrypt, certbot_plugin: nginx, tags: nginx}
+    - {role: nginx, tags: nginx}

@@ -20,43 +20,32 @@
 
 ---
 vhost_servername: "seagrid.org"
-vhost_ssl: True
-vhost_timeout: 300
-vhost_aliases:
-  - url: /seagrid-rich-client/
-    path: "{{ doc_root_dir }}/static/seagrid-rich-client/"
-ssl_certificate_file: "/etc/letsencrypt/live/seagrid.org/cert.pem"
-ssl_certificate_chain_file: "/etc/letsencrypt/live/seagrid.org/fullchain.pem"
-ssl_certificate_key_file: "/etc/letsencrypt/live/seagrid.org/privkey.pem"
-
-django_file_upload_max_file_size_mb: 5500
-
-## Keycloak related variables
+gateway_id: "seagrid"
 tenant_domain: "seagrid"
+portal_title: "SEAGrid Portal"
+admin_emails: "[('Sudhakar Pamidighantam', 'spamidig@gatech.edu'), ('Eroma Abeysinghe', 'eroma@gatech.edu')]"
 oauth_client_key: "{{ vault_oauth_client_key }}"
 oauth_client_secret: "{{ vault_oauth_client_secret }}"
-
 auth_options:
   password:
     name: "SEAGrid"
+    hidden: true
   external:
     - name: "CILogon"
       idp_alias: "cilogon"
       idp_token_url: "{{ oauth_service_url }}/realms/{{ tenant_domain }}/broker/cilogon/token"
       userinfo_url: "{{ cilogon_userinfo_url }}"
 
-gateway_id: "seagrid"
 experiment_data_dir: "{{ user_data_dir }}/seagrid"
 gateway_data_store_ssh_public_key: "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCApfdud3cJ7rx44M41gEKVgRfefk/Vd/7dIp9Xr9juX4jqmGuLoZR+hk287Hmbps6hZv23Av97XkCLldH0pueDekthcBDo4cRiQMDBp9NLz/9muqYVBl985psEbazYygagy/q/3ebi4CVEYVd4cHBee1V3GYyuJS2RklF0s/Otyf8x8auJSMniHGbTbVqtFlEOYuPdXlRBfH37k55N7+2iXKsIVvgn1MDweHEbQWJMx2LDCkLfJitreTiwcuST55w6N/n8WYZM2t+ie3BJEr6tcGAVIuyxj7CbMYMziM/hM5J+oQGPY/IBtiNZoxiZ0DeAC9SiEvE9fbTEW2iRWnQL"
-django_user_data_archive_max_age_days: "{{ 2 * 365 }}"
-
+django_file_upload_max_file_size_mb: 5500
+django_user_data_archive_max_age_days: 730
+django_user_data_archive_directory: "{{ experiment_data_dir }}/user-data-archives/default"
+django_google_analytics_tracking_id: "UA-110457476-1"
+portal_email_username: "noreply.cybershuttle@gmail.com"
+portal_email_password: "{{ vault_cybershuttle_email_password }}"
+django_secure_cookies: true
 django_extra_settings:
   GATEWAY_DATA_SHARED_DIRECTORIES:
     Shared:
-      path: /var/www/portals/gateway-user-data/seagrid/Shared
-
-admin_emails: "[('Sudhakar Pamidighantam', 'spamidig@gatech.edu'), ('Eroma Abeysinghe', 'eabeysin@gatech.edu')]"
-portal_title: "SEAGrid Portal"
-
-django_google_analytics_tracking_id: "UA-110457476-1"
-...
+      path: "{{ user_data_dir }}/seagrid/Shared"

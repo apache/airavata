@@ -1,0 +1,3 @@
+[Service]
+ExecStart=
+ExecStart={{ doc_root_dir }}/venv/bin/gunicorn --workers 2 --threads 8 --timeout {{ django_request_timeout }} --umask 0022 --access-logfile - --error-logfile - django_airavata.wsgi

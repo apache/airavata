@@ -1,0 +1,47 @@
+#
+#
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+
+---
+data_dir: /media/volume/prod-scigap-airavata-data
+data_volume_uuid: edbaa74e-71a1-41d6-978e-3d6c99e355dc
+
+deployment_dir: "{{ user_home }}/master-deployment"
+services_dir: "{{ user_home }}/services"
+
+rabbitmq_vhost: "develop"
+rabbitmq_user: "guest"
+rabbitmq_password: "{{ vault_rabbitmq_password }}"
+rabbitmq_broker_url: "amqp://{{ rabbitmq_user }}:{{ rabbitmq_password }}@localhost:5672/{{ rabbitmq_vhost }}"
+
+keystore_src_path: "{{ inventory_dir }}/files/airavata.jks"
+keystore_passwd: "{{ vault_keystore_passwd }}"
+cred_keystore_src_path: "{{ inventory_dir }}/files/airavata_sym.jks"
+cred_keystore_passwd: "{{ vault_cred_keystore_passwd }}"
+
+monitor_email_address: "scigap03jobs@scigap.org"
+monitor_email_password: "{{ vault_monitor_email_password }}"
+usage_reporting_key: "{{ vault_usage_reporting_key }}"
+
+# Where the compute clusters report that a job started or ended
+job_status_publish_endpoint: "http://{{ airavata_server_address }}:8082/topics/helix-airavata-mq"
+parser_storage_resource_id: "pgadev.scigap.org_7ddf28fd-d503-4ff8-bbc5-3279a7c3b99e"
+metascheduler_gateway: ultrascan
+metascheduler_group_resource_profile: 6de84d0c-2bc5-4971-811e-5a56bde63ba2
+metascheduler_username: metascheacc

@@ -78,7 +78,20 @@
   notify: restart httpd
 
 # Now, since a later failure would drop the pending restart
-- name: Start the pool
-  meta: flush_handlers
+- import_role:
+    name: service
+    tasks_from: restart_policy
+  become: yes
+  vars:
+    service_name: php8.3-fpm
+
+- name: Start PHP-FPM
+  systemd_service:
+    name: php8.3-fpm
+    state: started
+    enabled: yes
+  become: yes
+
+- meta: flush_handlers
 
 ...

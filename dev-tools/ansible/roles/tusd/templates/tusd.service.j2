@@ -1,0 +1,17 @@
+[Unit]
+Description=tusd upload server
+After=network.target
+RequiresMountsFor={{ user_data_dir }}
+StartLimitIntervalSec=0
+
+[Service]
+User={{ user }}
+WorkingDirectory={{ tusd_log_dir }}
+ExecStart={{ tusd_dir }}/tusd -upload-dir {{ tusd_upload_dir }} -host 127.0.0.1 -port 10080 -behind-proxy -disable-download
+StandardOutput=append:{{ tusd_log_dir }}/tusd.log
+StandardError=inherit
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

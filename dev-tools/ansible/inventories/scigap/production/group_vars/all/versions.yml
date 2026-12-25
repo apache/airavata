@@ -1,0 +1,50 @@
+#
+#
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+
+---
+# Everything that is deployed, in one place. All of it gets security fixes
+# until at least the end of 2027 unless a comment says otherwise.
+
+java_version: 21
+airavata_database_version: "10.11" # until February 2028
+keycloak_database_version: "11.8"
+
+zookeeper_version: "3.9.7"
+zookeeper_checksum: "sha512:69ce6bf0b6df9a9ecdf080bdc15758eef97ef176a88f1408214f2327fe6e5349fedf738031977e6fc2f52cb636b45779653389a6bfda75be9c82dd3e72f24f25"
+kafka_version: "4.2.2" # needs a newer release during 2027
+kafka_checksum: "sha512:acb9961f7ec72f5ff1544afdfbcca39030f2c9ca0d80e8466cf961bd83ae2030bafc28d2577f3f1a099b39c06e6252b8886c1eaf6477f2a2aca8be8b68c0b25e"
+kafka_rest_version: "8.2.5" # needs a newer release in March 2027
+kafka_rest_checksum: "sha256:9308e0abe674c1e996bf26f64691e4346d29c71ce30932b546c40cf1e029eca6"
+keycloak_version: "26.8.4" # needs version 27 once that is out
+keycloak_checksum: "sha256:2668ac3b86df262d3ee1356ab90610606d2648ef7f0cce7b718d62be52e9f9cd"
+tusd_version: "2.10.4"
+tusd_checksum: "sha256:a55e2b9070eb360cbff39dd874090c56ba978126bff39e603e8604a9c916bff0"
+gunicorn_version: "27.0.1"
+
+# The code of each project. A repo can also be a path on this machine, for
+# commits that are not on GitHub yet. Airavata is built from this checkout.
+airavata_repo: "{{ playbook_dir }}/../.."
+airavata_git_version: "HEAD"
+django_portal_repo: "https://github.com/apache/airavata-django-portal.git"
+django_portal_git_version: "97729c1d05ce4007e9ac063afe4824ad4b810f34"
+django_portal_sdk_repo: "https://github.com/apache/airavata-django-portal-sdk.git"
+django_portal_sdk_git_version: "2fe7ae20e4fa08158fdba5af012ec75eb2f5c64e"
+data_catalog_repo: "https://github.com/apache/airavata-data-catalog.git"
+data_catalog_git_version: "163ef1f9649e02e2d20ce3be5388d0a27de7527f"

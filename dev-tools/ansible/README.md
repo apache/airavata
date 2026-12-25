@@ -1,73 +1,95 @@
-# airavata-ansible
+# Deploying Airavata with Ansible
 
-Ansible script to deploy Apache Airavata and the Airavata Django Portal. There
-are ansible roles to install Airavata pre-requisites (RabbitMQ, Zookeeper,
-MariaDB).
+These scripts hold the whole SciGaP production: the servers, every service that
+runs on them, their settings and the portals. Settings are in the inventory,
+secrets are in encrypted `vault.yml` files next to them.
 
-## Ansible installation
+Only `inventories/scigap/production` is kept up to date.
 
-Note: the following assumes a Bash shell.
+## Setup
 
-1.  Download and install the latest version of Python. Minimum required version
-    is 3.11. See https://www.python.org/downloads/ or use your system's package
-    manager.
-2.  Create a virtual environment in this directory
+You need Python 3.13 or newer, [Docker](https://docs.docker.com/get-docker/)
+with buildx, git and rsync on your own machine. Docker only builds the programs
+there; nothing on the servers runs in it.
 
-        cd airavata/dev-tools/ansible
-        python3 -m venv ENV
+    python3 -m venv ENV
+    source ENV/bin/activate # each time before using Ansible
+    pip install -r requirements.txt
 
-3.  Source the environment (you'll need to do this each time before using
-    ansible commands)
+The servers run Ubuntu 24.04.
 
-        source ENV/bin/activate
+## Servers and services
 
-4.  Install ansible and any other dependencies.
+Every service is a system service of its own. It starts at boot, comes back
+after a crash and can be stopped without touching the others.
 
-        pip install -r requirements.txt
+| Server | Services | Playbook |
+| --- | --- | --- |
+| prod-scigap-db | MariaDB | `database.yml` |
+| prod-scigap-keycloak | MariaDB, Keycloak, nginx | `keycloak.yml` |
+| prod-scigap-airavata | ZooKeeper, Kafka, Kafka REST proxy, RabbitMQ, HAProxy, Airavata | `airavata.yml` |
+| prod-scigap-portal | Apache, tusd, one service per Django portal | `django.yml` |
+| prod-scigap-portal | PHP-FPM with scigap.org | `pga-scigap-prod.yml` |
+| prod-smiles-portal | Apache, PostgreSQL, Redis, data catalog, SMILES portal and its upload worker | `django.yml` |
 
-Now you should be ready to run `ansible-playbook` and other ansible commands.
+Airavata's own programs are `airavata-api-server`, which holds the
+orchestrator, registry, credential store, profile and sharing services, and
+`airavata-helix@NAME` with the names `controller`, `participant`, `pre-wm`,
+`post-wm`, `parser-wm`, `email-monitor` and `realtime-monitor`.
+`systemctl restart airavata` restarts them all, and a timer does so weekly.
 
-## Supported OS with versions.
+## Deploy
 
-- Centos 7
-- Rocky Linux 8
-- Ubuntu 24.04, for the role `pga` only. Of the PGA playbooks only
-  `pga-scigap-prod.yml` works there, on a host that already runs Apache
+`site.yml` deploys everything in the right order. Add `--ask-vault-pass` to
+each command.
 
-Ansible needs Python 3.8 or later on the servers. CentOS 7 and Rocky Linux 8
-have older versions by default.
+    ansible-playbook -i inventories/scigap/production site.yml
+    ansible-playbook -i inventories/scigap/production airavata.yml --tags kafka
+    ansible-playbook -i inventories/scigap/production django.yml --limit seagrid
 
-## Roles
+The tags have the names of the services. A changed setting restarts its service.
 
-- **env_setup** :- Create user and group, install oracle java 8, open firewall
-  ports.
-- **zookeeper** :- Download and install zookeeper.
-- **rabbitmq** :- Download and install rabbitmq as service.
-- **database** :- Download and install mysql(mariadb) as a service.
-- **common** :- Checkout Airavata source from git and run maven build. Move
-  keystore files.
-- **gfac** :- Setup and deploy Gfac component.
-- **registry** Setup and deploy registry component.
-- **api-orch** :- Setup and deploy Api-Orch components.
-- **pga** :- Setup and deploy Airavata PHP Gateway.
-- **keycloak** :- Setup and deploy Keycloak Identity management server. (Note:
-  Check roles/keycloak/README.md for details)
+- `group_vars/all/versions.yml` lists the versions. Change them there to update
+  something.
+- A repository in that file can be a path on your machine, for commits that are
+  not on GitHub. scigap.org is the exception: its server gets the code and theme
+  itself, from the repositories in `pga_config/scigap/vars.yml`.
+- Airavata is built from the last commit of the checkout you run this from.
 
-## Useful commands
+## Take something down
 
-- Deploy database:
-  `ansible-playbook -i inventories/path/to/inventory/dir database.yml`
-- Deploy Airavata middleware:
-  `ansible-playbook -i inventories/path/to/inventory/dir airavata.yml`
-- Deploy Keycloak IAM server:
-  `ansible-playbook -i inventories/path/to/inventory/dir keycloak.yml`
-- Deploy PGA: `ansible-playbook -i inventories/path/to/inventory/dir pga.yml`
-- Deploy the SciGaP portal beside the running one, then swap them:
-  `ansible-playbook -i inventories/scigap/production pga-scigap-prod.yml --ask-vault-pass --skip-tags swap`,
-  then the same without `--skip-tags swap`
-- Deploy everything:
-  `ansible-playbook -i inventories/path/to/inventory/dir site.yml`
+    ansible-playbook -i inventories/scigap/production teardown.yml -e part=kafka
 
-## Configurations
+This removes one part from one server after you type the server's name.
+Databases, files of users, logs, disks, certificates and addresses stay, and
+deploying the part again uses them. To only stop a service, use `systemctl stop`
+on its server.
 
-- copy the `inventories/template` directory and modify CHANGEME values
+## New servers
+
+`infrastructure.yml` creates missing servers, disks, addresses and firewall
+rules on Jetstream2. It needs the clouds `cis250568` and `che070035` in your
+`clouds.yaml`. Then:
+
+1.  Create a file system on the data disk with `mkfs.ext4` and put its UUID in
+    `data_volume_uuid` of the server's variables.
+2.  Restore the databases and user files, if there are any.
+3.  Run `site.yml`. The host names must point to the server by then, because
+    Let's Encrypt checks them.
+4.  Without a restored Keycloak database, create the first administrator on the
+    server with `kc.sh bootstrap-admin user`.
+
+## Without security updates
+
+- Libraries in Airavata: Keycloak client 2.5, RESTEasy 3.0, ZooKeeper client
+  3.4, Helix 0.9, Curator 2.8, Netty 3.2, Jackson 1.9, Derby 10.13, Groovy 2.4,
+  iBATIS, Dozer, JSch
+- Libraries in web pages: Vue 2 and Bootstrap 4 in the Django portals, Bootstrap
+  3 on scigap.org
+
+Airavata's output parsing needs Docker on its server, which these scripts do not
+install.
+
+## Other playbooks
+
+`zabbix.yml`, `dev_*.yml` and `local_*.yml` are older and not maintained.

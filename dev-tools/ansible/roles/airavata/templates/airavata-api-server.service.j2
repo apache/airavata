@@ -1,0 +1,22 @@
+[Unit]
+Description=Airavata API server
+PartOf=airavata.service
+After=airavata.service
+StartLimitIntervalSec=0
+
+[Service]
+User={{ user }}
+WorkingDirectory={{ deployment_dir }}/api-orchestrator/apache-airavata-api-server-{{ airavata_version }}/bin
+Environment=AIRAVATA_HOME={{ deployment_dir }}/api-orchestrator/apache-airavata-api-server-{{ airavata_version }}
+{% for address in airavata_dependencies %}
+ExecStartPre=/usr/bin/nc -z -w 3 {{ address }}
+{% endfor %}
+ExecStart=/usr/bin/java -classpath {{ deployment_dir }}/api-orchestrator/apache-airavata-api-server-{{ airavata_version }}/bin:{{ deployment_dir }}/api-orchestrator/apache-airavata-api-server-{{ airavata_version }}/lib/* org.apache.airavata.server.ServerMain --servers=api-orch
+Restart=always
+RestartSec=10
+SuccessExitStatus=143
+TimeoutStopSec=30
+LimitNOFILE=1048576
+# The program writes its own capped log file; only crash output goes to the journal
+StandardOutput=null
+StandardError=journal

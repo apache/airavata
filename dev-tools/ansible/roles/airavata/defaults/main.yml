@@ -1,0 +1,112 @@
+#
+#
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+
+---
+airavata_version: "0.21-SNAPSHOT"
+airavata_helix_programs:
+  - { name: controller, main_class: org.apache.airavata.helix.impl.controller.HelixController }
+  - { name: participant, main_class: org.apache.airavata.helix.impl.participant.GlobalParticipant }
+  - { name: pre-wm, main_class: org.apache.airavata.helix.impl.workflow.PreWorkflowManager }
+  - { name: post-wm, main_class: org.apache.airavata.helix.impl.workflow.PostWorkflowManager }
+  - { name: parser-wm, main_class: org.apache.airavata.helix.impl.workflow.ParserWorkflowManager }
+  - { name: email-monitor, main_class: org.apache.airavata.monitor.email.EmailBasedMonitor }
+  - { name: realtime-monitor, main_class: org.apache.airavata.monitor.realtime.RealtimeMonitor }
+# A program starts only once these answer: database, ZooKeeper, Kafka, RabbitMQ
+airavata_dependencies: ["{{ db_server }} {{ db_server_port }}", 127.0.0.1 2181, 127.0.0.1 9092, 127.0.0.1 5672]
+# The running log and its monthly archives, both kept on the data disk
+airavata_log_dirs: [logs, bin/logs]
+# Every program with the directories it is installed in and reads settings from
+airavata_programs: >-
+  {{ [{'name': 'api-server', 'dir': 'api-orchestrator', 'conf': 'bin'}]
+     + airavata_helix_programs | map('combine', {'dir': 'airavata-helix', 'conf': 'conf'}) }}
+airavata_log_cap_gb: 5
+keystores_location: "{{ deployment_dir }}/keystores"
+local_data_location: "{{ data_dir }}/temp-storage"
+
+# How the programs reach each other. All of them run on one server.
+api_server_name: "apiserver-node0"
+orchestrator_name: "orchestrator-node0"
+orchestrator_port: 8940
+registry_name: "regserver-node0"
+registry_host: "localhost"
+registry_port: 8970
+cred_store_server_host: "localhost"
+cred_store_port: 8960
+zookeeper_connection_url: "localhost:2181"
+job_monitor_broker_url: "localhost:9092"
+realtime_monitor_broker_url: "localhost:9092"
+parser_broker_url: "localhost:9092"
+
+default_registry_user: "admin"
+default_registry_password: "admin"
+default_gateway: "default"
+cred_keystore_alias: "airavata"
+api_secured: "true"
+enable_sharing: "true"
+tls_enable: "false" # HAProxy does TLS
+sharing_registry_tls_enabled: "false"
+
+job_monitor_broker_topic: "parsed-data"
+job_monitor_broker_consumer_group: "MonitoringConsumer"
+email_job_monitor_broker_publisher: "EmailBasedProducer"
+realtime_monitor_broker_topic: "helix-airavata-mq"
+realtime_monitor_broker_consumer_group: "monitor"
+realtime_monitor_broker_publisher: "RealtimeProducer"
+parser_broker_topic: "completed-messages"
+parser_broker_consumer_group: "ParsingConsumer"
+parser_broker_publisher_id: "ParserProducer"
+
+helix_cluster_name: "AiravataDemoCluster"
+helix_controller_name: "helixcontroller"
+helix_participant_name: "helixparticipant1"
+helix_pre_wm_name: "prewm"
+helix_post_wm_name: "postwm"
+helix_parser_wm_name: "parserwm"
+helix_pre_wm_load_balance_clusters: "false"
+helix_post_wm_load_balance_clusters: "false"
+
+thrift_client_pool_abandoned_removal_enabled: "true"
+thrift_client_pool_abandoned_removal_logged: "false"
+
+# Pages with measurements of each program
+api_server_monitoring_enabled: "true"
+api_server_monitoring_host: "0.0.0.0"
+api_server_monitoring_port: 9097
+participant_monitoring_enabled: "true"
+participant_monitoring_host: "localhost"
+participant_monitoring_port: 9096
+parser_workflow_manager_monitoring_enabled: "true"
+parser_workflow_manager_monitoring_host: "0.0.0.0"
+parser_workflow_manager_monitoring_port: 9095
+post_workflow_manager_monitoring_enabled: "true"
+post_workflow_manager_monitoring_host: "localhost"
+post_workflow_manager_monitoring_port: 9094
+pre_workflow_manager_monitoring_enabled: "true"
+pre_workflow_manager_monitoring_host: "localhost"
+pre_workflow_manager_monitoring_port: 9093
+
+cluster_monitoring_enabled: "true"
+cluster_scanning_interval: 7800
+cluster_scanning_parallel_jobs: 1
+job_scanning_interval: 180
+metaschedluer_job_scanning_enable: "true"
+metascheduler_maximum_rescheduler_threshold: 5
+metascheduler_resource_selection_policy_class: org.apache.airavata.metascheduler.process.scheduling.engine.cr.selection.MultipleComputeResourcePolicy
+compute_resource_rescheduler_policy_class: org.apache.airavata.metascheduler.process.scheduling.engine.rescheduler.ExponentialBackOffReScheduler

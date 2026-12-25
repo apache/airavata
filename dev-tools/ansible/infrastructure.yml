@@ -1,0 +1,130 @@
+#
+#
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+
+---
+# Creates what is missing of the servers, disks, addresses and firewall rules
+# on Jetstream2, as group_vars/all/infrastructure.yml defines them. It never
+# changes or deletes what exists, so take away rules that are no longer listed
+# there by hand. Needs a clouds.yaml with both projects.
+- hosts: localhost
+  name: Set up the infrastructure
+  gather_facts: no
+  tasks:
+    - name: Create the security groups
+      openstack.cloud.security_group:
+        cloud: "{{ item.value.project }}"
+        name: "{{ item.key }}"
+        description: "{{ item.value.description }}"
+      loop: "{{ servers | dict2items | selectattr('value.open_ports', 'defined') }}"
+      loop_control:
+        label: "{{ item.key }}"
+
+    - name: Let everyone ping the servers and use Mosh
+      openstack.cloud.security_group_rule:
+        cloud: "{{ item[0].value.project }}"
+        security_group: "{{ item[0].key }}"
+        protocol: "{{ item[1].protocol }}"
+        port_range_min: "{{ item[1].from | default(omit) }}"
+        port_range_max: "{{ item[1].to | default(omit) }}"
+        remote_ip_prefix: 0.0.0.0/0
+      loop: >-
+        {{ servers | dict2items | selectattr('value.open_ports', 'defined')
+           | product([{'protocol': 'icmp'}, {'protocol': 'udp', 'from': 60000, 'to': 61000}]) }}
+      loop_control:
+        label: "{{ item[0].key }} {{ item[1].protocol }}"
+
+    - name: Open ports for everyone
+      openstack.cloud.security_group_rule:
+        cloud: "{{ item[0].value.project }}"
+        security_group: "{{ item[0].key }}"
+        protocol: tcp
+        port_range_min: "{{ item[1] }}"
+        port_range_max: "{{ item[1] }}"
+        remote_ip_prefix: 0.0.0.0/0
+      loop: "{{ servers | dict2items | subelements('value.open_ports', skip_missing=True) }}"
+      loop_control:
+        label: "{{ item[0].key }} {{ item[1] }}"
+
+    - name: Open ports for single servers
+      openstack.cloud.security_group_rule:
+        cloud: "{{ item[0].value.project }}"
+        security_group: "{{ item[0].key }}"
+        protocol: tcp
+        port_range_min: "{{ item[0].value.restricted_port }}"
+        port_range_max: "{{ item[0].value.restricted_port }}"
+        remote_ip_prefix: "{{ item[1] }}/32"
+      loop: "{{ servers | dict2items | subelements('value.restricted_port_clients', skip_missing=True) }}"
+      loop_control:
+        label: "{{ item[0].key }} {{ item[1] }}"
+
+    - name: Look for the servers
+      openstack.cloud.server_info:
+        cloud: "{{ item.value.project }}"
+        server: "{{ item.key }}"
+      loop: "{{ servers | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      register: found_servers
+
+    - name: Create the missing servers
+      openstack.cloud.server:
+        cloud: "{{ item.item.value.project }}"
+        name: "{{ item.item.key }}"
+        image: "{{ server_image }}"
+        flavor: "{{ item.item.value.flavor }}"
+        boot_from_volume: yes
+        volume_size: "{{ item.item.value.boot_disk_gb }}"
+        terminate_volume: no
+        key_name: "{{ server_key_name }}"
+        network: auto_allocated_network
+        security_groups: ["{{ item.item.value.security_group | default(item.item.key) }}"]
+        auto_ip: no
+      loop: "{{ found_servers.results | selectattr('servers', 'equalto', []) }}"
+      loop_control:
+        label: "{{ item.item.key }}"
+
+    - name: Create the missing data disks
+      openstack.cloud.volume:
+        cloud: "{{ item.item.value.project }}"
+        name: "{{ item.item.value.data_disk }}"
+        size: "{{ item.item.value.data_disk_gb }}"
+      loop: "{{ found_servers.results | selectattr('servers', 'equalto', []) }}"
+      loop_control:
+        label: "{{ item.item.value.data_disk }}"
+
+    - name: Attach the data disks to new servers
+      openstack.cloud.server_volume:
+        cloud: "{{ item.item.value.project }}"
+        server: "{{ item.item.key }}"
+        volume: "{{ item.item.value.data_disk }}"
+      loop: "{{ found_servers.results | selectattr('servers', 'equalto', []) }}"
+      loop_control:
+        label: "{{ item.item.value.data_disk }}"
+
+    # DNS points at these addresses. They must already belong to the project.
+    - name: Give new servers their public addresses
+      openstack.cloud.floating_ip:
+        cloud: "{{ item.item.value.project }}"
+        server: "{{ item.item.key }}"
+        network: public
+        floating_ip_address: "{{ hostvars[item.item.key].ansible_host }}"
+      loop: "{{ found_servers.results | selectattr('servers', 'equalto', []) }}"
+      loop_control:
+        label: "{{ item.item.key }}"

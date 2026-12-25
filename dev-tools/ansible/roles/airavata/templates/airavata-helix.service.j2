@@ -1,0 +1,21 @@
+[Unit]
+Description=Airavata {{ item.name }}
+PartOf=airavata.service
+After=airavata.service
+StartLimitIntervalSec=0
+
+[Service]
+User={{ user }}
+WorkingDirectory={{ deployment_dir }}/airavata-helix/apache-airavata-{{ item.name }}-{{ airavata_version }}/bin
+{% for address in airavata_dependencies %}
+ExecStartPre=/usr/bin/nc -z -w 3 {{ address }}
+{% endfor %}
+ExecStart=/usr/bin/java -Dairavata.config.dir={{ deployment_dir }}/airavata-helix/apache-airavata-{{ item.name }}-{{ airavata_version }}/conf -Dairavata.home={{ deployment_dir }}/airavata-helix/apache-airavata-{{ item.name }}-{{ airavata_version }} -Dlog4j.configurationFile=file:{{ deployment_dir }}/airavata-helix/apache-airavata-{{ item.name }}-{{ airavata_version }}/conf/log4j2.xml -classpath {{ deployment_dir }}/airavata-helix/apache-airavata-{{ item.name }}-{{ airavata_version }}/lib/* {{ item.main_class }}
+Restart=always
+RestartSec=10
+SuccessExitStatus=143
+TimeoutStopSec=30
+LimitNOFILE=1048576
+# The program writes its own capped log file; only crash output goes to the journal
+StandardOutput=null
+StandardError=journal

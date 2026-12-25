@@ -19,128 +19,70 @@
 #
 
 ---
+# Receives large uploads of the portals in parts
+- name: Create the directories of tusd
+  file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.owner }}"
+  loop:
+    - {path: "{{ tusd_dir }}", owner: root}
+    - {path: "{{ tusd_upload_dir }}", owner: "{{ user }}"}
+    - {path: "{{ tusd_log_dir }}", owner: "{{ user }}"}
+
 - name: Download tusd
   get_url:
-    url: "{{ tusd_url }}"
-    dest: "{{ tusd_tarball_dest }}"
-    owner: "{{ user }}"
-    group: "{{ group }}"
-  become: yes
+    url: "https://github.com/tus/tusd/releases/download/v{{ tusd_version }}/tusd_linux_{{ debian_arch }}.tar.gz"
+    checksum: "{{ tusd_checksum }}"
+    dest: "/opt/tusd_linux_{{ debian_arch }}-{{ tusd_version }}.tar.gz"
 
-- name: Untar tusd
+- name: Unpack tusd
   unarchive:
-    src: "{{ tusd_tarball_dest }}"
+    src: "/opt/tusd_linux_{{ debian_arch }}-{{ tusd_version }}.tar.gz"
+    dest: "{{ tusd_dir }}"
     remote_src: yes
-    dest: "{{ tusd_install_dir }}"
-    creates: "{{ tusd_dir }}"
-    owner: "{{ user }}"
-    group: "{{ group }}"
-  become: yes
+    creates: "{{ tusd_dir }}/tusd"
+    extra_opts: [--strip-components=1]
+    owner: root
+    group: root
 
-- name: create temporary directory for uploads
-  file:
-    path: "{{ tusd_upload_dir }}"
-    state: directory
-    owner: "{{ user }}"
-    group: "{{ group }}"
-  become: yes
-
-- name: open tusd port {{ tusd_port }}
-  firewalld:
-    port: "{{ tusd_port }}/tcp"
-    zone: public
-    permanent: true
-    state: enabled
-    immediate: yes
-  become: yes
-
-- name: check if SSL certificate exists
-  stat:
-    path: "{{ tusd_ssl_certificate_file }}"
-  register: stat_tusd_ssl_cert_result
-  become: yes
-
-- name: generate certificate if it doesn't exist
-  command: certbot --apache --non-interactive --agree-tos --email "{{ letsencrypt_email }}" -d {{ tusd_vhost_servername }} certonly
-  become: yes
-  when: not stat_tusd_ssl_cert_result.stat.exists
-
-- name: copy SSL enabled tusd virtual host config file
+- name: Copy the unit
   template:
-    src: "tus-vhost.conf.j2"
-    dest: "{{ tusd_httpd_confd_file_location[ansible_os_family] }}"
-    backup: yes
-  become: yes
-  notify:
-    - restart httpd
+    src: tusd.service.j2
+    dest: /etc/systemd/system/tusd.service
+    mode: "0644"
+  notify: restart tusd
 
-- name: Enable site in Apache (Debian)
-  command: a2ensite tus
-  become: yes
-  notify:
-    - restart httpd
-  when: ansible_os_family == "Debian"
-
-- name: double check policycoreutils installed (CentOS)
-  yum: name=policycoreutils-python state=installed
-  become: yes
-  when: ansible_distribution == "CentOS"
-
-- name: double check policycoreutils installed (Rocky)
-  dnf: name=python3-policycoreutils state=installed
-  become: yes
-  when: ansible_distribution == "Rocky"
-
-- name: Copy SELinux type enforcement file
-  copy: src=my-tusd.te dest=/tmp/
-  when: ansible_os_family == "RedHat"
-
-- name: Compile SELinux module file
-  command: checkmodule -M -m -o /tmp/my-tusd.mod /tmp/my-tusd.te
-  when: ansible_os_family == "RedHat"
-
-- name: Build SELinux policy package
-  command: semodule_package -o /tmp/my-tusd.pp -m /tmp/my-tusd.mod
-  when: ansible_os_family == "RedHat"
-
-- name: unLoad SELinux policy package
-  command: semodule -r my-tusd
-  become: yes
-  ignore_errors: True
-  when: ansible_os_family == "RedHat"
-
-- name: Load SELinux policy package
-  command: semodule -i /tmp/my-tusd.pp
-  become: yes
-  when: ansible_os_family == "RedHat"
-
-- name: Remove temporary files
-  file: path={{ item }} state=absent
-  with_items:
-    - /tmp/my-tusd.mod
-    - /tmp/my-tusd.pp
-    - /tmp/my-tusd.te
-  when: ansible_os_family == "RedHat"
-
-- name: copy tus.service systemd unit file
+- name: Cap the log
   template:
-    src: "tus.service.j2"
-    dest: "/etc/systemd/system/tus.service"
-    backup: yes
-  become: yes
+    src: logrotate.j2
+    dest: /etc/logrotate.d/tusd
+    mode: "0644"
 
-- name: copy clean up cron job to /etc/cron.daily
-  template:
-    src: "tus-temp-dir-cleanup.cron.j2"
-    dest: /etc/cron.daily/tus-temp-dir-cleanup.cron
-    mode: 0755
-  become: yes
-  become_user: root
-
-- name: start tusd
-  service:
-    name: tus
+- name: Start tusd
+  systemd_service:
+    name: tusd
     state: started
     enabled: yes
     daemon_reload: yes
-  become: yes
+
+- import_role:
+    name: letsencrypt
+    tasks_from: certificate
+  vars:
+    certbot_plugin: apache
+    certificate_host: "{{ tusd_vhost_servername }}"
+
+- name: Copy the virtual host
+  template:
+    src: tus-vhost.conf.j2
+    dest: /etc/apache2/sites-available/tus.conf
+    mode: "0644"
+  notify: restart httpd
+
+- name: Enable the virtual host
+  command: a2ensite tus
+  args:
+    creates: /etc/apache2/sites-enabled/tus.conf
+  notify: restart httpd

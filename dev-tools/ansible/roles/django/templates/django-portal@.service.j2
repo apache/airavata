@@ -1,0 +1,19 @@
+[Unit]
+Description=Django portal %i
+Requires=django-portal@%i.socket
+After=network-online.target
+RequiresMountsFor={{ user_data_dir }}
+StartLimitIntervalSec=0
+
+[Service]
+User={{ user }}
+Group={{ group }}
+UMask=0022
+Environment=LANG=en_US.UTF-8
+WorkingDirectory=/var/www/portals/django-%i-next/airavata-django-portal
+ExecStart=/var/www/portals/django-%i-next/venv/bin/gunicorn --workers 2 --threads 8 --timeout 300 --umask 0022 --access-logfile - --error-logfile - django_airavata.wsgi
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,89 @@
+#
+#
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+
+---
+- name: Install the key tool of the package source
+  apt:
+    name: [python3-debian, python3-pymysql]
+
+- name: Add MariaDB's package source
+  deb822_repository:
+    name: mariadb
+    types: deb
+    uris: "https://deb.mariadb.org/{{ mariadb_version }}/ubuntu"
+    suites: noble
+    components: main
+    signed_by: https://mariadb.org/mariadb_release_signing_key.pgp
+  register: mariadb_source
+
+- name: Create the data directory
+  file:
+    path: "{{ mariadb_data_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Link to the data directory
+  file:
+    path: /var/lib/mysql
+    src: "{{ mariadb_data_dir }}"
+    state: link
+
+- name: Install MariaDB
+  apt:
+    name: mariadb-server
+    update_cache: "{{ mariadb_source is changed }}"
+
+- name: Copy the settings
+  template:
+    src: 60-airavata.cnf.j2
+    dest: /etc/mysql/mariadb.conf.d/60-airavata.cnf
+    mode: "0644"
+  notify: restart mariadb
+
+- import_role:
+    name: service
+    tasks_from: restart_policy
+  vars:
+    service_name: mariadb
+    service_data_dir: "{{ mariadb_data_dir }}"
+
+- name: Start MariaDB
+  systemd_service:
+    name: mariadb
+    state: started
+    enabled: yes
+
+- meta: flush_handlers
+
+- name: Create the databases
+  ansible.mysql.mysql_db:
+    name: "{{ mariadb_databases }}"
+    encoding: "{{ mariadb_settings['character-set-server'] | default('utf8mb4') }}"
+    login_unix_socket: /run/mysqld/mysqld.sock
+
+- name: Create the account of the programs
+  ansible.mysql.mysql_user:
+    name: "{{ mariadb_user.name }}"
+    host: "{{ mariadb_user.host }}"
+    password: "{{ mariadb_user.password }}"
+    priv: "{{ mariadb_user.priv }}"
+    login_unix_socket: /run/mysqld/mysqld.sock
+    column_case_sensitive: yes
+  no_log: true

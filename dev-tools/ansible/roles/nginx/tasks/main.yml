@@ -1,0 +1,58 @@
+#
+#
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+
+---
+- name: Install nginx
+  apt:
+    name: nginx
+
+- import_role:
+    name: service
+    tasks_from: restart_policy
+  vars:
+    service_name: nginx
+
+- name: Start nginx
+  systemd_service:
+    name: nginx
+    state: started
+    enabled: yes
+
+- import_role:
+    name: letsencrypt
+    tasks_from: certificate
+  vars:
+    certbot_plugin: nginx
+    certificate_host: "{{ keycloak_hostname }}"
+
+- name: Copy the site of Keycloak
+  template:
+    src: keycloak-site.conf.j2
+    dest: "/etc/nginx/sites-available/{{ keycloak_hostname }}.conf"
+    mode: "0644"
+  notify: reload nginx
+
+- name: Enable the site
+  file:
+    path: "/etc/nginx/sites-enabled/{{ keycloak_hostname }}.conf"
+    src: "/etc/nginx/sites-available/{{ keycloak_hostname }}.conf"
+    state: link
+    force: yes
+  notify: reload nginx

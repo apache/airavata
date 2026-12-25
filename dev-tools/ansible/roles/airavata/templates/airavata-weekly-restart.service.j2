@@ -1,0 +1,8 @@
+[Unit]
+Description=Weekly restart of Airavata and its message services
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl stop airavata.service
+ExecStart=-/usr/bin/systemctl restart zookeeper.service rabbitmq-server.service kafka.service kafka-rest-proxy.service
+ExecStart=/usr/bin/systemctl start airavata.service

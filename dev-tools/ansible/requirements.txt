@@ -15,20 +15,6 @@
 # specific language governing permissions and limitations
 # under the License.
 
-ansible==11.6.0
-ansible-core==2.18.6
-certifi==2025.6.15
-cffi==1.17.1
-charset-normalizer==3.4.2
-cryptography==45.0.5
-docker==7.1.0
-idna==3.10
-Jinja2==3.1.6
-MarkupSafe==3.0.2
-packaging==25.0
-pycparser==2.22
-pyparsing==3.2.3
-PyYAML==6.0.2
-requests==2.32.4
-urllib3==2.5.0
-websocket-client==1.8.0
+ansible==15.1.0
+ansible-core==2.22.1
+openstacksdk==4.27.0

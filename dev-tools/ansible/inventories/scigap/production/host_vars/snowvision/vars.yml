@@ -20,16 +20,12 @@
 
 ---
 vhost_servername: "snowvision.scigap.org"
-vhost_ssl: True
-ssl_certificate_file: "/etc/letsencrypt/live/snowvision.scigap.org/cert.pem"
-ssl_certificate_chain_file: "/etc/letsencrypt/live/snowvision.scigap.org/fullchain.pem"
-ssl_certificate_key_file: "/etc/letsencrypt/live/snowvision.scigap.org/privkey.pem"
-
-## Keycloak related variables
+gateway_id: "snowvision"
 tenant_domain: "snowvision"
+portal_title: "SnowVision Gateway"
+admin_emails: "[('Eroma Abeysinghe','eroma@gatech.edu')]"
 oauth_client_key: "{{ vault_oauth_client_key }}"
 oauth_client_secret: "{{ vault_oauth_client_secret }}"
-
 auth_options:
   password:
     name: "SnowVision Gateway"
@@ -38,12 +34,7 @@ auth_options:
       idp_alias: "cilogon"
       logo: "images/cilogon-logo-24x24-b.png"
 
-gateway_id: "snowvision"
 experiment_data_dir: "{{ user_data_dir }}/snowvision"
-gateway_data_store_ssh_public_key: "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCovd8MvofK9SPJZiElqP4rd3xpaHZ7qXK0RFxRQxcCTcAJbDMGubZlo1+N0Io02ZIVkKfdtbee+sznpQ6ri6MMaK1xnYmfyMT5yj/pUZo+g/jIC0PMYQcHpnq49U7Fz2BBYqbc9EAAcU35X4ctof1/UwlWMFa+gegky8NngHBZmZSpgIzVb5jlgti14OD5ETVFG4YvZ2ZRhkQESSuZPFdjxiXoDqsJkF80cD+JTu5LWha1UwhAC2yrGZuI/16WABzx/zUGOS0NK0RYS/giIzVGQSYVp9S8GgZKuvJx3xk7nW6HOMbjpVeukjkWareIkVAWXgFIMptX0QRhL4mcjCIB"
+gateway_data_store_ssh_public_key: "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCNx4SYA3jbYI/7UMyxxU4EoEZNt1T/K0WknVDswipoNBp1Zl+bK1bl3+lFidDpZlKrv2EgKHxKbyyknd2BXhMw9BakzADB15J2f2jiOu72c5mXv82f2eTh44quR3/83mPOrG9olkVy2i1mPF8CJJB+6D3+AeiOZh9m713gnDmjz7J4l+9h+7QyM/k18NnLGqVrZUmY2LofgqFT5TvKYtzsjR23aIdl055Sx3Tjq4yxBBa7wN3RpMv1ozHdUhfuZ+fihr/jb0iekwONT6NTH7V3PJDo9kITqrAFyVf5KgBi1jHGb6HiyiLcMFtqSxTuGSlkEeYRg7uIYNDFsFVo+otx"
+django_tus_uploads: true
 django_user_data_archive_max_age_days: 180
-
-admin_emails: "[('Eroma Abeysinghe','eroma@gatech.edu')]"
-portal_title: "SnowVision Gateway"
-
-...

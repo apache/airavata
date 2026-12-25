@@ -1,0 +1,82 @@
+#
+#
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+
+---
+- import_role:
+    name: build
+  vars:
+    build_name: airavata-data-catalog
+    build_repo: "{{ data_catalog_repo }}"
+    build_version: "{{ data_catalog_git_version }}"
+    build_dockerfile: "{{ role_path }}/../build/files/maven.Dockerfile"
+    build_options: "--build-arg ARTIFACTS=data-catalog-api/server/service/target/*.jar"
+
+- name: Find the built program
+  find:
+    paths: "{{ build_dir }}/airavata-data-catalog-out"
+    patterns: "*.jar"
+  register: data_catalog_jars
+  become: no
+  delegate_to: localhost
+
+- name: Create the directory of the data catalog
+  file:
+    path: "{{ data_catalog_dir }}"
+    state: directory
+    owner: "{{ user }}"
+    group: "{{ group }}"
+
+- name: Copy the program
+  copy:
+    src: "{{ data_catalog_jars.files[0].path }}"
+    dest: "{{ data_catalog_dir }}/data-catalog-api-service.jar"
+    owner: "{{ user }}"
+    group: "{{ group }}"
+    mode: "0755"
+  notify: restart data-catalog
+
+- name: Copy the settings
+  template:
+    src: application.properties.j2
+    dest: "{{ data_catalog_dir }}/application.properties"
+    owner: "{{ user }}"
+    group: "{{ group }}"
+    mode: "0600"
+  notify: restart data-catalog
+
+- name: Copy the unit
+  template:
+    src: data-catalog.service.j2
+    dest: /etc/systemd/system/data-catalog.service
+    mode: "0644"
+  notify: restart data-catalog
+
+- name: Cap the log
+  template:
+    src: logrotate.j2
+    dest: /etc/logrotate.d/data-catalog
+    mode: "0644"
+
+- name: Start the data catalog
+  systemd_service:
+    name: data-catalog
+    state: started
+    enabled: yes
+    daemon_reload: yes

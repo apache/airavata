@@ -19,8 +19,8 @@
 #
 
 ---
-
-# Gracefully reload httpd
-- name: restart httpd
-  service: name=httpd state=reloaded enabled=yes
-  become: yes
+- name: restart keycloak
+  systemd_service:
+    name: keycloak
+    state: restarted
+    daemon_reload: yes

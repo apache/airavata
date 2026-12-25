@@ -1,0 +1,81 @@
+#
+#
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+
+---
+# Takes one part off one server, for example
+#   ansible-playbook -i inventories/scigap/production teardown.yml -e part=kafka
+# and asks for the server's name first. Databases, files of users, logs, disks,
+# certificates and addresses always stay; deploying the part again uses them.
+- hosts: localhost
+  name: Check what is to be removed
+  gather_facts: no
+  vars:
+    # Each part with the groups of servers that run it
+    parts:
+      mariadb: [database, keycloak]
+      keycloak: [keycloak]
+      nginx: [keycloak]
+      zookeeper: [airavata]
+      kafka: [airavata]
+      kafka_rest_proxy: [airavata]
+      rabbitmq: [airavata]
+      airavata: [airavata]
+      haproxy: [airavata]
+      httpd: [portal_servers]
+      tusd: [portal_servers]
+      django: [django]
+      pga: [pga]
+      redis: [smiles_server]
+      postgresql: [smiles_server]
+      data_catalog: [smiles_server]
+      smiles_upload_worker: [smiles_server]
+  vars_prompt:
+    - name: server
+      prompt: "Type the name of the server, or of the gateway for part django, to remove the part from it"
+      private: no
+  tasks:
+    - name: Check the part
+      assert:
+        that: part is defined and part in parts
+        fail_msg: "Set part to one of {{ parts | join(', ') }}"
+
+    - name: Check that this server runs the part
+      assert:
+        that: server in (parts[part] | map('extract', groups) | flatten)
+        fail_msg: "{{ part }} does not run on {{ server }}"
+
+    - name: Select the server
+      add_host:
+        name: "{{ server }}"
+        groups: teardown_target
+        teardown_part: "{{ part }}"
+
+- hosts: teardown_target
+  name: Remove the part
+  become: yes
+  tasks:
+    - name: Read the settings of the PHP portal
+      include_vars: "{{ inventory_dir }}/pga_config/scigap/{{ item }}.yml"
+      loop: [vars, vault]
+      when: teardown_part == 'pga'
+
+    - include_role:
+        name: "{{ teardown_part }}"
+        tasks_from: teardown

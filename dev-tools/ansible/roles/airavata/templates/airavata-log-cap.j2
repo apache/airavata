@@ -1,0 +1,13 @@
+#!/bin/bash
+# {{ ansible_managed }}
+# Keeps the logs of Airavata and Kafka under {{ airavata_log_cap_gb }} GB: the oldest closed files move to log-archive.
+cd {{ data_dir }} || exit 1
+open_inodes=$(find -L /proc/[0-9]*/fd -maxdepth 1 -type f -printf '%D:%i\n' 2>/dev/null | sort -u)
+find airavata-logs logs -xdev -type f -printf '%T@ %k %D:%i %p\n' | sort -rn |
+  awk -v cap=$(({{ airavata_log_cap_gb }} * 1024 ** 2)) '
+    NR == FNR { open[$1]; next }
+    { total += $2 }
+    total > cap && !($3 in open) { sub(/^[^ ]+ [^ ]+ [^ ]+ /, ""); print }' <(echo "$open_inodes") - |
+  while IFS= read -r file; do
+    mkdir -p "log-archive/${file%/*}" && mv -n "$file" "log-archive/$file"
+  done

@@ -19,9 +19,9 @@
 #
 
 ---
-#Master playbook
+# Deploys everything, in the order in which the parts need each other
 - import_playbook: database.yml
-- import_playbook: airavata.yml
 - import_playbook: keycloak.yml
-- import_playbook: pga.yml
-...
+- import_playbook: airavata.yml
+- import_playbook: django.yml
+- import_playbook: pga-scigap-prod.yml

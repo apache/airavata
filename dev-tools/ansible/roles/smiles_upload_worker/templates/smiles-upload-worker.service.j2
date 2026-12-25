@@ -1,0 +1,18 @@
+[Unit]
+Description=SMILES portal bulk upload worker (Celery)
+After=network-online.target redis-server.service data-catalog.service
+Wants=network-online.target redis-server.service
+StartLimitIntervalSec=0
+
+[Service]
+User={{ user }}
+Group={{ group }}
+Environment=LANG=en_US.UTF-8
+WorkingDirectory={{ hostvars['smiles'].doc_root_dir }}/airavata-django-portal
+ExecStart={{ hostvars['smiles'].doc_root_dir }}/venv/bin/python -m celery -A smiles worker -l info --concurrency 1
+Restart=always
+RestartSec=10
+TimeoutStopSec=300
+
+[Install]
+WantedBy=multi-user.target

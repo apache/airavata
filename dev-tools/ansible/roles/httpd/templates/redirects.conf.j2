@@ -1,0 +1,17 @@
+# {{ ansible_managed }}
+{% for old, new in httpd_redirects.items() %}
+<VirtualHost *:80>
+    ServerName {{ old }}
+    RewriteEngine on
+    RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/
+    RewriteRule ^(.*)$ https://{{ new }}$1 [R=301,L]
+</VirtualHost>
+<VirtualHost *:443>
+    ServerName {{ old }}
+    SSLCertificateFile /etc/letsencrypt/live/{{ old }}/fullchain.pem
+    SSLCertificateKeyFile /etc/letsencrypt/live/{{ old }}/privkey.pem
+    Include /etc/letsencrypt/options-ssl-apache.conf
+    RewriteEngine on
+    RewriteRule ^(.*)$ https://{{ new }}$1 [R=301,L]
+</VirtualHost>
+{% endfor %}

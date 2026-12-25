@@ -1,14 +1,19 @@
-# {{ansible_managed}}
-
 [Unit]
 Description=Kafka
-Before=
 After=network.target
+RequiresMountsFor={{ data_dir }}
+StartLimitIntervalSec=0
 
 [Service]
-LOG_DIR={{ kafka_dir }}/logs
-ExecStart={{ kafka_dir }}/bin/kafka-server-start {{ kafka_dir }}/etc/kafka/server.properties
-Restart=on-abort
+User={{ user }}
+Environment=JAVA_HOME={{ java_home }}
+Environment="KAFKA_HEAP_OPTS=-Xmx1G -Xms1G"
+Environment=LOG_DIR={{ data_dir }}/logs/kafka
+Environment=KAFKA_LOG4J_OPTS=-Dlog4j2.configurationFile={{ kafka_dir }}/config/log4j2.yaml
+ExecStart={{ kafka_dir }}/bin/kafka-server-start.sh {{ kafka_dir }}/config/server.properties
+SuccessExitStatus=143
+Restart=always
+RestartSec=20
 
 [Install]
 WantedBy=multi-user.target

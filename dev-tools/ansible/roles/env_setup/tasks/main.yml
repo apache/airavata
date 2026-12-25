@@ -19,98 +19,79 @@
 #
 
 ---
-#Tasks file can include smaller files if wanted
-#All commons tasks goes here
-- name: Create a new user group "{{ group }}"
-  group: name={{ group }}
-  become: yes
+- name: Check that the host runs Ubuntu 24.04
+  assert:
+    that: ansible_facts.distribution == "Ubuntu" and ansible_facts.distribution_version == "24.04"
 
-- name: Create a new user "{{ user }}"
-  user: name={{ user }} group={{ group }}
-  become: yes
+- name: Create the group {{ group }}
+  group:
+    name: "{{ group }}"
 
-- name: Install Firewalld (RedHat)
-  yum: name=firewalld state=latest update_cache=yes
-  become: yes
-  when: ansible_os_family == "RedHat"
+- name: Create the user {{ user }}
+  user:
+    name: "{{ user }}"
+    group: "{{ group }}"
+    shell: /bin/bash
 
-- name: Install Firewalld (Debian)
-  apt: name=firewalld state=latest update_cache=yes
-  become: yes
-  when: ansible_os_family == "Debian"
+- name: Install what the other roles need
+  apt:
+    name:
+      - acl # lets Ansible become an unprivileged user
+      - logrotate
+      - rsync
+    update_cache: yes
+    cache_valid_time: 3600
 
+- name: Create the settings directory of the system log
+  file:
+    path: /etc/systemd/journald.conf.d
+    state: directory
+    mode: "0755"
 
-  # TODO: stop iptables service, can't have both iptables and firewalld on same host
-# firewalld is just a frontend for iptables - so we can't remove it
-  # if we try to stop non existing service ansible fails.
-# - name: Stop iptables, ip6tables services
-#   service: name="{{ item }}" state=stopped
-#   with_items:
-#     - iptables
-#     - ip6tables
-
-- name: Start firewalld service
-  service: name=firewalld state=started
-  become: yes
-
-- name: open firewall port 22 for SSH connections (Redhat or Rocky)
-  firewalld: port="22/tcp"
-             zone=public permanent=true state=enabled immediate=yes
-  become: yes
-  when: ansible_os_family == "RedHat"
-
-# Issues with firewalld module on Ubuntu https://github.com/ansible/ansible/issues/24855
-# So as workaround, just calling firewall-cmd directly for now
-- name: open firewall port 22 for SSH connections (Debian)
-  command: firewall-cmd --zone=public --add-port=22/tcp
-  become: yes
-  when: ansible_os_family == "Debian"
-
-- name: open firewall port 22 for SSH connections permanently (Debian)
-  command: firewall-cmd --zone=public --permanent --add-port=22/tcp
-  become: yes
-  when: ansible_os_family == "Debian"
-
-# Automatic security updates installation
-
-- name: Install yum-cron, yum-utils (CentOS)
-  yum: name={{ item }} state=latest update_cache=yes
-  become: yes
-  when: ansible_distribution == "CentOS"
-  with_items:
-    - yum-cron
-    - yum-utils
-
-- name: Copy yum-cron.conf config file (CentOS)
+- name: Cap the system log
   copy:
-    src: yum-cron.conf
-    dest: /etc/yum/yum-cron.conf
-    backup: yes
-  become: yes
-  when: ansible_distribution == "CentOS"
+    dest: /etc/systemd/journald.conf.d/size.conf
+    mode: "0644"
+    content: |
+      [Journal]
+      SystemMaxUse=300M
+  notify: restart journald
 
-- name: Enable and start yum-cron
-  service: name=yum-cron state=started enabled=yes daemon_reload=yes
-  become: yes
-  when: ansible_distribution == "CentOS"
+# A new disk needs a file system first, see README.md
+- name: Mount the data disk
+  ansible.posix.mount:
+    path: "{{ data_dir }}"
+    src: "UUID={{ data_volume_uuid }}"
+    fstype: ext4
+    opts: defaults,noatime,nofail,x-systemd.device-timeout=120s
+    passno: "2"
+    state: mounted
+  when: data_volume_uuid | default('', true) != ''
 
-- name: Install dnf-automatic (Rocky)
-  dnf:
-    name: dnf-automatic
-  become: yes
-  when: ansible_distribution == "Rocky"
+- name: Create the directories on the data disk
+  file:
+    path: "{{ item }}"
+    state: directory
+  loop: "{{ [data_dir] + (data_links | default([]) + data_bind_mounts | default([])) | map(attribute='src') }}"
 
-- name: Copy dnf-cron.conf config file (Rocky)
-  copy:
-    src: dnf-cron.conf
-    dest: /etc/dnf/automatic.conf
-    backup: yes
-  become: yes
-  when: ansible_distribution == "Rocky"
+- name: Create the parent directories of the links
+  file:
+    path: "{{ item.path | dirname }}"
+    state: directory
+  loop: "{{ data_links | default([]) }}"
 
-- name: Enable and start dnf-cron (Rocky)
-  service: name=dnf-automatic.timer enabled=yes daemon_reload=yes
-  become: yes
-  when: ansible_distribution == "Rocky"
+- name: Link to directories on the data disk
+  file:
+    path: "{{ item.path }}"
+    src: "{{ item.src }}"
+    state: link
+  loop: "{{ data_links | default([]) }}"
 
-...
+- name: Mount directories of the data disk elsewhere
+  ansible.posix.mount:
+    path: "{{ item.path }}"
+    src: "{{ item.src }}"
+    fstype: none
+    opts: "bind,nofail,x-systemd.requires-mounts-for={{ data_dir }}"
+    state: mounted
+  loop: "{{ data_bind_mounts | default([]) }}"

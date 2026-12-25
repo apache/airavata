@@ -1,0 +1,15 @@
+# {{ ansible_managed }}
+db=mariadb
+db-url=jdbc:mariadb://127.0.0.1:3306/{{ mariadb_databases[0] }}
+db-username={{ mariadb_user.name }}
+db-password={{ mariadb_user.password }}
+hostname=https://{{ keycloak_hostname }}/auth
+http-enabled=true
+http-host=127.0.0.1
+http-port={{ keycloak_port }}
+http-management-host=127.0.0.1
+http-management-port=9000
+http-relative-path=/auth
+proxy-headers=xforwarded
+health-enabled=true
+cache=local

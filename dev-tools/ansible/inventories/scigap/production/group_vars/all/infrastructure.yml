@@ -1,0 +1,74 @@
+#
+#
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+
+---
+# The servers on Jetstream2. project is the name of a cloud in clouds.yaml:
+# cis250568 is ACCESS allocation CIS250568 (SciGaP), che070035 is CHE070035
+# (SMILES).
+server_image: "Featured-Ubuntu24"
+server_key_name: "yasith"
+
+servers:
+  prod-scigap-db:
+    project: cis250568
+    description: "SciGaP production: only the ports prod-scigap-db needs"
+    flavor: m3.quad
+    boot_disk_gb: 60
+    data_disk: prod-scigap-db-data
+    data_disk_gb: 500
+    open_ports: [22]
+    # Airavata and the portals, by public and by private address
+    restricted_port: 3306
+    restricted_port_clients: [149.165.171.64, 10.1.216.186, 149.165.151.145, 10.1.216.233, 149.165.159.125]
+  prod-scigap-keycloak:
+    project: cis250568
+    description: "SciGaP production: only the ports prod-scigap-keycloak needs"
+    flavor: m3.small
+    boot_disk_gb: 60
+    data_disk: prod-scigap-keycloak-data
+    data_disk_gb: 10
+    open_ports: [22, 80, 443]
+  prod-scigap-airavata:
+    project: cis250568
+    description: "SciGaP production: only the ports prod-scigap-airavata needs"
+    flavor: m3.quad
+    boot_disk_gb: 200
+    data_disk: prod-scigap-airavata-data
+    data_disk_gb: 5000
+    # 8082 takes the job reports of the compute clusters, 80 certbot's checks
+    open_ports: [22, 80, 8082, 8930, 8962, 9930]
+    restricted_port: 7878
+    restricted_port_clients: [149.165.151.145, 10.1.216.233, 149.165.159.125, 149.165.171.64]
+  prod-scigap-portal:
+    project: cis250568
+    description: "SciGaP production: only the ports prod-scigap-portal needs"
+    flavor: m3.quad
+    boot_disk_gb: 240
+    data_disk: prod-scigap-portal-data
+    data_disk_gb: 5000
+    # 49528 is Jetstream2's browser desktop
+    open_ports: [22, 80, 443, 49528]
+  prod-smiles-portal:
+    project: che070035
+    flavor: m3.small
+    boot_disk_gb: 60
+    data_disk: prod-smiles-data
+    data_disk_gb: 100
+    security_group: exosphere # Jetstream2's own group, open for all ports

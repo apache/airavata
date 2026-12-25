@@ -19,47 +19,13 @@
 #
 
 ---
+- name: Look for an installed certbot
+  command: which certbot
+  register: certbot
+  changed_when: false
+  failed_when: false
 
-- include_tasks: install_deps_{{ ansible_distribution }}_{{ ansible_distribution_major_version }}.yml
-  when: ansible_os_family == "RedHat"
-
-- name: add Certbot PPA repository
-  apt_repository:
-    repo: "ppa:certbot/certbot"
-  become: yes
-  when: ansible_os_family == "Debian"
-
-
-
-- name: Install Certbot and dependencies (Debian)
-  apt: name={{ item }} state=latest update_cache=yes
-  with_items:
-    - certbot
-    - python-certbot-apache
-  become: yes
-  when: ansible_os_family == "Debian"
-
-
-# Note: on Ubuntu crontab is automatically created to run cert renewal. Only
-# CentOS requires enabling the certbot-renew timer.
-
-- name: enable certbot (letsencrypt) renewal
-  systemd:
-    enabled: true
-    name: certbot-renew
-    daemon_reload: true
-  become: true
-  become_user: root
-  when: ansible_os_family == "RedHat"
-
-
-- name: enable certbot (letsencrypt) renewal timer
-  systemd:
-    state: started
-    enabled: true
-    name: certbot-renew.timer
-    daemon_reload: true
-  become: true
-  become_user: root
-  when: ansible_os_family == "RedHat"
-
+- name: Install certbot
+  apt:
+    name: "{{ ['certbot'] + (['python3-certbot-' ~ certbot_plugin] if certbot_plugin != 'standalone' else []) }}"
+  when: certbot.rc != 0

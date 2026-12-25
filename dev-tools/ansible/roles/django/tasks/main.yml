@@ -19,356 +19,180 @@
 #
 
 ---
-# Need database facts to populate db connection info in settings_local.py
-- name: Gather facts about database servers
-  setup:
-  delegate_to: "{{item}}"
-  delegate_facts: True
-  with_items:
-  - "{{ django_database_hosts }}"
-
-# Use 'apply' to propagate delegate_to and become* to included tasks, see
-# https://github.com/ansible/ansible/issues/35398
-- name: Run tasks to setup Django database
-  include_tasks: database.yml
-  args:
-    apply:
-      delegate_to: "{{ item }}"
-      become: yes
-      become_user: "{{ hostvars[item]['user'] }}"
-  vars:
-    delegated_host: "{{ item }}"
-    django_public_ip: "{{ ansible_host }}"
-    django_internal_ip: "{{ ansible_default_ipv4.address }}"
-  with_items:
-  - "{{ django_database_hosts }}"
-
-- name: Create root directory
-  file: path="{{ doc_root_dir }}" state=directory owner="{{user}}" group="{{group}}"
-  become: yes
-
-- name: Create local temp directory for django portal clone and build
-  local_action:
-    module: tempfile
-    # The temp directory must be in a location that allows it to be mounted
-    # into the Docker container. On macOS the default behavior creates temp
-    # directories in /var but /var isn't available to Docker containers.
-    path: /tmp
+# One gateway's portal, which runs as django-portal@<gateway_id>
+- name: Create the directories
+  file:
+    path: "{{ item }}"
     state: directory
-  register: airavata_django_portal_tempdir
-  run_once: true
-
-- name: Make local temp directory for django portal clone world readable
-  local_action:
-    module: file
-    # The Django portal clone directory needs to be world readable on the
-    # remote server and rsync preserves permissions, so make the local clone
-    # directory world readable
-    path: "{{ airavata_django_portal_tempdir.path }}"
-    mode: o+rx
-  run_once: true
-
-- name: git clone {{ airavata_django_git_branch }} branch of {{ airavata_django_repo }}
-  local_action:
-    module: git
-    repo: "{{ airavata_django_repo }}"
-    dest: "{{ airavata_django_portal_tempdir.path }}"
-    version: "{{ airavata_django_git_branch }}"
-    update: yes
-    force: yes
-  run_once: true
-
-# TODO: check if Docker is running (docker_host_info can_talk_to_docker https://docs.ansible.com/ansible/latest/modules/docker_host_info_module.html#return-values)
-# NOTE: docker_host_info only available from Ansible 2.8
-# - name: check if Docker is running
-#   local_action:
-#     module: docker_host_info
-#   register: docker_result
-#   run_once: true
-#
-# - name: Fail if Docker isn't running
-#   local_action:
-#     module: fail
-#     msg: Docker daemon isn't running or isn't accessible. Start Docker daemon and then rerun this playbook.
-#   when: not docker_result.can_talk_to_docker
-#   run_once: true
-
-- name: build airavata-django-portal Docker image
-  local_action:
-    module: docker_image
-    build:
-      path: "{{ airavata_django_portal_tempdir.path }}/"
-    name: airavata-django-portal
-    force_source: true
-    force_tag: true
-    source: build
-  run_once: true
-
-- name: create Docker container so we can copy built files out of it
-  local_action:
-    module: docker_container
-    # Don't need to start the container, just create it
-    state: present
-    name: ansible-airavata-django-portal
-    image: airavata-django-portal
-  run_once: true
-
-- name: copy built JS files from Docker container
-  local_action: command docker cp ansible-airavata-django-portal:/code/{{ item }}/. {{ airavata_django_portal_tempdir.path }}/{{ item }}
-  run_once: true
-  with_items: "{{ django_portal_js_build_dirs }}"
-
-- name: remove Docker container
-  local_action:
-    module: docker_container
-    state: absent
-    name: ansible-airavata-django-portal
-  run_once: true
-
-- name: rsync built Django code to {{ airavata_django_checkout }}
-  synchronize:
-    src: "{{ airavata_django_portal_tempdir.path }}/"
-    dest: "{{ airavata_django_checkout }}"
-    rsync_opts:
-      - "--exclude=node_modules"
-      - "--exclude=.git"
-      # Don't copy over wsgi.py just yet since that triggers a restart of uwsgi
-      - "--exclude=wsgi.py"
-    # Bug: become_user doesn't work with synchronize: https://github.com/ansible/ansible/issues/29698
-    rsync_path: "sudo -u {{ user }} rsync"
-  # become: yes
-  # become_user: "{{user}}"
-  notify:
-    - restart uwsgi
-    - delete older files
-
-- name: rsync built Django code to {{ airavata_django_checkout }}, deleting older built files
-  synchronize:
-    src: "{{ airavata_django_portal_tempdir.path }}/{{ item }}/"
-    dest: "{{ airavata_django_checkout }}/{{ item }}"
-    delete: yes
-    rsync_opts:
-      - "--exclude=node_modules"
-    # Bug: become_user doesn't work with synchronize: https://github.com/ansible/ansible/issues/29698
-    rsync_path: "sudo -u {{ user }} rsync"
-  # become: yes
-  # become_user: "{{user}}"
-  notify:
-    - restart uwsgi
-    - delete older files
-  with_items: "{{ django_portal_js_build_dirs }}"
-
-- name: Create virtual environment for Django portal and update pip, setuptools and wheel
-  pip:
-    name: "{{ item }}"
-    virtualenv: "{{ django_venv_dir }}"
-    virtualenv_command: "{{ python_virtualenv_command }}"
-    chdir: "{{ airavata_django_checkout }}"
-    state: latest
-  become: yes
-  become_user: "{{user}}"
-  with_list:
-    - pip
-    - setuptools
-    - wheel
-
-- name: Install dependencies in virtual environment for Django portal
-  pip:
-    requirements: "{{ item }}"
-    virtualenv: "{{ django_venv_dir }}"
-    virtualenv_command: "{{ python_virtualenv_command }}"
-    chdir: "{{ airavata_django_checkout }}"
-  become: yes
-  become_user: "{{user}}"
-  with_list:
-    - "{{ airavata_django_checkout }}/requirements.txt"
-    - "{{ airavata_django_checkout }}/requirements-mysql.txt"
-
-- name: Install additional dependencies
-  pip:
-    name: "{{ item.name }}"
-    virtualenv: "{{ django_venv_dir }}"
-    editable: "{{ item.editable | default(false) }}"
-  become: yes
-  become_user: "{{user}}"
-  loop: "{{ airavata_django_extra_dependencies }}"
-
-- name: Copy the settings_local.py file
-  template: src={{ django_settings_local_template }} dest="{{ airavata_django_checkout }}/django_airavata/settings_local.py" owner="{{user}}" group="{{group}}"
-  become: yes
-  notify:
-    - restart uwsgi
-
-- name: Run Django's manage.py migrate
-  django_manage:
-    command: migrate
-    app_path: "{{ airavata_django_checkout }}"
-    virtualenv: "{{ django_venv_dir }}"
-  become: yes
-  become_user: "{{user}}"
-
-- name: Run Django's manage.py set_wagtail_site based on hostname
-  django_manage:
-    command: set_wagtail_site
-    app_path: "{{ airavata_django_checkout }}"
-    virtualenv: "{{ django_venv_dir }}"
-  become: yes
-  become_user: "{{user}}"
-  # if there are no Django Portal pages in Wagtail, then this command fails,
-  # but we can ignore it until Wagtail pages are created
-  ignore_errors: yes
-
-- name: Run Django's manage.py collectstatic
-  django_manage:
-    command: "collectstatic -i node_modules --noinput"
-    app_path: "{{ airavata_django_checkout }}"
-    virtualenv: "{{ django_venv_dir }}"
-  become: yes
-  become_user: "{{user}}"
-  notify:
-    - restart uwsgi
-    - delete older files
-
-# TODO: this is really slow with lots of files
-- name: Create experiment data dir
-  file: path="{{ experiment_data_dir }}" state=directory owner="{{user}}" group="{{group}}" recurse=no follow=yes
-  become: yes
-
-- name: Create file upload tmp dir
-  file: path="{{ file_upload_tmp_dir }}" state=directory owner="{{user}}" group="{{group}}" recurse=yes
-  become: yes
-
-- name: set selinux context to allow read on static directory
-  sefcontext:
-    target: "{{ doc_root_dir }}/static(/.*)?"
-    setype: httpd_sys_content_t
-    state: present
-  become: yes
-  notify:
-    - restart httpd
-  when: ansible_os_family == "RedHat"
-
-- name: set selinux context to allow exec on virtual env directory
-  sefcontext:
-    target: "{{ django_venv_dir }}(/.*)?"
-    setype: httpd_sys_script_exec_t
-    state: present
-  become: yes
-  notify:
-    - restart httpd
-  when: ansible_os_family == "RedHat"
-
-- name: set selinux context to allow read/write on django directory
-  sefcontext:
-    target: "{{ airavata_django_checkout }}(/.*)?"
-    setype: httpd_sys_rw_content_t
-    state: present
-  become: yes
-  notify:
-    - restart httpd
-  when: ansible_os_family == "RedHat"
-
-- name: Allow Django code to execute Java code (Pyjnius, see https://github.com/SciGaP/simccs-maptool)
-  seboolean:
-    name: httpd_execmem
-    state: yes
-    persistent: yes
-  become: yes
-  when: ansible_os_family == "RedHat"
-
-# some Python libraries want to write files to /tmp and execute them, see
-# https://bugzilla.redhat.com/show_bug.cgi?id=645193 for more details
-- name: Allow Django code to exec in tmp directory
-  seboolean:
-    name: httpd_tmp_exec
-    state: yes
-    persistent: yes
-  become: yes
-  when: ansible_os_family == "RedHat"
-
-- name: run restorecon on those directories
-  command: restorecon -F -R {{ doc_root_dir }}
-  become: yes
-  when: ansible_os_family == "RedHat"
-
-- name: copy virtual host config file
-  template: src={{ django_vhost_template }} dest={{ httpd_confd_file_location[ansible_os_family] }} backup=yes
-  become: yes
-  notify:
-    - restart httpd
-  when: not vhost_ssl
-
-- name: check if SSL certificate exists
-  stat:
-    path: "{{ ssl_certificate_file }}"
-  register: stat_ssl_cert_result
-  become: yes
-  when: vhost_ssl
-
-- name: generate certificate if it doesn't exist
-  command: certbot --apache --non-interactive --agree-tos --email "{{ letsencrypt_email }}" -d {{ vhost_servername }} certonly
-  become: yes
-  when: vhost_ssl and not stat_ssl_cert_result.stat.exists
-
-- name: copy SSL enabled virtual host config file
-  template: src={{ django_ssl_vhost_template }} dest={{ httpd_confd_file_location[ansible_os_family] }} backup=yes
-  become: yes
-  notify:
-    - restart httpd
-  when: vhost_ssl
-
-- name: Enable site in Apache (Debian)
-  command: a2ensite {{ django_vhost_conf_name }}
-  become: yes
-  notify:
-    - restart httpd
-  when: ansible_os_family == "Debian"
-
-- name: copy user's SSH key for the gateway data store
-  authorized_key:
-    user: "{{user}}"
-    key: "{{ gateway_data_store_ssh_public_key }}"
-  become: yes
-  when: gateway_data_store_ssh_public_key != ""
-
-- name: Copy the wsgi.py file
-  copy:
-    src: "{{ airavata_django_portal_tempdir.path }}/django_airavata/wsgi.py"
-    dest: "{{ airavata_django_checkout }}/django_airavata/wsgi.py"
     owner: "{{ user }}"
     group: "{{ group }}"
+  loop:
+    - "{{ doc_root_dir }}"
+    - "{{ experiment_data_dir }}"
+    - "{{ experiment_data_dir }}/tmp"
+
+# Keeps the server's settings and the pictures that editors uploaded
+- name: Copy the portal
+  ansible.posix.synchronize:
+    src: "{{ build_dir }}/airavata-django-portal/"
+    dest: "{{ django_checkout }}/"
+    delete: yes
+    owner: no
+    group: no
+    rsync_path: "sudo -u {{ user }} rsync" # the files belong to that user
+    rsync_opts:
+      - "--exclude=.git"
+      - "--exclude=__pycache__"
+      - "--exclude=*.egg-info"
+      - "--exclude=/django_airavata/settings_local.py"
+      - "--exclude=/django_airavata/media"
+  notify: restart portal
+
+- name: Copy the portal's SDK
+  ansible.posix.synchronize:
+    src: "{{ build_dir }}/airavata-django-portal-sdk/"
+    dest: "{{ doc_root_dir }}/airavata-django-portal-sdk/"
+    delete: yes
+    owner: no
+    group: no
+    rsync_path: "sudo -u {{ user }} rsync" # the files belong to that user
+    rsync_opts:
+      - "--exclude=.git"
+      - "--exclude=build"
+      - "--exclude=*.egg-info"
+  register: portal_sdk
+  notify: restart portal
+
+- name: Copy the gateway's own apps
+  ansible.posix.synchronize:
+    src: "{{ build_dir }}/{{ item.name }}-out/"
+    dest: "{{ doc_root_dir }}/{{ item.name }}/"
+    delete: yes
+    owner: no
+    group: no
+    rsync_path: "sudo -u {{ user }} rsync" # the files belong to that user
+    rsync_opts:
+      - "--exclude=/*/src" # of the pages, which are built already
+      - "--exclude=__pycache__"
+      - "--exclude=*.egg-info"
+  loop: "{{ django_apps }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: portal_apps
+  notify: restart portal
+
+- name: Install the portal
+  throttle: 1 # the portals of a server share pip's cache
   become: yes
-  notify:
-    - restart uwsgi
+  become_user: "{{ user }}"
+  notify: restart portal
+  block:
+    - name: Create the virtual environment
+      command: python3 -m venv {{ doc_root_dir }}/venv
+      args:
+        creates: "{{ doc_root_dir }}/venv/bin/pip"
+      register: portal_venv
 
-- name: remove Django portal clone temp directory
-  local_action:
-    module: file
-    state: absent
-    path: "{{ airavata_django_portal_tempdir.path }}"
-  run_once: true
+    - name: Install the SDK
+      pip:
+        name: "file://{{ doc_root_dir }}/airavata-django-portal-sdk"
+        virtualenv: "{{ doc_root_dir }}/venv"
+        extra_args: "{{ '--force-reinstall --no-deps' if portal_sdk is changed else '' }}"
+      changed_when: portal_sdk is changed or portal_venv is changed # pip always says so
 
-- name: add domain to Zabbix monitoring checklist
-  lineinfile:
-    path: /etc/zabbix/domain_checklist
-    line: "{{ vhost_servername }}"
-    create: yes
-  become: yes
-  when: vhost_ssl
+    - name: Install the portal and its libraries
+      pip:
+        requirements: "{{ django_checkout }}/{{ item }}"
+        virtualenv: "{{ doc_root_dir }}/venv"
+        chdir: "{{ django_checkout }}"
+      loop: [requirements.txt, requirements-mysql.txt]
 
-- name: add redirect domain to Zabbix monitoring checklist
-  lineinfile:
-    path: /etc/zabbix/domain_checklist
-    line: "{{ vhost_server_redirect }}"
-    create: yes
-  become: yes
-  when: vhost_ssl and vhost_server_redirect_ssl_certificate_file is defined
+    - name: Install the program that runs the portal
+      pip:
+        name: "gunicorn=={{ gunicorn_version }}"
+        virtualenv: "{{ doc_root_dir }}/venv"
 
-- name: Install archive_user_data.cron script
+    # Some apps run yarn when installed, but their pages are built already
+    - name: Skip the page builds of the apps
+      file:
+        path: "{{ doc_root_dir }}/venv/bin/yarn"
+        src: /bin/true
+        state: link
+
+    - name: Install the gateway's own apps
+      pip:
+        name: "{{ doc_root_dir }}/{{ item.name }}"
+        editable: yes
+        virtualenv: "{{ doc_root_dir }}/venv"
+      changed_when: portal_apps is changed or portal_venv is changed # pip always says so
+      loop: "{{ django_apps }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+- name: Copy the settings
   template:
-    src: archive_user_data.cron.j2
-    dest: /etc/cron.daily/{{ gateway_id }}-archive_user_data.cron
-    mode: 0755
+    src: settings_local.py.j2
+    dest: "{{ django_checkout }}/django_airavata/settings_local.py"
+    owner: "{{ user }}"
+    group: "{{ group }}"
+    mode: "0600"
+  notify: restart portal
+
+- name: Bring the portal's database and files up to date
+  command: "{{ doc_root_dir }}/venv/bin/python manage.py {{ item }}"
+  args:
+    chdir: "{{ django_checkout }}"
+  loop:
+    - migrate --noinput
+    - collectstatic --noinput --ignore node_modules
+  register: portal_command
+  changed_when: "'Applying ' in portal_command.stdout"
   become: yes
-  become_user: root
-  when: django_user_data_archive_max_age_days and django_user_data_archive_max_age_days|int > 0
+  become_user: "{{ user }}"
+  notify: restart portal
+
+# Fails on a new portal, which has no pages yet
+- name: Tell the portal its host name
+  command: "{{ doc_root_dir }}/venv/bin/python manage.py set_wagtail_site"
+  args:
+    chdir: "{{ django_checkout }}"
+  become: yes
+  become_user: "{{ user }}"
+  changed_when: false
+  failed_when: false
+
+- name: Allow Airavata to reach the gateway's files
+  throttle: 1 # the portals of a server share this file
+  ansible.posix.authorized_key:
+    user: "{{ user }}"
+    key: "{{ gateway_data_store_ssh_public_key }}"
+
+- name: Create the directory for the time limit
+  file:
+    path: "/etc/systemd/system/django-portal@{{ gateway_id }}.service.d"
+    state: directory
+    mode: "0755"
+  when: django_request_timeout is defined
+
+- name: Set the time limit of requests
+  template:
+    src: timeout.conf.j2
+    dest: "/etc/systemd/system/django-portal@{{ gateway_id }}.service.d/timeout.conf"
+    mode: "0644"
+  when: django_request_timeout is defined
+  notify: restart portal
+
+- name: Start the portal
+  systemd_service:
+    name: "django-portal@{{ gateway_id }}.{{ item }}"
+    state: started
+    enabled: yes
+    daemon_reload: yes
+  loop: [socket, service]
+
+# certbot and Apache serve all portals of a server, so take turns
+- name: Put the portal on the web
+  include_tasks:
+    file: vhost.yml
+    apply:
+      throttle: 1

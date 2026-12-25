@@ -19,31 +19,47 @@
 #
 
 ---
-# Run the following setup once per server (each server can have one or more Django vhosts)
-- hosts: django
+# --limit seagrid deploys only that gateway's portal
+- hosts: portal_servers
+  name: Prepare the web servers of the portals
+  become: yes
+  roles:
+    - {role: env_setup, tags: always}
+    - {role: letsencrypt, certbot_plugin: apache, tags: httpd}
+    - {role: httpd, tags: httpd}
+    - {role: tusd, tags: tusd, when: "inventory_hostname not in groups['smiles_server']"}
   tasks:
-    - group_by: key=django_{{ ansible_hostname }}
-- hosts: django
-  name: webserver setup
-  roles:
-    - role: env_setup
-      when: inventory_hostname == groups['django_' +  ansible_hostname][0]
-    # Oracle JDK is needed by Django apps that call Java code (e.g., SimCCS Maptool)
-    # - role: java
-    #   when: inventory_hostname == groups['django_' +  ansible_hostname][0] and ansible_os_family == "RedHat"
-    - role: httpd
-      when: inventory_hostname == groups['django_' +  ansible_hostname][0]
-    - role: letsencrypt
-      when: inventory_hostname == groups['django_' +  ansible_hostname][0]
-    - role: django_setup
-      when: inventory_hostname == groups['django_' +  ansible_hostname][0]
-    - role: tusd
-      when: inventory_hostname == groups['django_' +  ansible_hostname][0] and tusd_vhost_servername is defined and tusd_vhost_servername
+    - import_role:
+        name: django
+        tasks_from: server
+      tags: django
 
-# Create a django virtual host
-- hosts: django
-  name: Create/update Django portal for gateway
+- hosts: smiles_server
+  name: Deploy the services of the SMILES portal
+  become: yes
   roles:
-    - django
+    - {role: redis, tags: redis}
+    - {role: postgresql, tags: postgresql}
+    - {role: java, tags: data_catalog}
+    - {role: data_catalog, tags: data_catalog}
 
-...
+- hosts: django
+  name: Deploy the portals
+  become: yes
+  tags: django
+  tasks:
+    - include_role:
+        name: django
+        tasks_from: build
+        apply:
+          tags: django
+      run_once: true
+
+    - import_role:
+        name: django
+
+- hosts: smiles_server
+  name: Deploy the upload worker of the SMILES portal
+  become: yes
+  roles:
+    - {role: smiles_upload_worker, tags: smiles_upload_worker}

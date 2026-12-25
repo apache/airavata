@@ -1,0 +1,17 @@
+[Unit]
+Description=Airavata data catalog API
+After=network.target postgresql@16-main.service
+StartLimitIntervalSec=0
+
+[Service]
+User={{ user }}
+WorkingDirectory={{ data_catalog_dir }}
+ExecStart={{ java_home }}/bin/java -jar data-catalog-api-service.jar --spring.config.location=file:./application.properties
+StandardOutput=append:{{ data_catalog_dir }}/app.log
+StandardError=inherit
+SuccessExitStatus=143
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -19,33 +19,17 @@
 #
 
 ---
-- hosts: database
-  gather_facts: True
-
-- hosts: zookeeper
-  tags: zookeeper, airavata
+# Each service has a tag, for example --tags kafka
+- hosts: airavata
+  name: Deploy Airavata and the services it runs on
+  become: yes
   roles:
-    - env_setup
-    - java
-    - zookeeper
-
-- hosts: rabbitmq
-  tags: rabbitmq, airavata
-  roles:
-    - env_setup
-    - rabbitmq
-
-- hosts: api-orch
-  tags: api-orch, airavata
-  roles:
-    - env_setup
-    - java
-    - role: common
-      become: yes
-      become_user: "{{user}}"
-    - letsencrypt
-    - role: api-orch
-      become: yes
-      become_user: "{{user}}"
-
-...
+    - {role: env_setup, tags: always}
+    - {role: java, tags: always}
+    - {role: zookeeper, tags: zookeeper}
+    - {role: kafka, tags: kafka}
+    - {role: kafka_rest_proxy, tags: kafka_rest_proxy}
+    - {role: rabbitmq, tags: rabbitmq}
+    - {role: airavata, tags: airavata}
+    - {role: letsencrypt, tags: haproxy}
+    - {role: haproxy, tags: haproxy}

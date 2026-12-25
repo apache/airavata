@@ -19,22 +19,5 @@
 #
 
 ---
-tusd_httpd_confd_file_location:
-  RedHat: "/etc/httpd/conf.d/tus.conf"
-  Debian: "/etc/apache2/sites-available/tus.conf"
-httpd_name:
-  Debian: apache2
-  RedHat: httpd
-
-tusd_install_dir: "/home/{{user}}"
-tusd_url: "https://github.com/tus/tusd/releases/download/0.13.3/tusd_linux_amd64.tar.gz"
-tusd_tarball_dest: "{{tusd_install_dir}}/{{tusd_url | basename}}"
-tusd_dir: "{{tusd_install_dir}}/tusd_linux_amd64"
-tusd_upload_dir: "{{real_user_data_dir}}/tus-temp-dir"
-tusd_port: 10080
-tusd_ssl_certificate_file:
-  "/etc/letsencrypt/live/{{ tusd_vhost_servername }}/cert.pem"
-tusd_ssl_certificate_chain_file:
-  "/etc/letsencrypt/live/{{ tusd_vhost_servername }}/fullchain.pem"
-tusd_ssl_certificate_key_file:
-  "/etc/letsencrypt/live/{{ tusd_vhost_servername }}/privkey.pem"
+tusd_dir: "/opt/tusd-{{ tusd_version }}"
+tusd_log_dir: "{{ user_home }}/tusd_linux_amd64"

@@ -1,16 +1,17 @@
-# {{ansible_managed}}
-
 [Unit]
 Description=ZooKeeper
-
+RequiresMountsFor={{ data_dir }}
+StartLimitIntervalSec=0
 
 [Service]
 Type=forking
-ExecStart={{zookeeper_dir}}/bin/zkServer.sh start
-ExecStop={{ zookeeper_dir }}/bin/zkServer.sh stop
-Restart=always
-TimeoutSec=300
 User={{ user }}
+ExecStart={{ zookeeper_dir }}/bin/zkServer.sh start
+ExecStop={{ zookeeper_dir }}/bin/zkServer.sh stop
+SuccessExitStatus=143
+Restart=always
+RestartSec=5
+TimeoutSec=300
 
 [Install]
 WantedBy=multi-user.target

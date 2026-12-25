@@ -1,0 +1,17 @@
+[Unit]
+Description=Kafka REST proxy
+After=network.target kafka.service
+RequiresMountsFor={{ data_dir }}
+StartLimitIntervalSec=0
+
+[Service]
+User={{ user }}
+Environment=JAVA_HOME={{ java_home }}
+Environment=LOG_DIR={{ data_dir }}/logs/kafka-rest
+ExecStart={{ kafka_rest_dir }}/bin/kafka-rest-start {{ kafka_rest_dir }}/etc/kafka-rest/kafka-rest.properties
+SuccessExitStatus=143
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

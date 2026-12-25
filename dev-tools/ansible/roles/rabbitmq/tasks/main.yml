@@ -19,83 +19,39 @@
 #
 
 ---
-################################################################################
-# Setup and run rabbitmq
-- name: Install erlang latest version (CentOS)
-  yum: name=https://www.rabbitmq.com/releases/erlang/erlang-18.3-1.el7.centos.x86_64.rpm state=present
-  become: yes
-  when: ansible_distribution == "CentOS"
+- name: Install RabbitMQ
+  apt:
+    name: [rabbitmq-server, python3-requests] # Ansible needs the latter
 
-- name: Install erlang latest version (Rocky)
-  dnf: name=https://github.com/rabbitmq/erlang-rpm/releases/download/v24.1.4/erlang-24.1.4-1.el8.x86_64.rpm
-  become: yes
-  when: ansible_distribution == "Rocky"
+- import_role:
+    name: service
+    tasks_from: restart_policy
+  vars:
+    service_name: rabbitmq-server
 
-- name: Install Rabbitmq rpm (CentOS)
-  yum: name=https://www.rabbitmq.com/releases/rabbitmq-server/v3.6.3/rabbitmq-server-3.6.3-1.noarch.rpm state=present
-  become: yes
-  when: ansible_distribution == "CentOS"
+- name: Start RabbitMQ
+  systemd_service:
+    name: rabbitmq-server
+    state: started
+    enabled: yes
 
-- name: Install Rabbitmq rpm (Rocky)
-  dnf: name=https://github.com/rabbitmq/rabbitmq-server/releases/download/v3.10.6/rabbitmq-server-3.10.6-1.el8.noarch.rpm
-  become: yes
-  when: ansible_distribution == "Rocky"
+- name: Create the virtual host
+  community.rabbitmq.rabbitmq_vhost:
+    name: "{{ rabbitmq_vhost }}"
 
-- name: allow only selected networks to access Airavata RabbitMQ
-  firewalld:
-    zone: public
-    permanent: yes
-    state: enabled
-    rich_rule: rule family=ipv4 source address="{{ item }}" port port="{{ rabbitmq_port }}" protocol=tcp accept
-    immediate: yes
-  with_items:
-    - "{{ rabbitmq_subnets }}"
-  become: yes
-
-- name: allow only selected networks to access Airavata RabbitMQ Management Console
-  firewalld:
-    zone: public
-    permanent: yes
-    state: enabled
-    immediate: yes
-    rich_rule: rule family=ipv4 source address="{{ item }}" port port="{{ management_plugin_port }}" protocol=tcp accept
-  with_items:
-    - "{{ rabbitmq_subnets }}"
-  become: yes
-
-- name: Edit /etc/hosts file
-  lineinfile: dest=/etc/hosts line="{{ ansible_default_ipv4.address }} {{ ansible_fqdn.split('.')[0] }}"
-  notify:
-    - restart rabbitmq
-  become: yes
-
-- name: Start Rabbitmq server
-  service: name=rabbitmq-server state=started enabled=yes
-  become: yes
-
-- name: Enable rabbitmq management plugin
-  rabbitmq_plugin: names=rabbitmq_management state=enabled
-  notify:
-    - restart rabbitmq
-  become: yes
-
-- name: Create rabbitmq vhost {{ rabbitmq_vhost }}
-  rabbitmq_vhost: name="{{ rabbitmq_vhost }}" state=present
-  become: yes
-
-- name: Add user {{ rabbitmq_user }} to vhost {{ rabbitmq_vhost }}  and give permission
-  rabbitmq_user: user="{{ rabbitmq_user }}"
-                 password="{{ rabbitmq_password }}"
-                 vhost="{{ rabbitmq_vhost }}"
-                 tags="administrator"
-                 configure_priv=.*
-                 read_priv=.*
-                 write_priv=.*
-                 state=present
-  become: yes
-
-- name: restart rabbitmq
-  service: name=rabbitmq-server state=restarted
-  become: yes
-
-...
+- name: Create the account of Airavata
+  community.rabbitmq.rabbitmq_user:
+    user: "{{ rabbitmq_user }}"
+    password: "{{ rabbitmq_password }}"
+    update_password: always
+    tags: administrator
+    permissions:
+      - vhost: /
+        configure_priv: .*
+        read_priv: .*
+        write_priv: .*
+      - vhost: "{{ rabbitmq_vhost }}"
+        configure_priv: .*
+        read_priv: .*
+        write_priv: .*
+  no_log: true

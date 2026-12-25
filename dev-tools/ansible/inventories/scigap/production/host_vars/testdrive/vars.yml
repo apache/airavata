@@ -19,38 +19,28 @@
 #
 
 ---
-airavata_django_extra_dependencies:
-  - name: git+https://github.com/machristie/custom_ui_tutorial_app_solution.git@main#egg=custom_ui_tutorial_app
-    editable: true
-airavata_django_git_branch: "staging"
-vhost_servername: "testdrive.airavata.org"
-vhost_ssl: True
-ssl_certificate_file: "/etc/letsencrypt/live/testdrive.airavata.org/cert.pem"
-ssl_certificate_chain_file: "/etc/letsencrypt/live/testdrive.airavata.org/fullchain.pem"
-ssl_certificate_key_file: "/etc/letsencrypt/live/testdrive.airavata.org/privkey.pem"
-
-## Keycloak related variables
+vhost_servername: "portal.scigap.org"
+gateway_id: "default"
 tenant_domain: "default"
+portal_title: "SciGaP Testing Portal"
+admin_emails: "[('Eroma Abeysinghe', 'eroma@gatech.edu'),('Dimuthu Wannipurage', 'dimuthuw@gatech.edu'),('Lahiru Jayathilake', 'lahiruj@gatech.edu')]"
 oauth_client_key: "{{ vault_oauth_client_key }}"
 oauth_client_secret: "{{ vault_oauth_client_secret }}"
-
 auth_options:
   password:
-    name: "Airavata Test Drive Gateway"
+    name: "SciGap"
   external:
-    - name: "existing institution credentials"
+    - name: "CILogon"
       idp_alias: "cilogon"
-      logo: "images/cilogon-logo-24x24-b.png"
       idp_token_url: "{{ oauth_service_url }}/realms/{{ tenant_domain }}/broker/cilogon/token"
       userinfo_url: "{{ cilogon_userinfo_url }}"
 
-gateway_id: "default"
 experiment_data_dir: "{{ user_data_dir }}/testdrive"
-gateway_data_store_ssh_public_key: "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCUF51b2cYYqqadLHL9M/oPY0ZHZlWbdOdaIgjpzIzMnO7M9hKrHVY2pqyLPvqCLzaunxITPWsTqw0E8hwub4ttGLAx/O4kIf+BgyZK7iuwXWhI7u85/o58IfrD4B+jVCYKRNayuLR+lJWsiOeS6HSlunpTKTEhFGeOHn2UzdbLfgWYQ3VUFDtKN1oDPDT78ml5c2RCibJ21jltpevVfEtCUctERpTfniWSuQZggP1qiLNa1+PfiJ3mGsEzJFDntQvQetdinaAbEaT7+sctS8nBNjapkmYMf6tBl3S0bLttYPH51f8lUQAFaAzrestO1JpJNnIeY01/S3MWIlAWASnn"
-django_user_data_archive_max_age_days: 90
-
-admin_emails: "[('Eroma Abeysinghe', 'eroma@gatech.edu')]"
-portal_title: "Airavata Test Drive Gateway"
-
-django_google_analytics_tracking_id: "UA-111528347-2"
-...
+gateway_data_store_ssh_public_key: "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCSIv2FnJw4HhlEJRM1hX8aScc26xqSfiUaQh3LszZP4U5Uy3mGq5lSaXCm/X6bSuwcgGcd8V6YkHsT7b7LfdwY6ntfgA7h/Mrtj7/4gG+kYjLPkrSMOgwfPVivxPdQuqmvyrCCo5cWKmVs6PZI07AYENgbj8/r4cYPADtsKyro3ov1jT/QdWJWiCk3YWOespOxDAMIyefG5ZhExBF1giP6heRbTI2BJpY5zrJqk7EOzPK44yBMnhFl+jeskcvlNVMifY54onK+OGni4y9AoKJhfeMnyaqSReL11LlDkMmSy1gtASWv77IhUivRGY3Y51O6vJ43AQu0NlSaK3O/yBbL"
+django_user_data_archive_directory: "{{ experiment_data_dir }}/user-data-archives/default"
+portal_email_username: "noreply.cybershuttle@gmail.com"
+portal_email_password: "{{ vault_cybershuttle_email_password }}"
+django_extra_settings:
+  GATEWAY_DATA_SHARED_DIRECTORIES:
+    Shared:
+      path: "{{ user_data_dir }}/testdrive/Shared"

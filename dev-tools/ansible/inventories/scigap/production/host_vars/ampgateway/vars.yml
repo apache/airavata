@@ -19,29 +19,14 @@
 #
 
 ---
-airavata_django_extra_dependencies:
-  - name: "git+ssh://git@github.com/SciGaP/trecx-django-app.git#egg=trecx-django-app"
-    editable: true
-#  - name: "git+ssh://git@github.com/SciGaP/bsr-django-app.git#egg=bsr-django-app"
-#    editable: true
-
-vhost_servername: "amosgateway.org"
-
-vhost_ssl: True
-ssl_certificate_file: "/etc/letsencrypt/live/amosgateway.org/cert.pem"
-ssl_certificate_chain_file: "/etc/letsencrypt/live/amosgateway.org/fullchain.pem"
-ssl_certificate_key_file: "/etc/letsencrypt/live/amosgateway.org/privkey.pem"
-
-vhost_server_redirect: "ampgateway.org"
-vhost_server_redirect_ssl_certificate_file: "/etc/letsencrypt/live/ampgateway.org/cert.pem"
-vhost_server_redirect_ssl_certificate_chain_file: "/etc/letsencrypt/live/ampgateway.org/fullchain.pem"
-vhost_server_redirect_ssl_certificate_key_file: "/etc/letsencrypt/live/ampgateway.org/privkey.pem"
-
-## Keycloak related variables
+vhost_servername: "amos-gateway.org"
+gateway_id: "amp"
 tenant_domain: "amp"
+portal_title: "Atomic, Molecular, and Optical Science Gateway"
+admin_emails: "[('Sudhakar Pamidighantam', 'spamidig@gatech.edu'), ('Barry Schneider', 'bis@nist.gov'),('Kathryn Hamilton','kathryn.r.hamilton@ucdenver.edu')]"
+django_database_name: "django_ampgateway_next"
 oauth_client_key: "{{ vault_oauth_client_key }}"
 oauth_client_secret: "{{ vault_oauth_client_secret }}"
-
 auth_options:
   password:
     name: "Atomic, Molecular, and Optical Science Gateway"
@@ -50,20 +35,27 @@ auth_options:
       idp_alias: "cilogon"
       logo: "images/cilogon-logo-24x24-b.png"
 
-gateway_id: "amp"
 experiment_data_dir: "{{ user_data_dir }}/amp"
 gateway_data_store_ssh_public_key: "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCAfFAdLrGC/om63ipx9RhuzcGnMlVQkKsuy5NtUgK7I4OdTJ1Ck1H/ARBwiWNQy08GO2HETfM7StCROwW+tlZ6n+THBkbei4G8q6xV6UXlC3BJxuDlwkxnyOFSYEt8Qd2g8IC/X0qo9/m5Ea9Z5axzTk+n2OZlV87DrLheV+OVhgf+yYGVo9egTZ7Kg/TV/Hl1xeU5JgRcPPrLrWYn8vEQo7xT5boS3X9y2o7FgNTdUf5K10ZJ37RWcLQpzZ+7zEKs/P/I/QU+BUhxRRfnEf/4e4L3OFE36SQ4DSFmu3lKU4BcQQb3A6SfQGC1PwQdD5y9MUkpit4hMCSJLjVBTN3H"
+django_tus_uploads: true
 django_user_data_archive_max_age_days: 180
-
-admin_emails: "[('Sudhakar Pamidighantam', 'spamidig@gatech.edu'), ('Barry Schneider', 'bis@nist.gov'),('Kathryn Hamilton','kathryn.r.hamilton@ucdenver.edu')]"
-portal_title: "Atomic, Molecular, and Optical Science Gateway"
-
 django_google_analytics_tracking_id: "UA-177950242-1"
-
 django_extra_settings:
-  GATEWAY_DATA_SHARED_DIRECTORIES:
-    shared:
-      path: /var/www/portals/gateway-user-data/amp/shared
   TRECX:
     TRECX_APPLICATION_ID: "tRecX-parallel_7b3b3d0a-2308-47e2-a41a-bbc815fba373"
-...
+  GATEWAY_DATA_SHARED_DIRECTORIES:
+    shared:
+      path: "{{ user_data_dir }}/amp/shared"
+django_apps:
+  - name: trecx-django-app
+    repo: "https://github.com/SciGaP/trecx-django-app.git"
+    version: "59601f6048473197c5ed5095cae2d0c9d3118ad8"
+    frontend_dir: trecx_django_app
+  - name: epolyscat-django-app
+    repo: "https://github.com/SciGaP/epolyscat-django-app.git"
+    version: "6e58d4b542bedcbeaacfd7f5e7c43904e562020f"
+    frontend_dir: epolyscat_django_app
+  - name: bsr-django-app
+    repo: "https://github.com/SciGaP/bsr-django-app.git"
+    version: "4dcebe5346c0de4f64a5253cd4e721456e2435a6"
+    frontend_dir: bsr_django_app

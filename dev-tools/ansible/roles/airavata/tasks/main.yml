@@ -1,0 +1,228 @@
+#
+#
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+
+---
+# Airavata's own programs. Each runs as a system service: the API server, which
+# holds the orchestrator, registry, credential store, profile and sharing
+# services, and the seven Helix programs and monitors.
+- import_role:
+    name: build
+  vars:
+    build_name: airavata
+    build_repo: "{{ airavata_repo }}"
+    build_version: "{{ airavata_git_version }}"
+    build_dockerfile: "{{ role_path }}/../build/files/maven.Dockerfile"
+    build_options: "--build-arg ARTIFACTS=modules/distribution/target/apache-airavata-*-bin.tar.gz"
+
+- name: Create the directories
+  file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ user }}"
+    group: "{{ group }}"
+  loop:
+    - "{{ deployment_dir }}/api-orchestrator"
+    - "{{ deployment_dir }}/airavata-helix"
+    - "{{ deployment_dir }}/releases"
+    - "{{ local_data_location }}"
+
+- name: Create the keystore directory
+  file:
+    path: "{{ keystores_location }}"
+    state: directory
+    owner: "{{ user }}"
+    group: "{{ group }}"
+    mode: "0700"
+
+- name: Copy the keystores
+  copy:
+    src: "{{ item }}"
+    dest: "{{ keystores_location }}/"
+    owner: "{{ user }}"
+    group: "{{ group }}"
+    mode: "0600"
+  loop: ["{{ keystore_src_path }}", "{{ cred_keystore_src_path }}"]
+  notify: restart airavata
+
+- name: Create the log directories on the data disk
+  file:
+    path: "{{ data_dir }}/airavata-logs/apache-airavata-{{ item.0.name }}-{{ airavata_version }}/{{ item.1 | replace('/', '-') }}"
+    state: directory
+    owner: "{{ user }}"
+    group: "{{ group }}"
+  loop: "{{ airavata_programs | product(airavata_log_dirs) }}"
+  loop_control:
+    label: "{{ item.0.name }} {{ item.1 }}"
+
+- name: Copy the archives of the programs
+  copy:
+    src: "{{ build_dir }}/airavata-out/apache-airavata-{{ item.name }}-{{ airavata_version }}-bin.tar.gz"
+    dest: "{{ deployment_dir }}/releases/"
+    owner: "{{ user }}"
+    group: "{{ group }}"
+  loop: "{{ airavata_programs }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: airavata_archives
+  notify: restart airavata
+
+# Libraries of an older build must not stay next to the new ones
+- name: Remove the libraries of the previous build
+  file:
+    path: "{{ deployment_dir }}/{{ item.item.dir }}/apache-airavata-{{ item.item.name }}-{{ airavata_version }}/lib"
+    state: absent
+  loop: "{{ airavata_archives.results | selectattr('changed') }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
+- name: Unpack the programs
+  unarchive:
+    src: "{{ deployment_dir }}/releases/apache-airavata-{{ item.name }}-{{ airavata_version }}-bin.tar.gz"
+    dest: "{{ deployment_dir }}/{{ item.dir }}"
+    remote_src: yes
+    creates: "{{ deployment_dir }}/{{ item.dir }}/apache-airavata-{{ item.name }}-{{ airavata_version }}/lib"
+    owner: "{{ user }}"
+    group: "{{ group }}"
+  loop: "{{ airavata_programs }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# The archives have no entry for it, and the API server creates files there
+- name: Set the owner of the programs' directories
+  file:
+    path: "{{ deployment_dir }}/{{ item.dir }}/apache-airavata-{{ item.name }}-{{ airavata_version }}/bin"
+    state: directory
+    owner: "{{ user }}"
+    group: "{{ group }}"
+  loop: "{{ airavata_programs }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Look at the log directories
+  stat:
+    path: "{{ deployment_dir }}/{{ item.0.dir }}/apache-airavata-{{ item.0.name }}-{{ airavata_version }}/{{ item.1 }}"
+  loop: "{{ airavata_programs | product(airavata_log_dirs) }}"
+  loop_control:
+    label: "{{ item.0.name }} {{ item.1 }}"
+  register: airavata_installed_log_dirs
+
+- name: Remove the empty log directories of the archives
+  command: rmdir {{ item.stat.path }}
+  loop: "{{ airavata_installed_log_dirs.results | selectattr('stat.exists') | rejectattr('stat.islnk') }}"
+  loop_control:
+    label: "{{ item.stat.path }}"
+
+- name: Write the logs to the data disk
+  file:
+    path: "{{ deployment_dir }}/{{ item.0.dir }}/apache-airavata-{{ item.0.name }}-{{ airavata_version }}/{{ item.1 }}"
+    src: "{{ data_dir }}/airavata-logs/apache-airavata-{{ item.0.name }}-{{ airavata_version }}/{{ item.1 | replace('/', '-') }}"
+    state: link
+    owner: "{{ user }}"
+    group: "{{ group }}"
+  loop: "{{ airavata_programs | product(airavata_log_dirs) }}"
+  loop_control:
+    label: "{{ item.0.name }} {{ item.1 }}"
+  notify: restart airavata
+
+- name: Copy the settings of the programs
+  template:
+    src: "{{ item.name }}/airavata-server.properties.j2"
+    dest: "{{ deployment_dir }}/{{ item.dir }}/apache-airavata-{{ item.name }}-{{ airavata_version }}/{{ item.conf }}/airavata-server.properties"
+    owner: "{{ user }}"
+    group: "{{ group }}"
+    mode: "0600"
+  loop: "{{ airavata_programs }}"
+  loop_control:
+    label: "{{ item.name }}"
+  notify: restart airavata
+
+- name: Copy the log settings
+  copy:
+    src: log4j2.xml
+    dest: "{{ deployment_dir }}/{{ item.dir }}/apache-airavata-{{ item.name }}-{{ airavata_version }}/{{ item.conf }}/log4j2.xml"
+    owner: "{{ user }}"
+    group: "{{ group }}"
+    mode: "0644"
+  loop: "{{ airavata_programs }}"
+  loop_control:
+    label: "{{ item.name }}"
+  notify: restart airavata
+
+- name: Copy the senders whose job mails are read
+  copy:
+    src: email-config.yaml
+    dest: "{{ deployment_dir }}/airavata-helix/apache-airavata-email-monitor-{{ airavata_version }}/conf/email-config.yaml"
+    owner: "{{ user }}"
+    group: "{{ group }}"
+    mode: "0644"
+  notify: restart airavata
+
+- name: Install nc, which the units check their dependencies with
+  apt:
+    name: netcat-openbsd
+
+- name: Copy the units
+  template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop:
+    - airavata.service
+    - airavata-api-server.service
+    - airavata-weekly-restart.service
+    - airavata-weekly-restart.timer
+  notify: restart airavata
+
+- name: Copy the units of the Helix programs
+  template:
+    src: airavata-helix.service.j2
+    dest: "/etc/systemd/system/airavata-helix@{{ item.name }}.service"
+    mode: "0644"
+  loop: "{{ airavata_helix_programs }}"
+  loop_control:
+    label: "{{ item.name }}"
+  notify: restart airavata
+
+- name: Cap the logs
+  template:
+    src: airavata-log-cap.j2
+    dest: /etc/cron.daily/airavata-log-cap
+    mode: "0755"
+
+- name: Create the settings directory of needrestart
+  file:
+    path: /etc/needrestart/conf.d
+    state: directory
+    mode: "0755"
+
+- name: Keep automatic security updates from restarting Airavata
+  copy:
+    dest: /etc/needrestart/conf.d/50-airavata.conf
+    mode: "0644"
+    content: |
+      $nrconf{override_rc}->{qr(^(airavata|zookeeper|kafka|rabbitmq-server))} = 0;
+
+- name: Start Airavata and its weekly restart
+  systemd_service:
+    name: "{{ item }}"
+    state: started
+    enabled: yes
+    daemon_reload: yes
+  loop: [airavata.service, airavata-weekly-restart.timer]

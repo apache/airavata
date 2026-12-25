@@ -19,52 +19,52 @@
 #
 
 ---
-################################################################################
-# Setup and run Zookeeper
-- name: Download and unarchive zookeeper
-  unarchive: src="{{ zookeeper_url }}"
-      dest="{{ user_home }}"
-      copy=no
-      owner="{{ user }}"
-      group="{{ group }}"
-  become: yes
+- name: Create the directories of ZooKeeper
+  file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ user }}"
+    group: "{{ group }}"
+  loop:
+    - "{{ services_dir }}/dl"
+    - "{{ data_dir }}/zookeeper-{{ zookeeper_version }}"
+    - "{{ data_dir }}/logs/zookeeper"
 
-- name: open zookeeper port
-  firewalld:
-    zone: public
-    permanent: yes
-    state: enabled
-    immediate: yes
-    rich_rule: rule family=ipv4 source address="{{ item }}" port port=2181 protocol=tcp accept
-  with_items:
-    - "{{ zk_subnets }}"
-  become: yes
+- name: Download ZooKeeper
+  get_url:
+    url: "{{ zookeeper_url }}"
+    checksum: "{{ zookeeper_checksum }}"
+    dest: "{{ services_dir }}/dl/"
 
-- name: Copy zoo.cfg file
-  template: src=zoo.cfg.j2 dest="{{ zookeeper_dir }}/conf/zoo.cfg" owner="{{ user }}" group="{{ group }}" mode="u=rw,g=r,o=r"
-  notify:
-    - restart zookeeper
-  become: yes
+- name: Unpack ZooKeeper
+  unarchive:
+    src: "{{ services_dir }}/dl/{{ zookeeper_url | basename }}"
+    dest: "{{ services_dir }}"
+    remote_src: yes
+    creates: "{{ zookeeper_dir }}/bin/zkServer.sh"
+    owner: "{{ user }}"
+    group: "{{ group }}"
 
-- name: Copy java.env file
-  template: src=java.env.j2 dest="{{ zookeeper_dir }}/conf/java.env" owner="{{ user }}" group="{{ group }}" mode="u=rw,g=r,o=r"
-  notify:
-    - restart zookeeper
-  become: yes
+- name: Copy the settings
+  template:
+    src: "{{ item }}.j2"
+    dest: "{{ zookeeper_dir }}/conf/{{ item }}"
+    owner: "{{ user }}"
+    group: "{{ group }}"
+    mode: "0644"
+  loop: [zoo.cfg, java.env]
+  notify: restart zookeeper
 
-- name: Check if systemd exists
-  stat: path=/usr/lib/systemd/system/
-  register: systemd_check
-  become: yes
+- name: Copy the unit
+  template:
+    src: zookeeper.service.j2
+    dest: /etc/systemd/system/zookeeper.service
+    mode: "0644"
+  notify: restart zookeeper
 
-- name: Systemd script.
-  template: src=zookeeper.service.j2 dest=/usr/lib/systemd/system/zookeeper.service
-  when: systemd_check.stat.exists == true
-  notify:
-    - restart zookeeper
-  become: yes
-
-- name: reload systemd daemons
-  command: systemctl daemon-reload
-  become: yes
-...
+- name: Start ZooKeeper
+  systemd_service:
+    name: zookeeper
+    state: started
+    enabled: yes
+    daemon_reload: yes

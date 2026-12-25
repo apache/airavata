@@ -1,0 +1,20 @@
+# All of Kafka's logs in one file, at most 300 MB
+Configuration:
+  name: Log4j2
+  Appenders:
+    RollingFile:
+      name: file
+      fileName: "${sys:kafka.logs.dir}/server.log"
+      filePattern: "${sys:kafka.logs.dir}/server.log.%i"
+      PatternLayout:
+        pattern: "[%d] %p %m (%c)%n"
+      Policies:
+        SizeBasedTriggeringPolicy:
+          size: "50MB"
+      DefaultRolloverStrategy:
+        max: "5"
+  Loggers:
+    Root:
+      level: INFO
+      AppenderRef:
+        ref: file

@@ -38,19 +38,23 @@ DEBUG = {{ django_debug | ternary("True", "False") }}
 STATIC_ROOT = "{{ doc_root_dir }}/static/"
 ALLOWED_HOSTS = ['{{ vhost_servername }}']
 
-{% if django_database_backend == "mysql" %}
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.mysql',
         'NAME': '{{ django_database_name }}',
-        'HOST': '{{ django_database_host_ip_address }}',
-        'USER': '{{ django_db_username }}',
-        'PASSWORD': '{{ django_db_password }}',
+        'HOST': '{{ db_server }}',
+        'PORT': {{ db_server_port }},
+        'USER': '{{ db_user }}',
+        'PASSWORD': '{{ db_password }}',
         'OPTIONS': {
             'init_command': 'SET default_storage_engine=INNODB,collation_connection=utf8_bin',
         }
     }
 }
+{% if django_secure_cookies %}
+
+CSRF_COOKIE_SECURE = True
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 {% endif %}
 
 # Django - Email settings
@@ -77,9 +81,6 @@ KEYCLOAK_AUTHORIZE_URL = '{{ oauth_service_url }}/realms/{{ tenant_domain }}/pro
 KEYCLOAK_TOKEN_URL = '{{ oauth_service_url }}/realms/{{ tenant_domain }}/protocol/openid-connect/token'
 KEYCLOAK_USERINFO_URL = '{{ oauth_service_url }}/realms/{{ tenant_domain }}/protocol/openid-connect/userinfo'
 KEYCLOAK_LOGOUT_URL = '{{ oauth_service_url }}/realms/{{ tenant_domain }}/protocol/openid-connect/logout'
-{% if django_keycloak_ca_certfile_path %}
-KEYCLOAK_CA_CERTFILE = {{ django_keycloak_ca_certfile_path }}
-{% endif %}
 KEYCLOAK_VERIFY_SSL = True
 
 AUTHENTICATION_OPTIONS = {
@@ -119,26 +120,9 @@ AUTHENTICATION_OPTIONS = {
 # Airavata API Configuration
 GATEWAY_ID = '{{ gateway_id }}'
 AIRAVATA_API_HOST = '{{ api_server_host }}'
-{% if api_secured %}
 AIRAVATA_API_PORT = {{ api_server_tls_port }}
 AIRAVATA_API_SECURE = True
-{% else %}
-AIRAVATA_API_PORT = {{ api_server_port }}
-AIRAVATA_API_SECURE = False
-{% endif %}
 
-{% if django_gateway_user_storages is defined %}
-USER_STORAGES = {
-    {% for user_storage in django_gateway_user_storages %}
-    '{{ user_storage.alias }}': {
-        'BACKEND': '{{ user_storage.backend | default("airavata_django_portal_sdk.user_storage.backends.DjangoFileSystemProvider") }}',
-        'STORAGE_RESOURCE_ID': '{{ user_storage.storage_resource_id }}',
-        'OPTIONS': {{ user_storage.options | to_nice_json }},
-    },
-    {% endfor %}
-}
-{% else %}
-{# deprecated approach: define django_gateway_user_storages instead #}
 USER_STORAGES = {
     'default': {
         'BACKEND': 'airavata_django_portal_sdk.user_storage.backends.DjangoFileSystemProvider',
@@ -148,9 +132,8 @@ USER_STORAGES = {
         }
     }
 }
-{% endif %}
 
-FILE_UPLOAD_TEMP_DIR = "{{ file_upload_tmp_dir }}"
+FILE_UPLOAD_TEMP_DIR = "{{ experiment_data_dir }}/tmp"
 
 # Profile Service Configuration
 PROFILE_SERVICE_HOST = '{{ profile_service_host }}'
@@ -168,17 +151,13 @@ PORTAL_TITLE = '{{ portal_title }}'
 # Hidden Airavata apps (not all gateways need all functionality)
 HIDDEN_AIRAVATA_APPS = {{ django_hidden_airavata_apps }}
 
-{% if tusd_vhost_servername is defined and tusd_vhost_servername %}
+{% if django_tus_uploads %}
 # Tus uploads
 TUS_ENDPOINT = "https://{{ tusd_vhost_servername }}/files/"
 TUS_DATA_DIR = "{{ tusd_upload_dir }}"
 {% endif %}
 
 FILE_UPLOAD_MAX_FILE_SIZE = {{ django_file_upload_max_file_size_mb }} * 1024 * 1024
-
-{% if django_pga_url is defined and django_pga_url %}
-PGA_URL = "{{ django_pga_url }}"
-{% endif %}
 
 {% if django_google_analytics_tracking_id %}
 GOOGLE_ANALYTICS_TRACKING_ID = "{{ django_google_analytics_tracking_id }}"

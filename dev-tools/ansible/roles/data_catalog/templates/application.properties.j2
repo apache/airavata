@@ -1,0 +1,21 @@
+# {{ ansible_managed }}
+spring.datasource.url=jdbc:postgresql://localhost:5432/data_catalog
+spring.datasource.username=data_catalog
+spring.datasource.password={{ data_catalog_db_password }}
+spring.jpa.hibernate.ddl-auto=validate
+spring.jpa.show-sql=true
+spring.liquibase.change-log=classpath:/db/changelog/db.changelog-master.xml
+spring.sql.init.mode=always
+spring.datasource.hikari.maximum-pool-size=20
+spring.datasource.hikari.minimum-idle=5
+spring.datasource.hikari.connection-timeout=30000
+spring.datasource.hikari.idle-timeout=600000
+spring.datasource.hikari.max-lifetime=1800000
+spring.datasource.hikari.keepalive-time=30000
+spring.datasource.hikari.leak-detection-threshold=30000
+spring.cache.type=caffeine
+spring.cache.caffeine.spec=maximumSize=100,expireAfterWrite=300s
+sharing.manager.class.name=org.apache.airavata.datacatalog.api.sharing.SimpleSharingManagerImpl
+spring.liquibase.enabled=true
+spring.grpc.server.port=6565
+spring.grpc.server.address=127.0.0.1

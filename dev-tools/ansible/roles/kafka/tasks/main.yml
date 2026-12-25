@@ -19,97 +19,71 @@
 #
 
 ---
+- name: Create the directories of Kafka
+  file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ user }}"
+    group: "{{ group }}"
+  loop:
+    - "{{ services_dir }}/dl"
+    - "{{ data_dir }}/kafka-4"
+    - "{{ data_dir }}/logs/kafka"
 
-# Check for the availability of the Kafka package
-- name: Check kafka package availability
-  stat: path={{ kafka_dir }}
-  register: kafka_package
-  become: yes
+- name: Download Kafka
+  get_url:
+    url: "{{ kafka_url }}"
+    checksum: "{{ kafka_checksum }}"
+    dest: "{{ services_dir }}/dl/"
 
-- name: Create deployment directory {{ deployment_dir }}
-  file: path={{deployment_dir}}
-        state=directory
-        mode=0755
-        owner={{ user }}
-        group={{ group }}
-  become: yes
+- name: Unpack Kafka
+  unarchive:
+    src: "{{ services_dir }}/dl/{{ kafka_url | basename }}"
+    dest: "{{ services_dir }}"
+    remote_src: yes
+    creates: "{{ kafka_dir }}/bin/kafka-server-start.sh"
+    owner: "{{ user }}"
+    group: "{{ group }}"
 
-# Download Kafka
-- name: Download and unarchive Kafka from {{ kafka_tgz_url }}
-  unarchive: src="{{ kafka_tgz_url }}"
-      dest="{{ deployment_dir }}"
-      copy=no
-      owner="{{ user }}"
-      group="{{ group }}"
-  when: not kafka_package.stat.exists
-  become: yes
-
-# Create kafka logs directory
-- name: Create kafka logs directory
-  file: path="{{ kafka_dir }}/logs" state=directory owner={{ user }} group={{ group }}
-  become: yes
-
-# Config kafka server and start
-- name: Copy kafka server properties file
-  template: src=server.properties.j2
-            dest="{{ kafka_dir }}/etc/kafka/server.properties"
-            owner={{ user }}
-            group={{ group }}
-            mode="u=rw,g=r,o=r"
+- name: Copy the settings
+  template:
+    src: server.properties.j2
+    dest: "{{ kafka_dir }}/config/server.properties"
+    owner: "{{ user }}"
+    group: "{{ group }}"
+    mode: "0644"
   notify: restart kafka
-  become: yes
 
-# Config rest proxy and start
-- name: Copy kafka rest proxy properties file
-  template: src=kafka-rest.properties.j2
-            dest="{{ kafka_dir }}/etc/kafka-rest/kafka-rest.properties"
-            owner={{ user }}
-            group={{ group }}
-            mode="u=rw,g=r,o=r"
-  notify: restart kafka-rest-proxy
-  become: yes
-
-- name: open kafka port
-  firewalld:
-    zone: public
-    permanent: yes
-    state: enabled
-    immediate: yes
-    rich_rule: rule family=ipv4 source address="{{ item }}" port port={{ kafka_listener_port }} protocol=tcp accept
-  with_items:
-    - "{{ kafka_subnets }}"
-  become: yes
-
-- name: open kafka rest proxy port
-  firewalld:
-    zone: public
-    permanent: yes
-    state: enabled
-    port: "{{ kafka_rest_proxy_listener_port }}/tcp"
-    immediate: yes
-  become: yes
-
-- name: systemd install kafka service script
-  template: src=kafka.service.j2
-            dest=/usr/lib/systemd/system/kafka.service
-            owner={{ user }}
-            group={{ group }}
-            mode="u=rw,g=r,o=r"
-  notify: start kafka
-  become: yes
-
-- name: systemd install kafka rest proxy service script
-  template: src=kafka-rest-proxy.service.j2
-            dest=/usr/lib/systemd/system/kafka-rest-proxy.service
-            owner={{ user }}
-            group={{ group }}
-            mode="u=rw,g=r,o=r"
-  notify: start kafka-rest-proxy
-  become: yes
-
-- name: Reload systemd daemons
-  command: systemctl daemon-reload
+- name: Copy the log settings
+  copy:
+    src: log4j2.yaml
+    dest: "{{ kafka_dir }}/config/log4j2.yaml"
+    owner: "{{ user }}"
+    group: "{{ group }}"
+    mode: "0644"
   notify: restart kafka
-  become: yes
 
-...
+- name: Prepare an empty data directory for a new cluster
+  shell: "bin/kafka-storage.sh format -t $(bin/kafka-storage.sh random-uuid) -c config/server.properties"
+  args:
+    chdir: "{{ kafka_dir }}"
+    creates: "{{ data_dir }}/kafka-4/meta.properties"
+  environment:
+    JAVA_HOME: "{{ java_home }}"
+    LOG_DIR: "{{ data_dir }}/logs/kafka"
+  become: yes
+  become_user: "{{ user }}"
+
+- name: Copy the unit
+  template:
+    src: kafka.service.j2
+    dest: /etc/systemd/system/kafka.service
+    mode: "0644"
+  notify: restart kafka
+
+- name: Start Kafka
+  systemd_service:
+    name: kafka
+    state: started
+    enabled: yes
+    daemon_reload: yes

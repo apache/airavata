@@ -1,0 +1,22 @@
+# {{ ansible_managed }}
+# Adds TLS to Airavata's API, for the portals and other clients
+global
+    log /dev/log local0
+    user haproxy
+    group haproxy
+    daemon
+
+defaults
+    log global
+    mode tcp
+    option tcplog
+    timeout connect 5000
+    timeout client  50000
+    timeout server  50000
+
+frontend main
+    bind *:{{ api_server_tls_port }} ssl crt /etc/haproxy/certs/{{ api_server_public_hostname }}.pem
+    default_backend api-server
+
+backend api-server
+    server api-server 127.0.0.1:{{ api_server_port }} check

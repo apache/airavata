@@ -1,0 +1,11 @@
+[Unit]
+Description=Socket of Django portal %i, for Apache only
+
+[Socket]
+ListenStream=/run/django-portal/%i.sock
+SocketUser=www-data
+SocketGroup=www-data
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target

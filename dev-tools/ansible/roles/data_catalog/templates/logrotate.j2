@@ -1,0 +1,9 @@
+{{ data_catalog_dir }}/app.log {
+    su {{ user }} {{ group }}
+    size 10M
+    rotate 4
+    compress
+    copytruncate
+    missingok
+    notifempty
+}

@@ -1,0 +1,7 @@
+#!/bin/bash
+# {{ ansible_managed }}
+# certbot runs this after each renewal: HAProxy wants certificate and key in one file
+set -e
+umask 077
+cat /etc/letsencrypt/live/{{ api_server_public_hostname }}/{fullchain,privkey}.pem > /etc/haproxy/certs/{{ api_server_public_hostname }}.pem
+systemctl reload-or-restart haproxy

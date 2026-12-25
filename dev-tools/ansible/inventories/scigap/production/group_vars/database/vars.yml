@@ -1,0 +1,39 @@
+#
+#
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+
+---
+data_dir: /media/volume/prod-scigap-db-data
+data_volume_uuid: 09db232b-b6a1-4146-a35f-92b1a60f05fd
+
+mariadb_version: "{{ airavata_database_version }}"
+mariadb_data_dir: "{{ data_dir }}/mysql"
+mariadb_settings:
+  bind-address: 0.0.0.0
+  max_allowed_packet: 2G
+  max_connections: 250
+  innodb_buffer_pool_size: 8G
+mariadb_databases: >-
+  {{ [app_catalog, exp_catalog, replica_catalog, sharing_catalog, workflow_catalog, credential_store, profile_service]
+     + groups['django'] | map('extract', hostvars, 'django_database_name') }}
+mariadb_user:
+  name: "{{ db_user }}"
+  password: "{{ db_password }}"
+  host: "%"
+  priv: "*.*:ALL,GRANT"
