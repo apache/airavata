@@ -56,6 +56,7 @@ import org.apache.kafka.common.serialization.StringDeserializer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.stream.Collectors;
@@ -311,7 +312,7 @@ public class PostWorkflowManager extends WorkflowManager {
 
             while (true) {
 
-                final ConsumerRecords<String, JobStatusResult> consumerRecords = consumer.poll(Long.MAX_VALUE);
+                final ConsumerRecords<String, JobStatusResult> consumerRecords = consumer.poll(Duration.ofMillis(Long.MAX_VALUE));
                 CompletionService<Boolean> executorCompletionService= new ExecutorCompletionService<>(processingPool);
                 List<Future<Boolean>> processingFutures = new ArrayList<>();
 

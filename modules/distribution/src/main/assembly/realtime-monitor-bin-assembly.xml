@@ -93,7 +93,7 @@
 
                 <!-- kafka specific jars -->
                 <include>org.apache.kafka:kafka-clients:jar</include>
-                <include>org.lz4:lz4-java:jar</include>
+                <include>at.yawk.lz4:lz4-java:jar</include>
                 <include>org.xerial.snappy:snappy-java:jar</include>
 
                 <!-- curator and zookeeper jars -->

@@ -46,6 +46,7 @@ import org.apache.airavata.registry.api.RegistryService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
 import java.util.*;
 
 /**
@@ -397,7 +398,7 @@ public class ParserWorkflowManager extends WorkflowManager {
         logger.info("Starting the kafka consumer..");
 
         while (true) {
-            final ConsumerRecords<String, ProcessCompletionMessage> consumerRecords = consumer.poll(Long.MAX_VALUE);
+            final ConsumerRecords<String, ProcessCompletionMessage> consumerRecords = consumer.poll(Duration.ofMillis(Long.MAX_VALUE));
 
             for (TopicPartition partition : consumerRecords.partitions()) {
                 List<ConsumerRecord<String, ProcessCompletionMessage>> partitionRecords = consumerRecords.records(partition);

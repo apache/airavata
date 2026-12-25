@@ -34,6 +34,7 @@ import org.apache.kafka.common.serialization.StringDeserializer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
 import java.util.Collections;
 import java.util.Properties;
 
@@ -65,7 +66,7 @@ public class RealtimeMonitor extends AbstractMonitor {
         final Consumer<String, String> consumer = createConsumer();
 
         while (true) {
-            final ConsumerRecords<String, String> consumerRecords = consumer.poll(1000);
+            final ConsumerRecords<String, String> consumerRecords = consumer.poll(Duration.ofSeconds(1));
             consumerRecords.forEach(record -> {
                 RegistryService.Client registryClient = getRegistryClientPool().getResource();
                 try {
