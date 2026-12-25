@@ -315,26 +315,34 @@ public class PostWorkflowManager extends WorkflowManager {
                 final ConsumerRecords<String, JobStatusResult> consumerRecords = consumer.poll(Duration.ofMillis(Long.MAX_VALUE));
                 CompletionService<Boolean> executorCompletionService= new ExecutorCompletionService<>(processingPool);
                 List<Future<Boolean>> processingFutures = new ArrayList<>();
+                Map<String, List<JobStatusResult>> resultsByJob = new LinkedHashMap<>();
 
                 for (TopicPartition partition : consumerRecords.partitions()) {
                     List<ConsumerRecord<String, JobStatusResult>> partitionRecords = consumerRecords.records(partition);
                     logger.info("Received job records {}", partitionRecords.size());
 
                     for (ConsumerRecord<String, JobStatusResult> record : partitionRecords) {
-                        logger.info("Submitting {} to process in thread pool", record.value().getJobId());
+                        resultsByJob.computeIfAbsent(record.value().getJobId(), id -> new ArrayList<>()).add(record.value());
 
                         // This avoids kafka read thread to wait until processing is completed before committing
                         // There is a risk of missing 20 messages in case of a restart but this improves the robustness
                         // of the kafka read thread by avoiding wait timeouts
-                        processingFutures.add(executorCompletionService.submit(() -> {
-                            boolean success = process(record.value());
-                            logger.info("Status of processing " + record.value().getJobId() + " : " + success);
-                            return success;
-                        }));
-
                         consumer.commitSync(Collections.singletonMap(partition, new OffsetAndMetadata(record.offset() + 1)));
                     }
                 }
+
+                // Results of one job run in the order received, or an earlier state could be saved after a later one
+                resultsByJob.forEach((jobId, results) -> {
+                    logger.info("Submitting {} to process in thread pool", jobId);
+                    processingFutures.add(executorCompletionService.submit(() -> {
+                        boolean success = true;
+                        for (JobStatusResult result : results) {
+                            success &= process(result);
+                        }
+                        logger.info("Status of processing " + jobId + " : " + success);
+                        return success;
+                    }));
+                });
 
                 for (Future<Boolean> f: processingFutures) {
                     try {

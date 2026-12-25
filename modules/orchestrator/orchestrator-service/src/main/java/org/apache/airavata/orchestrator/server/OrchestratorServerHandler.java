@@ -121,6 +121,7 @@ public class OrchestratorServerHandler implements OrchestratorService.Iface {
 //			routingKeys.add("*"); // listen for gateway level messages
 //			routingKeys.add("*.*"); // listen for gateway/experiment level messages
         routingKeys.add("*.*.*"); // listen for gateway/experiment/process level messages
+        routingKeys.add("*.*.*.*.*"); // listen for gateway/experiment/process/task/job level messages
         return MessagingFactory.getSubscriber(new ProcessStatusHandler(), routingKeys, Type.STATUS);
     }
 
@@ -273,12 +274,14 @@ public class OrchestratorServerHandler implements OrchestratorService.Iface {
             ExperimentStatus status = new ExperimentStatus(ExperimentState.FAILED);
             status.setReason("Validation failed: " + launchValidationException.getErrorMessage());
             status.setTimeOfStateChange(AiravataUtils.getCurrentTimestamp().getTime());
+            failUnstartedProcesses(registryClient, experimentId, status.getReason());
             OrchestratorUtils.updateAndPublishExperimentStatus(experimentId, status, publisher, gatewayId);
             throw new TException("Experiment '" + experimentId + "' launch failed. Experiment failed to validate: " + launchValidationException.getErrorMessage(), launchValidationException);
         } catch (Exception e) {
             ExperimentStatus status = new ExperimentStatus(ExperimentState.FAILED);
             status.setReason("Unexpected error occurred: " + e.getMessage());
             status.setTimeOfStateChange(AiravataUtils.getCurrentTimestamp().getTime());
+            failUnstartedProcesses(registryClient, experimentId, status.getReason());
             OrchestratorUtils.updateAndPublishExperimentStatus(experimentId, status, publisher, gatewayId);
             throw new TException("Experiment '" + experimentId + "' launch failed.", e);
         } finally {
@@ -412,6 +415,10 @@ public class OrchestratorServerHandler implements OrchestratorService.Iface {
             }
             String taskDag = orchestrator.createAndSaveIntermediateOutputFetchingTasks(gatewayId, processModel,
                     jobSubmissionProcess.get());
+            if (taskDag.isEmpty()) {
+                // A process without tasks would start and never end
+                throw new Exception("Nothing to fetch for outputs " + outputNames + " of experiment " + experimentId);
+            }
             processModel.setTaskDag(taskDag);
 
             registryClient.updateProcess(processModel, processModel.getProcessId());
@@ -607,6 +614,21 @@ public class OrchestratorServerHandler implements OrchestratorService.Iface {
         }
     }
 
+    private void failUnstartedProcesses(RegistryService.Client registryClient, String experimentId, String reason) {
+        try {
+            for (String processId : registryClient.getProcessIds(experimentId)) {
+                if (registryClient.getProcessStatus(processId).getState() == ProcessState.CREATED) {
+                    ProcessStatus status = new ProcessStatus(ProcessState.FAILED);
+                    status.setReason(reason);
+                    status.setTimeOfStateChange(AiravataUtils.getCurrentTimestamp().getTime());
+                    registryClient.addProcessStatus(status, processId);
+                }
+            }
+        } catch (Exception e) {
+            log.error("Failed to mark the unstarted processes of experiment " + experimentId + " as failed", e);
+        }
+    }
+
     private void launchWorkflowExperiment(String experimentId, String airavataCredStoreToken, String gatewayId) throws TException {
         // FIXME
 //        try {
@@ -656,6 +678,7 @@ public class OrchestratorServerHandler implements OrchestratorService.Iface {
             } catch (Exception e) {
                 ExperimentStatus status = new ExperimentStatus(ExperimentState.FAILED);
                 status.setReason("Error while updating task status");
+                failUnstartedProcesses(registryClient, experimentId, status.getReason());
                 OrchestratorUtils.updateAndPublishExperimentStatus(experimentId, status, publisher, gatewayId);
                 log.error("expId: " + experimentId + ", Error while updating task status, hence updated experiment status to " +
                         ExperimentState.FAILED, e);
@@ -679,13 +702,15 @@ public class OrchestratorServerHandler implements OrchestratorService.Iface {
 
     private class ProcessStatusHandler implements MessageHandler {
         /**
-         * This method only handle MessageType.PROCESS type messages.
+         * This method only handles MessageType.PROCESS and MessageType.JOB type messages.
          *
          * @param message
          */
         @Override
         public void onMessage(MessageContext message) {
-            if (message.getType().equals(MessageType.PROCESS)) {
+            if (message.getType().equals(MessageType.JOB)) {
+                handleJobStatus((JobStatusChangeEvent) message.getEvent());
+            } else if (message.getType().equals(MessageType.PROCESS)) {
                 try {
                     ProcessStatusChangeEvent processStatusChangeEvent = new ProcessStatusChangeEvent();
                     TBase event = message.getEvent();
@@ -717,8 +742,8 @@ public class OrchestratorServerHandler implements OrchestratorService.Iface {
                                     status.setState(ExperimentState.CANCELING);
                                     status.setReason("Process started but experiment cancelling is triggered");
                                 } else {
-                                    status.setState(ExperimentState.EXECUTING);
-                                    status.setReason("process  started");
+                                    // The experiment stays LAUNCHED until its job starts
+                                    return;
                                 }
                             } catch (ApplicationSettingsException e) {
                                 throw new RuntimeException("Error ", e);
@@ -825,14 +850,36 @@ public class OrchestratorServerHandler implements OrchestratorService.Iface {
                         log.info("expId : " + processIdentity.getExperimentId() + " :- Experiment status updated to " +
                                 status.getState());
                     }
-                } catch (TException e) {
+                } catch (Exception e) {
+                    // Rethrowing would close the channel and stop all status updates
                     log.error("Message Id : " + message.getMessageId() + ", Message type : " + message.getType() +
-                            "Error" + " while prcessing process status change event");
-                    throw new RuntimeException("Error while updating experiment status", e);
+                            ", Error while processing process status change event", e);
                 }
             } else {
                 System.out.println("Message Recieved with message id " + message.getMessageId() + " and with message " +
                         "type " + message.getType().name());
+            }
+        }
+
+        /**
+         * The experiment is EXECUTING once its job starts on the compute resource.
+         */
+        private void handleJobStatus(JobStatusChangeEvent event) {
+            if (event.getState() != JobState.ACTIVE && event.getState() != JobState.COMPLETE && event.getState() != JobState.FAILED) {
+                return;
+            }
+            String experimentId = event.getJobIdentity().getExperimentId();
+            try {
+                ExperimentState state = OrchestratorUtils.getExperimentStatus(experimentId).getState();
+                if (state == ExperimentState.LAUNCHED || state == ExperimentState.SCHEDULED) {
+                    ExperimentStatus status = new ExperimentStatus(ExperimentState.EXECUTING);
+                    status.setReason("job started");
+                    status.setTimeOfStateChange(AiravataUtils.getCurrentTimestamp().getTime());
+                    OrchestratorUtils.updateAndPublishExperimentStatus(experimentId, status, publisher, event.getJobIdentity().getGatewayId());
+                    log.info("expId : " + experimentId + " :- Experiment status updated to " + status.getState());
+                }
+            } catch (Exception e) {
+                log.error("expId : " + experimentId + ", Error while updating experiment status from job status", e);
             }
         }
     }
@@ -868,9 +915,8 @@ public class OrchestratorServerHandler implements OrchestratorService.Iface {
                 ThriftUtils.createThriftFromBytes(bytes, expEvent);
                 log.info("Cancelling experiment with experimentId: {} gateway Id: {}", expEvent.getExperimentId(), expEvent.getGatewayId());
                 terminateExperiment(expEvent.getExperimentId(), expEvent.getGatewayId());
-            } catch (TException e) {
+            } catch (Exception e) {
                 log.error("Error while cancelling experiment", e);
-                throw new RuntimeException("Error while cancelling experiment", e);
             } finally {
                 experimentSubscriber.sendAck(messageContext.getDeliveryTag());
             }
@@ -884,9 +930,8 @@ public class OrchestratorServerHandler implements OrchestratorService.Iface {
                 ThriftUtils.createThriftFromBytes(bytes, event);
                 log.info("INTERMEDIATE_OUTPUTS event for experimentId: {} gateway Id: {} outputs: {}", event.getExperimentId(), event.getGatewayId(), event.getOutputNames());
                 fetchIntermediateOutputs(event.getExperimentId(), event.getGatewayId(), event.getOutputNames());
-            } catch (TException e) {
+            } catch (Exception e) {
                 log.error("Error while fetching intermediate outputs", e);
-                throw new RuntimeException("Error while fetching intermediate outputs", e);
             } finally {
                 experimentSubscriber.sendAck(messageContext.getDeliveryTag());
             }

@@ -22,13 +22,17 @@ package org.apache.airavata.monitor.email;
 import org.apache.airavata.common.exception.AiravataException;
 import org.apache.airavata.common.utils.ApplicationSettings;
 import org.apache.airavata.common.utils.ServerSettings;
+import org.apache.airavata.common.utils.ThriftClientPool.ThriftClientException;
 import org.apache.airavata.monitor.AbstractMonitor;
 import org.apache.airavata.monitor.JobStatusResult;
+import org.apache.airavata.monitor.MonitoringException;
+import org.apache.airavata.monitor.UnknownJobException;
 import org.apache.airavata.monitor.kafka.MessageProducer;
 import org.apache.airavata.monitor.email.parser.EmailParser;
 import org.apache.airavata.monitor.email.parser.ResourceConfig;
 import org.apache.airavata.model.appcatalog.computeresource.ResourceJobManagerType;
 import org.apache.airavata.registry.api.RegistryService;
+import org.apache.thrift.TException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.yaml.snakeyaml.Yaml;
@@ -51,6 +55,10 @@ public class EmailBasedMonitor extends AbstractMonitor implements Runnable {
 
     private static final String IMAPS = "imaps";
     private static final String POP3 = "pop3";
+    private static final long OUTAGE_EXPIRATION_MINUTES = 7 * 24 * 60;
+
+    private static final long FIRST_RETRY_DELAY_MS = 10 * 1000;
+    private static final long MAX_RETRY_DELAY_MS = 5 * 60 * 1000;
 
     private boolean stopMonitoring = false;
     private Session session ;
@@ -157,12 +165,11 @@ public class EmailBasedMonitor extends AbstractMonitor implements Runnable {
         try {
             JobStatusResult jobStatusResult = emailParser.parseEmail(message, regClient);
             jobStatusResult.setPublisherName(ServerSettings.getSetting("job.monitor.broker.publisher.id"));
+            getRegistryClientPool().returnResource(regClient);
             return jobStatusResult;
         } catch (Exception e) {
             getRegistryClientPool().returnBrokenResource(regClient);
             throw e;
-        } finally {
-            getRegistryClientPool().returnResource(regClient);
         }
     }
 
@@ -178,11 +185,13 @@ public class EmailBasedMonitor extends AbstractMonitor implements Runnable {
     @Override
     public void run() {
 
+        long retryDelay = FIRST_RETRY_DELAY_MS;
         while (!stopMonitoring && !ServerSettings.isStopAllThreads()) {
             try {
                 session = Session.getDefaultInstance(properties);
                 store = session.getStore(storeProtocol);
                 store.connect(host, emailAddress, password);
+                retryDelay = FIRST_RETRY_DELAY_MS;
                 emailFolder = store.getFolder(folderName);
                 // first time we search for all unread messages.
                 SearchTerm unseenBefore = new FlagTerm(new Flags(Flags.Flag.SEEN), false);
@@ -236,8 +245,24 @@ public class EmailBasedMonitor extends AbstractMonitor implements Runnable {
                     log.error("[EJM]: Caught a throwable while closing email store ", e);
                 }
             }
+            if (!stopMonitoring && !ServerSettings.isStopAllThreads()) {
+                log.info("[EJM]: Reconnecting to the store in {} seconds", retryDelay / 1000);
+                try {
+                    Thread.sleep(retryDelay);
+                } catch (InterruptedException e) {
+                    log.error("[EJM]: Interrupt exception while sleep ", e);
+                }
+                retryDelay = Math.min(retryDelay * 2, MAX_RETRY_DELAY_MS);
+            }
         }
         log.info("[EJM]: Email monitoring daemon stopped");
+    }
+
+    /** True when the registry or the queue failed, so the notice itself may be fine and must not be dropped. */
+    private static boolean isOutage(Exception e) {
+        return (e instanceof MonitoringException && !(e instanceof UnknownJobException))
+                || e instanceof ThriftClientException
+                || e.getCause() instanceof TException;
     }
 
     private void processMessages(Message[] searchMessages) throws MessagingException {
@@ -253,11 +278,12 @@ public class EmailBasedMonitor extends AbstractMonitor implements Runnable {
                 processedMessages.add(message);
             } catch (Exception e) {
                 log.error("Error in submitting job status to queue", e);
-                if ((System.currentTimeMillis() - message.getReceivedDate().getTime()) > emailExpirationTimeMinutes * 60 * 1000) {
+                long expirationMinutes = isOutage(e) ? OUTAGE_EXPIRATION_MINUTES : emailExpirationTimeMinutes;
+                if ((System.currentTimeMillis() - message.getReceivedDate().getTime()) > expirationMinutes * 60 * 1000) {
                     log.warn("Marking job status email as read as it was expired");
                     processedMessages.add(message);
                 } else {
-                    log.warn("Keeping job status email as unread untill it is expired in " + emailExpirationTimeMinutes +
+                    log.warn("Keeping job status email as unread untill it is expired in " + expirationMinutes +
                             " minutes. Email received time " + message.getReceivedDate());
                     unreadMessages.add(message);
                 }

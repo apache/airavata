@@ -101,13 +101,8 @@ public class DefaultJobSubmissionTask extends JobSubmissionTask {
 
             if (submissionOutput.getExitCode() != 0 || submissionOutput.isJobSubmissionFailed()) {
 
-                jobModel.setJobId(DEFAULT_JOB_ID);
+                saveFailedJob(jobModel, submissionOutput.getFailureReason());
                 if (submissionOutput.isJobSubmissionFailed()) {
-                    List<JobStatus> statusList = new ArrayList<>();
-                    statusList.add(new JobStatus(JobState.FAILED));
-                    statusList.get(0).setReason(submissionOutput.getFailureReason());
-                    jobModel.setJobStatuses(statusList);
-                    saveJobModel(jobModel);
                     logger.error("Job submission failed for job name " + jobModel.getJobName()
                             + ". Exit code : " + submissionOutput.getExitCode() + ", Submission failed : "
                             + submissionOutput.isJobSubmissionFailed());
@@ -119,7 +114,6 @@ public class DefaultJobSubmissionTask extends JobSubmissionTask {
 
                 } else {
                     String msg;
-                    saveJobModel(jobModel);
                     ErrorModel errorModel = new ErrorModel();
                     if (submissionOutput.getExitCode() != Integer.MIN_VALUE) {
                         msg = "Returned non zero exit code:" + submissionOutput.getExitCode() + "  for JobName:" + jobModel.getJobName() +
@@ -161,7 +155,7 @@ public class DefaultJobSubmissionTask extends JobSubmissionTask {
             } else {
 
                 int verificationTryCount = 0;
-                while (verificationTryCount++ < 3) {
+                while (verificationTryCount++ < 4) {
                     String verifyJobId = verifyJobSubmission(adaptor, jobModel.getJobName(), getTaskContext().getComputeResourceLoginUserName());
                     if (verifyJobId != null && !verifyJobId.isEmpty()) {
                         // JobStatus either changed from SUBMITTED to QUEUED or directly to QUEUED
@@ -177,14 +171,15 @@ public class DefaultJobSubmissionTask extends JobSubmissionTask {
                         logger.info("Job id " + verifyJobId + " verification succeeded");
                         break;
                     }
-                    logger.info("Verify step return invalid jobId, retry verification step in " + (verificationTryCount * 10) + " secs");
-                    Thread.sleep(verificationTryCount * 10000);
+                    if (verificationTryCount < 4) {
+                        logger.info("Verify step return invalid jobId, retry verification step in " + (verificationTryCount * 10) + " secs");
+                        Thread.sleep(verificationTryCount * 10000);
+                    }
                 }
             }
 
             if (jobId == null || jobId.isEmpty()) {
-                jobModel.setJobId(DEFAULT_JOB_ID);
-                saveJobModel(jobModel);
+                saveFailedJob(jobModel, "No job id was returned. " + submissionOutput.getStdErr());
                 String msg = "expId:" + getExperimentId() + " Couldn't find " +
                         "remote jobId for JobName:" + jobModel.getJobName() + ", both submit and verify steps " +
                         "doesn't return a valid JobId. " + "Hence changing experiment state to Failed";
@@ -251,6 +246,15 @@ public class DefaultJobSubmissionTask extends JobSubmissionTask {
 
             return onFail("Task failed due to unexpected issue", false, e);
         }
+    }
+
+    private void saveFailedJob(JobModel jobModel, String reason) throws Exception {
+        jobModel.setJobId(DEFAULT_JOB_ID);
+        saveJobModel(jobModel);
+        JobStatus jobStatus = new JobStatus(JobState.FAILED);
+        jobStatus.setReason(reason);
+        jobModel.setJobStatuses(Collections.singletonList(jobStatus));
+        saveAndPublishJobStatus(jobModel);
     }
 
     private boolean verifyJobSubmissionByJobId(AgentAdaptor agentAdaptor, String jobID) {

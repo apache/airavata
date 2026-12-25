@@ -64,6 +64,7 @@ public class JobStateValidator {
         setTransition(QUEUED, UNKNOWN, true);
         setTransition(QUEUED, NON_CRITICAL_FAIL, true);
 
+        setTransition(ACTIVE, QUEUED, true);
         setTransition(ACTIVE, COMPLETE, true);
         setTransition(ACTIVE, CANCELED, true);
         setTransition(ACTIVE, FAILED, true);
@@ -78,6 +79,22 @@ public class JobStateValidator {
         setTransition(NON_CRITICAL_FAIL, FAILED, true);
         setTransition(NON_CRITICAL_FAIL, SUSPENDED, true);
         setTransition(NON_CRITICAL_FAIL, UNKNOWN, true);
+
+        setTransition(SUSPENDED, QUEUED, true);
+        setTransition(SUSPENDED, ACTIVE, true);
+        setTransition(SUSPENDED, COMPLETE, true);
+        setTransition(SUSPENDED, CANCELED, true);
+        setTransition(SUSPENDED, FAILED, true);
+        setTransition(SUSPENDED, UNKNOWN, true);
+        setTransition(SUSPENDED, NON_CRITICAL_FAIL, true);
+
+        setTransition(UNKNOWN, QUEUED, true);
+        setTransition(UNKNOWN, ACTIVE, true);
+        setTransition(UNKNOWN, COMPLETE, true);
+        setTransition(UNKNOWN, CANCELED, true);
+        setTransition(UNKNOWN, FAILED, true);
+        setTransition(UNKNOWN, SUSPENDED, true);
+        setTransition(UNKNOWN, NON_CRITICAL_FAIL, true);
     }
 
     public static boolean isValid(JobState previousState, JobState newState) {

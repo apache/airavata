@@ -234,6 +234,12 @@ public abstract class AiravataTask extends AbstractTask {
     protected void saveAndPublishProcessStatus(ProcessStatus status) {
         try {
             if (!skipProcessStatusPublish) {
+                // A task still running when its process is cancelled must not reopen the process
+                if (status.getState() != ProcessState.CANCELED
+                        && getRegistryServiceClient().getProcessStatus(getProcessId()).getState() == ProcessState.CANCELED) {
+                    logger.warn("Ignoring status " + status.getState() + " of cancelled process " + getProcessId());
+                    return;
+                }
                 if (status.getTimeOfStateChange() == 0 || status.getTimeOfStateChange() > 0) {
                     status.setTimeOfStateChange(AiravataUtils.getCurrentTimestamp().getTime());
                 } else {
@@ -532,9 +538,9 @@ public abstract class AiravataTask extends AbstractTask {
             MessageContext msgCtx = new MessageContext(taskStatusChangeEvent, MessageType.TASK, AiravataUtils.getId
                     (MessageType.TASK.name()), getGatewayId());
             msgCtx.setUpdatedTime(AiravataUtils.getCurrentTimestamp());
-            statusPublisher.publish(msgCtx);
+            getStatusPublisher().publish(msgCtx);
         } catch (Exception e) {
-            logger.error("Failed to publish task status " + (ts != null ? ts.name(): "null") +" of task " + getTaskId());
+            logger.error("Failed to publish task status " + (ts != null ? ts.name(): "null") +" of task " + getTaskId(), e);
         }
     }
 

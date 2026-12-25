@@ -34,7 +34,6 @@ import java.util.regex.Pattern;
 
 public class SlurmOutputParser implements OutputParser {
     private static final Logger log = LoggerFactory.getLogger(SlurmOutputParser.class);
-    public static final int JOB_NAME_OUTPUT_LENGTH = 8;
     public static final String STATUS = "status";
 	public static final String JOBID = "jobId";
 
@@ -112,26 +111,15 @@ public class SlurmOutputParser implements OutputParser {
         }
     }
 
+    /**
+     * Expects lines of "jobId|jobName"
+     */
     @Override
     public String parseJobId(String jobName, String rawOutput) throws Exception {
-        String regJobId = "jobId";
-        if (jobName == null) {
-            return null;
-        } else if(jobName.length() > JOB_NAME_OUTPUT_LENGTH) {
-            jobName = jobName.substring(0, JOB_NAME_OUTPUT_LENGTH);
-        }
-        Pattern pattern = Pattern.compile("(?=(?<" + regJobId + ">\\d+)\\s+\\w+\\s+" + jobName + ")"); // regex - look ahead and match
-        if (rawOutput != null) {
-            Matcher matcher = pattern.matcher(rawOutput);
-            if (matcher.find()) {
-                return matcher.group(regJobId);
-            } else {
-                log.error("No match is found for JobName");
-                return null;
-            }
-        } else {
-            log.error("Error: RawOutput shouldn't be null");
+        if (jobName == null || rawOutput == null) {
             return null;
         }
+        Matcher matcher = Pattern.compile("^(?<" + JOBID + ">\\d+)\\S*\\|" + Pattern.quote(jobName) + "$", Pattern.MULTILINE).matcher(rawOutput);
+        return matcher.find() ? matcher.group(JOBID) : null;
     }
 }

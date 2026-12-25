@@ -20,6 +20,7 @@
  */
 package org.apache.airavata.registry.core.repositories.expcatalog;
 
+import org.apache.airavata.common.utils.AiravataUtils;
 import org.apache.airavata.model.process.ProcessModel;
 import org.apache.airavata.model.status.ProcessState;
 import org.apache.airavata.model.status.ProcessStatus;
@@ -48,10 +49,14 @@ public class ProcessStatusRepository extends ExpCatAbstractRepository<ProcessSta
     }
 
     protected String saveProcessStatus(ProcessStatus processStatus, String processId) throws RegistryException {
+        // The latest status is the one with the latest time, so a status without a time would never be current
+        if (processStatus.getTimeOfStateChange() == 0) {
+            processStatus.setTimeOfStateChange(AiravataUtils.getCurrentTimestamp().getTime());
+        }
         if (processStatus.getStatusId() == null) {
 
             ProcessStatus currentProcessStatus = getProcessStatus(processId);
-            if (currentProcessStatus == null || currentProcessStatus.getState() != currentProcessStatus.getState()) {
+            if (currentProcessStatus == null || currentProcessStatus.getState() != processStatus.getState()) {
                 processStatus.setStatusId(ExpCatalogUtils.getID("PROCESS_STATE"));
             } else {
                 // Update the existing current status if processStatus has no status id and the same state

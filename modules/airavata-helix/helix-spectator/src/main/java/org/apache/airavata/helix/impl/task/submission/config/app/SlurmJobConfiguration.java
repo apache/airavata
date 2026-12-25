@@ -97,7 +97,9 @@ public class SlurmJobConfiguration implements JobManagerConfiguration {
 
     @Override
     public RawCommandInfo getJobIdMonitorCommand(String jobName, String userName) {
-        return new RawCommandInfo(this.installedPath + jMCommands.get(JobManagerCommand.JOB_MONITORING).trim() + " -n " + jobName + " -u " + userName);
+        // squeue lists only waiting and running jobs; a short job may already have ended, so ask the accounting history too
+        return new RawCommandInfo(installedPath + "squeue -h -n " + jobName + " -u " + userName + " -o '%i|%j'; "
+                + installedPath + "sacct -X -n -P -S now-1days --name=" + jobName + " -u " + userName + " -o JobID,JobName");
     }
 
     @Override

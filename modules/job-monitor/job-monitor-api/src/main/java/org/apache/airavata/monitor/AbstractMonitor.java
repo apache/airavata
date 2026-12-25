@@ -43,7 +43,7 @@ public class AbstractMonitor {
                 Integer.parseInt(ServerSettings.getRegistryServerPort()));
     }
 
-    private boolean validateJobStatus(JobStatusResult jobStatusResult) {
+    private boolean validateJobStatus(JobStatusResult jobStatusResult) throws MonitoringException {
         RegistryService.Client registryClient = getRegistryClientPool().getResource();
         boolean validated = true;
         try {
@@ -78,20 +78,20 @@ public class AbstractMonitor {
             return validated;
 
         } catch (Exception e) {
-            log.error("Error at validating job status " + jobStatusResult.getJobId(), e);
             getRegistryClientPool().returnBrokenResource(registryClient);
-            return false;
+            throw new MonitoringException("Error at validating job status " + jobStatusResult.getJobId(), e);
         }
 
     }
 
     public void submitJobStatus(JobStatusResult jobStatusResult) throws MonitoringException {
         try {
-            if (validateJobStatus(jobStatusResult)) {
-                messageProducer.submitMessageToQueue(jobStatusResult);
-            } else {
-                throw new MonitoringException("Failed to validate job status for job id " + jobStatusResult.getJobId());
+            if (!validateJobStatus(jobStatusResult)) {
+                throw new UnknownJobException("Failed to validate job status for job id " + jobStatusResult.getJobId());
             }
+            messageProducer.submitMessageToQueue(jobStatusResult);
+        } catch (UnknownJobException e) {
+            throw e;
         } catch (Exception e) {
             throw new MonitoringException("Failed to submit job status for job id " + jobStatusResult.getJobId() + " to status queue", e);
         }

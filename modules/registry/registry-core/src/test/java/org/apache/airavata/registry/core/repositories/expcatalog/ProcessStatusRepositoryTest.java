@@ -22,6 +22,7 @@ package org.apache.airavata.registry.core.repositories.expcatalog;
 
 import org.apache.airavata.model.experiment.ExperimentModel;
 import org.apache.airavata.model.experiment.ExperimentType;
+import org.apache.airavata.model.experiment.UserConfigurationDataModel;
 import org.apache.airavata.model.process.ProcessModel;
 import org.apache.airavata.model.status.ProcessState;
 import org.apache.airavata.model.status.ProcessStatus;
@@ -77,6 +78,7 @@ public class ProcessStatusRepositoryTest extends TestBase {
         experimentModel.setExperimentType(ExperimentType.SINGLE_APPLICATION);
         experimentModel.setUserName("user");
         experimentModel.setExperimentName("name");
+        experimentModel.setUserConfigurationData(new UserConfigurationDataModel());
 
         String experimentId = experimentRepository.addExperiment(experimentModel);
 
@@ -102,6 +104,7 @@ public class ProcessStatusRepositoryTest extends TestBase {
         assertEquals(ProcessState.MONITORING, retrievedStatus.getState());
         assertEquals(updatedStatusId, retrievedStatus.getStatusId());
         assertNull(retrievedStatus.getReason());
+        assertEquals(2, processRepository.getProcess(processId).getProcessStatuses().size());
 
         // Verify that updating status with same ProcessState as most recent ProcessStatus will update the most recent ProcessStatus
         ProcessStatus updatedStatusWithReason = new ProcessStatus(ProcessState.MONITORING);
