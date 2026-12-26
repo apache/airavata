@@ -134,14 +134,13 @@
             </includes>
             <excludes>
                 <exclude>org.apache.derby:*</exclude>
-                <!-- classes also in helix-core, commons-math3, jcl-over-slf4j and geronimo-jta -->
+                <!-- classes also in helix-core, commons-math3 and jcl-over-slf4j -->
                 <exclude>org.apache.helix:helix-common</exclude>
                 <exclude>org.apache.helix:zookeeper-api</exclude>
                 <exclude>org.apache.helix:metrics-common</exclude>
                 <exclude>org.apache.helix:metadata-store-directory-common</exclude>
                 <exclude>org.apache.commons:commons-math</exclude>
                 <exclude>commons-logging:commons-logging</exclude>
-                <exclude>jakarta.transaction:jakarta.transaction-api</exclude>
                 <exclude>junit:junit</exclude>
                 <exclude>org.hamcrest:*</exclude>
             </excludes>

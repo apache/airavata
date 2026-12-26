@@ -87,7 +87,6 @@
                 <include>org.apache.commons:commons-math3:jar</include>
                 <include>org.apache.curator:curator-client:jar</include>
                 <include>org.apache.curator:curator-framework:jar</include>
-                <include>org.apache.geronimo.specs:geronimo-jta_1.1_spec:jar</include>
                 <include>org.apache.groovy:groovy:jar</include>
                 <include>org.apache.groovy:groovy-templates:jar</include>
                 <include>com.google.code.gson:gson:jar</include>
@@ -112,7 +111,6 @@
                 <include>org.apache.openjpa:openjpa:jar</include>
                 <include>org.apache.airavata:registry-api-service:jar</include>
                 <include>org.apache.airavata:registry-api-stubs:jar</include>
-                <include>net.sourceforge.serp:serp:jar</include>
                 <include>org.yaml:snakeyaml:jar</include>
                 <include>org.xerial.snappy:snappy-java:jar</include>
                 <include>org.apache.airavata:ssh-agent:jar</include>
