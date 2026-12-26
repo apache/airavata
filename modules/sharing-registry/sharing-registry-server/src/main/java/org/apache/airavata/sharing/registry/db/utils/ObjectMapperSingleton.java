@@ -19,11 +19,11 @@
  */
 package org.apache.airavata.sharing.registry.db.utils;
 
-import org.dozer.DozerBeanMapper;
+import org.apache.airavata.common.utils.Mapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-public class ObjectMapperSingleton extends DozerBeanMapper{
+public class ObjectMapperSingleton extends Mapper{
     private final static Logger logger = LoggerFactory.getLogger(ObjectMapperSingleton.class);
 
     private static ObjectMapperSingleton instance;

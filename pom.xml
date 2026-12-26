@@ -132,7 +132,6 @@
         <commons.io.version>2.22.0</commons.io.version>
         <google.guava.version>33.8.0-jre</google.guava.version>
         <openjpa.version>4.2.0</openjpa.version>
-        <dozer.version>5.4.0</dozer.version>
         <javax.annotation.version>1.3.2</javax.annotation.version>
         <jmockit.version>1.44</jmockit.version>
         <!-- since 2.13 (POOL-424) dropping a connection opens a new one, and fails if the server is down -->
@@ -200,11 +199,6 @@
                 <groupId>com.sun.mail</groupId>
                 <artifactId>jakarta.mail</artifactId>
                 <version>1.6.8</version>
-            </dependency>
-            <dependency>
-                <groupId>commons-beanutils</groupId>
-                <artifactId>commons-beanutils</artifactId>
-                <version>1.11.0</version>
             </dependency>
             <dependency>
                 <groupId>commons-io</groupId>

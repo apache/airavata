@@ -20,20 +20,21 @@
 */
 package org.apache.airavata.registry.core.utils;
 
+import org.apache.airavata.common.utils.Mapper;
+import org.apache.airavata.registry.core.entities.expcatalog.UserConfigurationDataEntity;
 import org.apache.commons.lang3.ClassUtils;
 import org.apache.thrift.TBase;
 import org.apache.thrift.TFieldIdEnum;
-import org.dozer.CustomFieldMapper;
-import org.dozer.DozerBeanMapper;
-import org.dozer.classmap.ClassMap;
-import org.dozer.fieldmap.FieldMap;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.apache.thrift.meta_data.FieldMetaData;
 
-import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Set;
 
-public class ObjectMapperSingleton extends DozerBeanMapper{
-    private final static Logger logger = LoggerFactory.getLogger(ObjectMapperSingleton.class);
+/**
+ * Maps between registry entities and Thrift models.
+ */
+public class ObjectMapperSingleton extends Mapper {
 
     private static ObjectMapperSingleton instance;
 
@@ -42,44 +43,69 @@ public class ObjectMapperSingleton extends DozerBeanMapper{
     public static ObjectMapperSingleton getInstance(){
         if(instance == null) {
             instance = new ObjectMapperSingleton();
-            instance.setMappingFiles(
-                    new ArrayList<String>(){{
-                        add("dozer_mapping.xml");
-                    }});
-            instance.setCustomFieldMapper(new SkipUnsetPrimitiveFieldMapper());
         }
         return instance;
     }
 
-    private static class SkipUnsetPrimitiveFieldMapper implements CustomFieldMapper {
-        @Override
-        public boolean mapField(Object source, Object destination, Object sourceFieldValue, ClassMap classMap, FieldMap fieldMap) {
-            // Just skipping mapping field if not set on Thrift source model and the field's value is primitive
-            if (isSourceUnsetThriftField(source, fieldMap) && sourceFieldValue != null && ClassUtils.isPrimitiveOrWrapper(sourceFieldValue.getClass())) {
-                logger.debug("Skipping field " + fieldMap.getSrcFieldName() + " since it is unset thrift field and is primitive");
-                return true;
-            }
-            return false;
+    @Override
+    protected <T> T createBean(Class<T> beanClass) {
+        T bean = super.createBean(beanClass);
+        if (bean instanceof TBase) {
+            setFieldsWithDefaults((TBase) bean);
         }
+        return bean;
+    }
 
-        private boolean isSourceUnsetThriftField(Object source, FieldMap fieldMap) {
-            if (source instanceof TBase) {
-                TBase thriftSource = (TBase) source;
-                try {
-                    Class<?> thriftFieldsEnum = Class.forName(thriftSource.getClass().getName() + "$_Fields");
-                    TFieldIdEnum srcField = (TFieldIdEnum) thriftFieldsEnum.getMethod(
-                            "findByName", String.class).invoke(null, fieldMap.getSrcFieldName());
-                    // FIXME: Dozer can handle case insensitive field matching, for example, "gatewayID" maps to
-                    // "gatewayId" but this method of looking up field by name is case sensitive. For example,
-                    // it fails to find "gatewayID" on GatewayResourceProfile.
-                    if (srcField != null && !thriftSource.isSet(srcField)) {
-                        return true;
-                    }
-                } catch (Exception e) {
-                    throw new RuntimeException("Thrift model class has no _Fields enum", e);
-                }
+    /**
+     * Thrift sends a field only if it was set, and required fields fail validation otherwise. The mapper does not write
+     * a value that the field already holds, so mark every field with a default value as set.
+     * See AIRAVATA-3268 and AIRAVATA-3328.
+     */
+    private static <T extends TBase<T, F>, F extends TFieldIdEnum> void setFieldsWithDefaults(TBase<T, F> model) {
+        for (F field : getFields(model)) {
+            Object value = model.getFieldValue(field);
+            if (value != null) {
+                model.setFieldValue(field, value);
             }
-            return false;
         }
+    }
+
+    /** Skips primitive fields that were never set on the Thrift source. */
+    @Override
+    protected boolean isSkipped(Object source, String targetProperty, Object value) {
+        return source instanceof TBase && value != null && ClassUtils.isPrimitiveOrWrapper(value.getClass())
+                && isUnset((TBase) source, targetProperty);
+    }
+
+    private static <T extends TBase<T, F>, F extends TFieldIdEnum> boolean isUnset(TBase<T, F> model, String fieldName) {
+        for (F field : getFields(model)) {
+            if (field.getFieldName().equals(fieldName)) {
+                return !model.isSet(field);
+            }
+        }
+        return false;
+    }
+
+    private static <T extends TBase<T, F>, F extends TFieldIdEnum> Set<F> getFields(TBase<T, F> model) {
+        return (Set<F>) FieldMetaData.getStructMetaDataMap((Class<T>) model.getClass()).keySet();
+    }
+
+    /** The scheduling columns belong to the user configuration entity itself. */
+    @Override
+    protected String getSelfProperty(Class<?> beanClass) {
+        return beanClass == UserConfigurationDataEntity.class ? "computationalResourceScheduling" : null;
+    }
+
+    /** Entities store these lists as comma-separated text. */
+    @Override
+    protected Object convert(Object value, Class<?> targetType, String targetProperty) {
+        if (targetProperty.equals("emailAddresses") || targetProperty.equals("rootCauseErrorIdList")) {
+            if (value instanceof String && targetType == List.class) {
+                return value.equals("") ? null : Arrays.asList(((String) value).split(","));
+            } else if (value instanceof List && targetType == String.class) {
+                return ((List<?>) value).isEmpty() ? null : String.join(",", (List<String>) value);
+            }
+        }
+        return super.convert(value, targetType, targetProperty);
     }
 }

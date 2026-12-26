@@ -26,7 +26,7 @@ import org.apache.airavata.registry.core.entities.airavataworkflowcatalog.Airava
 import org.apache.airavata.registry.core.utils.*;
 import org.apache.airavata.registry.cpi.WorkflowCatalog;
 import org.apache.airavata.registry.cpi.WorkflowCatalogException;
-import org.dozer.Mapper;
+import org.apache.airavata.common.utils.Mapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 

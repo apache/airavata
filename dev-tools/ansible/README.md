@@ -81,8 +81,6 @@ rules on Jetstream2. It needs the clouds `cis250568` and `che070035` in your
 
 ## Without security updates
 
-- Libraries in Airavata: Dozer 5, OpenJPA 3.1 and Prometheus simpleclient 0.9.
-  None has a known vulnerability as of December 2026.
 - Libraries in web pages: Vue 2 and Bootstrap 4 in the Django portals, Bootstrap
   3 on scigap.org
 

@@ -25,7 +25,7 @@ import org.apache.airavata.service.profile.commons.user.entities.UserProfileEnti
 import org.apache.airavata.service.profile.commons.utils.JPAUtils;
 import org.apache.airavata.service.profile.commons.utils.ObjectMapperSingleton;
 import org.apache.airavata.service.profile.commons.utils.QueryConstants;
-import org.dozer.Mapper;
+import org.apache.airavata.common.utils.Mapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 

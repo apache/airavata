@@ -34,7 +34,7 @@ import org.apache.airavata.registry.core.utils.ObjectMapperSingleton;
 import org.apache.airavata.registry.core.utils.QueryConstants;
 import org.apache.airavata.registry.cpi.RegistryException;
 import org.apache.airavata.registry.cpi.ResultOrderType;
-import org.dozer.Mapper;
+import org.apache.airavata.common.utils.Mapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 

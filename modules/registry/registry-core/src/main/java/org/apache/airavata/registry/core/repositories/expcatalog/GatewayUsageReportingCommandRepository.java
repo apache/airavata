@@ -24,7 +24,7 @@ import org.apache.airavata.registry.core.entities.expcatalog.GatewayUsageReporti
 import org.apache.airavata.registry.core.entities.expcatalog.GatewayUsageReportingPK;
 import org.apache.airavata.registry.core.utils.ObjectMapperSingleton;
 import org.apache.airavata.registry.cpi.RegistryException;
-import org.dozer.Mapper;
+import org.apache.airavata.common.utils.Mapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
