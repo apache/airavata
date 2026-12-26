@@ -29,6 +29,22 @@
   file: path="{{ doc_root_dir }}" state=directory owner="{{user}}" group="{{group}}"
   become: yes
 
+- name: Look for a portal that was copied there without git
+  stat:
+    path: "{{ doc_root_dir }}/composer.json"
+  register: installed_portal
+
+- name: Connect it to the repository
+  shell: >-
+    git init -q && git remote add origin {{ pga_repo }} && git fetch -q origin {{ pga_git_branch }}
+    && git reset -q FETCH_HEAD
+  args:
+    chdir: "{{ doc_root_dir }}"
+    creates: "{{ doc_root_dir }}/.git"
+  when: installed_portal.stat.exists
+  become: yes
+  become_user: "{{user}}"
+
 - name: Git clone php gateway
   git:
    repo: "{{ pga_repo }}"

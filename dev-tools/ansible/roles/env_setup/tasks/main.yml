@@ -57,7 +57,36 @@
       SystemMaxUse=300M
   notify: restart journald
 
-# A new disk needs a file system first, see README.md
+- name: Look for the data disk
+  stat:
+    path: "/dev/disk/by-uuid/{{ data_volume_uuid }}"
+  register: data_disk
+  when: data_volume_uuid | default('', true) != ''
+
+# Any file system, partition table or read error makes the comparison fail
+- name: Look for a disk that was never used
+  shell: |
+    for disk in $(lsblk -dnpo NAME,TYPE | awk '$2 == "disk" {print $1}'); do
+      if cmp -s -n 16M "$disk" /dev/zero; then echo "$disk"; fi
+    done
+  register: blank_disks
+  changed_when: false
+  when: data_disk.stat is defined and not data_disk.stat.exists
+
+- name: Create the file system of a new data disk
+  when: blank_disks is not skipped
+  block:
+    - name: Check that there is exactly one unused disk
+      assert:
+        that: blank_disks.stdout_lines | length == 1
+        fail_msg: "The data disk {{ data_volume_uuid }} is missing. Unused disks: {{ blank_disks.stdout_lines }}"
+
+    - name: Create the file system
+      command: "mkfs.ext4 -q -U {{ data_volume_uuid }} {{ blank_disks.stdout }}"
+
+    - name: Wait for the system to notice it
+      command: udevadm settle
+
 - name: Mount the data disk
   ansible.posix.mount:
     path: "{{ data_dir }}"

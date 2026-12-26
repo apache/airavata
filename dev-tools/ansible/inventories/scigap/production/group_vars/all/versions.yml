@@ -38,13 +38,14 @@ tusd_version: "2.10.4"
 tusd_checksum: "sha256:a55e2b9070eb360cbff39dd874090c56ba978126bff39e603e8604a9c916bff0"
 gunicorn_version: "27.0.1"
 
-# The code of each project. A repo can also be a path on this machine, for
-# commits that are not on GitHub yet. Airavata is built from this checkout.
-airavata_repo: "{{ playbook_dir }}/../.."
-airavata_git_version: "HEAD"
+# Everything is deployed from this branch of each project, which is the code that
+# was tested together. A repo can also be a path on this machine.
+release_branch: "scigap-prod-202612"
+airavata_repo: "https://github.com/apache/airavata.git"
+airavata_git_version: "{{ release_branch }}"
 django_portal_repo: "https://github.com/apache/airavata-django-portal.git"
-django_portal_git_version: "97729c1d05ce4007e9ac063afe4824ad4b810f34"
+django_portal_git_version: "{{ release_branch }}"
 django_portal_sdk_repo: "https://github.com/apache/airavata-django-portal-sdk.git"
-django_portal_sdk_git_version: "2fe7ae20e4fa08158fdba5af012ec75eb2f5c64e"
+django_portal_sdk_git_version: "{{ release_branch }}"
 data_catalog_repo: "https://github.com/apache/airavata-data-catalog.git"
-data_catalog_git_version: "163ef1f9649e02e2d20ce3be5388d0a27de7527f"
+data_catalog_git_version: "{{ release_branch }}"

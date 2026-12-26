@@ -27,7 +27,7 @@
     group: "{{ group }}"
   loop:
     - "{{ services_dir }}/dl"
-    - "{{ data_dir }}/zookeeper-{{ zookeeper_version }}"
+    - "{{ zookeeper_data_dir }}"
     - "{{ data_dir }}/logs/zookeeper"
 
 - name: Download ZooKeeper
@@ -53,6 +53,12 @@
     group: "{{ group }}"
     mode: "0644"
   loop: [zoo.cfg, java.env]
+  notify: restart zookeeper
+
+- name: Remove earlier overrides of the unit
+  file:
+    path: /etc/systemd/system/zookeeper.service.d
+    state: absent
   notify: restart zookeeper
 
 - name: Copy the unit

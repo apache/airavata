@@ -35,6 +35,11 @@
     state: directory
     mode: "0700"
 
+- name: Create the directory of certbot's scripts
+  file:
+    path: /etc/letsencrypt/renewal-hooks/deploy
+    state: directory
+
 - name: Copy the settings
   template:
     src: haproxy.cfg.j2

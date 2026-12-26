@@ -19,6 +19,16 @@
 #
 
 ---
+- name: Check that every database has a backup
+  stat:
+    path: "{{ mariadb_backups }}/{{ item }}.sql.gz"
+  register: backup
+  failed_when: not backup.stat.exists
+  loop: "{{ mariadb_databases }}"
+  delegate_to: localhost
+  become: no
+  when: mariadb_backups is defined
+
 - name: Install the key tool of the package source
   apt:
     name: [python3-debian, python3-pymysql]
@@ -64,6 +74,11 @@
     service_name: mariadb
     service_data_dir: "{{ mariadb_data_dir }}"
 
+- name: Remove the override that this replaces
+  file:
+    path: /etc/systemd/system/mariadb.service.d/data-volume.conf
+    state: absent
+
 - name: Start MariaDB
   systemd_service:
     name: mariadb
@@ -74,9 +89,18 @@
 
 - name: Create the databases
   ansible.mysql.mysql_db:
-    name: "{{ mariadb_databases }}"
+    name: "{{ item }}"
     encoding: "{{ mariadb_settings['character-set-server'] | default('utf8mb4') }}"
     login_unix_socket: /run/mysqld/mysqld.sock
+  loop: "{{ mariadb_databases }}"
+  register: mariadb_created
+
+- name: Fill new databases from their backups
+  include_tasks: restore.yml
+  loop: "{{ mariadb_created.results | selectattr('changed') | map(attribute='item') }}"
+  loop_control:
+    loop_var: database
+  when: mariadb_backups is defined
 
 - name: Create the account of the programs
   ansible.mysql.mysql_user:

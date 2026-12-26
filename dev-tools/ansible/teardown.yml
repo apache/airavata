@@ -19,63 +19,81 @@
 #
 
 ---
-# Takes one part off one server, for example
+# Takes one part off one server, or everything with part=all, for example
 #   ansible-playbook -i inventories/scigap/production teardown.yml -e part=kafka
 # and asks for the server's name first. Databases, files of users, logs, disks,
-# certificates and addresses always stay; deploying the part again uses them.
+# certificates and addresses stay. Deploying again uses them.
 - hosts: localhost
   name: Check what is to be removed
   gather_facts: no
   vars:
-    # Each part with the groups of servers that run it
+    # Each part with the groups that run it. Whatever needs another part comes before it
     parts:
-      mariadb: [database, keycloak]
-      keycloak: [keycloak]
-      nginx: [keycloak]
-      zookeeper: [airavata]
-      kafka: [airavata]
-      kafka_rest_proxy: [airavata]
-      rabbitmq: [airavata]
-      airavata: [airavata]
-      haproxy: [airavata]
-      httpd: [portal_servers]
-      tusd: [portal_servers]
       django: [django]
       pga: [pga]
+      smiles_upload_worker: [smiles_server]
+      data_catalog: [smiles_server]
       redis: [smiles_server]
       postgresql: [smiles_server]
-      data_catalog: [smiles_server]
-      smiles_upload_worker: [smiles_server]
+      tusd: [portal_servers]
+      httpd: [portal_servers]
+      nginx: [keycloak]
+      keycloak: [keycloak]
+      haproxy: [airavata]
+      airavata: [airavata]
+      kafka_rest_proxy: [airavata]
+      kafka: [airavata]
+      zookeeper: [airavata]
+      rabbitmq: [airavata]
+      mariadb: [database, keycloak]
   vars_prompt:
     - name: server
-      prompt: "Type the name of the server, or of the gateway for part django, to remove the part from it"
+      prompt: "Type the name of the server, or of one gateway, to remove from it"
       private: no
   tasks:
     - name: Check the part
       assert:
-        that: part is defined and part in parts
-        fail_msg: "Set part to one of {{ parts | join(', ') }}"
+        that: part is defined and (part == 'all' or part in parts)
+        fail_msg: "Set part to all or one of {{ parts | join(', ') }}"
 
-    - name: Check that this server runs the part
+    - name: Check that the inventory has the server
       assert:
-        that: server in (parts[part] | map('extract', groups) | flatten)
+        that: server in groups['all']
+        fail_msg: "There is no {{ server }}"
+
+    # The gateways of a server are hosts of their own, with the server's address
+    - name: Select the server, for part all with its gateways
+      add_host:
+        name: "{{ item }}"
+        groups: teardown_target
+        teardown_parts: >-
+          {% set found = [] %}{% for name, runs_on in parts.items() if part in ['all', name]
+             and runs_on | intersect(hostvars[item].group_names) %}{{ found.append(name) }}{% endfor %}{{ found }}
+      loop: "{{ gateways + [server] }}"
+      vars:
+        gateways: >-
+          {{ (groups['django'] + groups['pga']) | difference([server])
+             | map('extract', hostvars) | selectattr('ansible_host', 'equalto', hostvars[server].ansible_host)
+             | map(attribute='inventory_hostname') if part == 'all' and server in groups['portal_servers'] else [] }}
+
+    - name: Check that the server runs the part
+      assert:
+        that: hostvars[server].teardown_parts | length > 0
         fail_msg: "{{ part }} does not run on {{ server }}"
 
-    - name: Select the server
-      add_host:
-        name: "{{ server }}"
-        groups: teardown_target
-        teardown_part: "{{ part }}"
-
 - hosts: teardown_target
-  name: Remove the part
+  name: Remove the parts
+  serial: 1
   become: yes
   tasks:
     - name: Read the settings of the PHP portal
       include_vars: "{{ inventory_dir }}/pga_config/scigap/{{ item }}.yml"
       loop: [vars, vault]
-      when: teardown_part == 'pga'
+      when: "'pga' in teardown_parts"
 
     - include_role:
         name: "{{ teardown_part }}"
         tasks_from: teardown
+      loop: "{{ teardown_parts }}"
+      loop_control:
+        loop_var: teardown_part

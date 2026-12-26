@@ -35,21 +35,34 @@
     version: "{{ build_version }}"
     force: yes
     recursive: no # the portals' apps run without their submodules
-  register: build_checkout
+  check_mode: no # so that --check knows the new code
   become: no
   delegate_to: localhost
 
-# .complete holds the commit of the last finished build
-- name: Read which commit was built last
+# .complete identifies the last finished build. Changes of these scripts, which
+# are in Airavata's repository, do not build it again
+- name: Identify the code and how it is built
+  shell: |
+    (git ls-tree HEAD | grep -v dev-tools; cat {{ build_dockerfile | default('/dev/null') }}
+    echo {{ build_options | default('') | quote }}) | git hash-object --stdin
+  args:
+    chdir: "{{ build_dir }}/{{ build_name }}"
+  register: build_code
+  changed_when: false
+  check_mode: no
+  become: no
+  delegate_to: localhost
+
+- name: Read which code was built last
   command: cat {{ build_dir }}/{{ build_name }}.complete
-  register: built_commit
+  register: built_code
   changed_when: false
   failed_when: false
   become: no
   delegate_to: localhost
 
 - name: Build {{ build_name }}
-  when: build_dockerfile is defined and built_commit.stdout != build_checkout.after
+  when: build_dockerfile is defined and built_code.stdout != build_code.stdout
   become: no
   delegate_to: localhost
   block:
@@ -69,6 +82,6 @@
 
     - name: Note that the build is complete
       copy:
-        content: "{{ build_checkout.after }}"
+        content: "{{ build_code.stdout }}"
         dest: "{{ build_dir }}/{{ build_name }}.complete"
         mode: "0644"

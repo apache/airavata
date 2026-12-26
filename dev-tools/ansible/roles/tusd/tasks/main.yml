@@ -86,3 +86,10 @@
   args:
     creates: /etc/apache2/sites-enabled/tus.conf
   notify: restart httpd
+
+- name: Remove what this replaces
+  file:
+    path: "{{ item }}"
+    state: absent
+  loop: [/etc/apache2/sites-enabled/tus-le-ssl.conf, /etc/logrotate.d/portal-services]
+  notify: restart httpd

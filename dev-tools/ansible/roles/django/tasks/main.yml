@@ -40,6 +40,8 @@
     owner: no
     group: no
     rsync_path: "sudo -u {{ user }} rsync" # the files belong to that user
+    use_ssh_args: yes
+    ssh_connection_multiplexing: yes
     rsync_opts:
       - "--exclude=.git"
       - "--exclude=__pycache__"
@@ -56,6 +58,8 @@
     owner: no
     group: no
     rsync_path: "sudo -u {{ user }} rsync" # the files belong to that user
+    use_ssh_args: yes
+    ssh_connection_multiplexing: yes
     rsync_opts:
       - "--exclude=.git"
       - "--exclude=build"
@@ -71,6 +75,8 @@
     owner: no
     group: no
     rsync_path: "sudo -u {{ user }} rsync" # the files belong to that user
+    use_ssh_args: yes
+    ssh_connection_multiplexing: yes
     rsync_opts:
       - "--exclude=/*/src" # of the pages, which are built already
       - "--exclude=__pycache__"

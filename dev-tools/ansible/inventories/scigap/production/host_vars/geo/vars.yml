@@ -44,6 +44,6 @@ django_extra_settings:
   LOGIN_REDIRECT_URL: "/geogateway_django_app/"
 django_apps:
   - name: geogateway-django-app
-    repo: "https://github.com/GeoGateway/geogateway-django-app.git"
-    version: "5515ff7bc02b8689e47320790fb1c57cc63b37d9"
+    repo: "https://github.com/yasithdev/geogateway-django-app.git"
+    version: "{{ release_branch }}"
     frontend_dir: frontend

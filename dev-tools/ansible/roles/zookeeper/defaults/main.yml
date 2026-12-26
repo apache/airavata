@@ -21,3 +21,5 @@
 ---
 zookeeper_dir: "{{ services_dir }}/apache-zookeeper-{{ zookeeper_version }}-bin"
 zookeeper_url: "https://archive.apache.org/dist/zookeeper/zookeeper-{{ zookeeper_version }}/apache-zookeeper-{{ zookeeper_version }}-bin.tar.gz"
+# Keeps its name when the version changes, a new directory would start empty
+zookeeper_data_dir: "{{ data_dir }}/zookeeper-3.9.7"

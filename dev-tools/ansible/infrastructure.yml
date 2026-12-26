@@ -20,59 +20,35 @@
 
 ---
 # Creates what is missing of the servers, disks, addresses and firewall rules
-# on Jetstream2, as group_vars/all/infrastructure.yml defines them. It never
-# changes or deletes what exists, so take away rules that are no longer listed
-# there by hand. Needs a clouds.yaml with both projects.
+# on Jetstream2, as group_vars/all/infrastructure.yml defines them. Of what exists
+# it changes firewall rules, enlarges disks and attaches them and the addresses
+# again. Needs a clouds.yaml with both projects.
 - hosts: localhost
   name: Set up the infrastructure
   gather_facts: no
   tasks:
-    - name: Create the security groups
+    # Rules that are not in this list are deleted
+    - name: Create the security groups with their rules
       openstack.cloud.security_group:
         cloud: "{{ item.value.project }}"
         name: "{{ item.key }}"
         description: "{{ item.value.description }}"
+        security_group_rules: >-
+          {{ [{'direction': 'egress', 'ether_type': 'IPv4'}, {'direction': 'egress', 'ether_type': 'IPv6'},
+              {'protocol': 'icmp', 'remote_ip_prefix': everyone},
+              {'protocol': 'udp', 'port_range_min': 60000, 'port_range_max': 61000, 'remote_ip_prefix': everyone}]
+             + (tcp_rules | from_yaml) }}
+      vars:
+        everyone: 0.0.0.0/0
+        tcp_rules: >-
+          [{% for port in item.value.open_ports %}
+          {'protocol': 'tcp', 'port_range_min': {{ port }}, 'port_range_max': {{ port }}, 'remote_ip_prefix': '{{ everyone }}'},
+          {% endfor %}{% for client in item.value.restricted_port_clients | default([]) %}
+          {'protocol': 'tcp', 'port_range_min': {{ item.value.restricted_port }}, 'port_range_max': {{ item.value.restricted_port }}, 'remote_ip_prefix': '{{ client }}/32'},
+          {% endfor %}]
       loop: "{{ servers | dict2items | selectattr('value.open_ports', 'defined') }}"
       loop_control:
         label: "{{ item.key }}"
-
-    - name: Let everyone ping the servers and use Mosh
-      openstack.cloud.security_group_rule:
-        cloud: "{{ item[0].value.project }}"
-        security_group: "{{ item[0].key }}"
-        protocol: "{{ item[1].protocol }}"
-        port_range_min: "{{ item[1].from | default(omit) }}"
-        port_range_max: "{{ item[1].to | default(omit) }}"
-        remote_ip_prefix: 0.0.0.0/0
-      loop: >-
-        {{ servers | dict2items | selectattr('value.open_ports', 'defined')
-           | product([{'protocol': 'icmp'}, {'protocol': 'udp', 'from': 60000, 'to': 61000}]) }}
-      loop_control:
-        label: "{{ item[0].key }} {{ item[1].protocol }}"
-
-    - name: Open ports for everyone
-      openstack.cloud.security_group_rule:
-        cloud: "{{ item[0].value.project }}"
-        security_group: "{{ item[0].key }}"
-        protocol: tcp
-        port_range_min: "{{ item[1] }}"
-        port_range_max: "{{ item[1] }}"
-        remote_ip_prefix: 0.0.0.0/0
-      loop: "{{ servers | dict2items | subelements('value.open_ports', skip_missing=True) }}"
-      loop_control:
-        label: "{{ item[0].key }} {{ item[1] }}"
-
-    - name: Open ports for single servers
-      openstack.cloud.security_group_rule:
-        cloud: "{{ item[0].value.project }}"
-        security_group: "{{ item[0].key }}"
-        protocol: tcp
-        port_range_min: "{{ item[0].value.restricted_port }}"
-        port_range_max: "{{ item[0].value.restricted_port }}"
-        remote_ip_prefix: "{{ item[1] }}/32"
-      loop: "{{ servers | dict2items | subelements('value.restricted_port_clients', skip_missing=True) }}"
-      loop_control:
-        label: "{{ item[0].key }} {{ item[1] }}"
 
     - name: Look for the servers
       openstack.cloud.server_info:
@@ -100,31 +76,46 @@
       loop_control:
         label: "{{ item.item.key }}"
 
-    - name: Create the missing data disks
-      openstack.cloud.volume:
-        cloud: "{{ item.item.value.project }}"
-        name: "{{ item.item.value.data_disk }}"
-        size: "{{ item.item.value.data_disk_gb }}"
-      loop: "{{ found_servers.results | selectattr('servers', 'equalto', []) }}"
-      loop_control:
-        label: "{{ item.item.value.data_disk }}"
-
-    - name: Attach the data disks to new servers
-      openstack.cloud.server_volume:
-        cloud: "{{ item.item.value.project }}"
-        server: "{{ item.item.key }}"
-        volume: "{{ item.item.value.data_disk }}"
-      loop: "{{ found_servers.results | selectattr('servers', 'equalto', []) }}"
-      loop_control:
-        label: "{{ item.item.value.data_disk }}"
-
-    # DNS points at these addresses. They must already belong to the project.
-    - name: Give new servers their public addresses
-      openstack.cloud.floating_ip:
-        cloud: "{{ item.item.value.project }}"
-        server: "{{ item.item.key }}"
-        network: public
-        floating_ip_address: "{{ hostvars[item.item.key].ansible_host }}"
+    - name: Forget the SSH keys of the servers they replace
+      known_hosts:
+        name: "{{ hostvars[item.item.key].ansible_host }}"
+        state: absent
       loop: "{{ found_servers.results | selectattr('servers', 'equalto', []) }}"
       loop_control:
         label: "{{ item.item.key }}"
+
+    - name: Create the missing data disks
+      openstack.cloud.volume:
+        cloud: "{{ item.value.project }}"
+        name: "{{ item.value.data_disk }}"
+        size: "{{ item.value.data_disk_gb }}"
+      loop: "{{ servers | dict2items }}"
+      loop_control:
+        label: "{{ item.value.data_disk }}"
+
+    - name: Attach the data disks
+      openstack.cloud.server_volume:
+        cloud: "{{ item.value.project }}"
+        server: "{{ item.key }}"
+        volume: "{{ item.value.data_disk }}"
+      loop: "{{ servers | dict2items }}"
+      loop_control:
+        label: "{{ item.value.data_disk }}"
+
+    # DNS points at these addresses. They must already belong to the project.
+    - name: Give the servers their public addresses
+      openstack.cloud.floating_ip:
+        cloud: "{{ item.value.project }}"
+        server: "{{ item.key }}"
+        network: public
+        floating_ip_address: "{{ hostvars[item.key].ansible_host }}"
+      loop: "{{ servers | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+
+- hosts: database:keycloak:airavata:portal_servers
+  name: Wait for the servers
+  gather_facts: no
+  tasks:
+    - name: Wait until a new server has started
+      wait_for_connection:

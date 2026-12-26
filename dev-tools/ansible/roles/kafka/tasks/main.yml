@@ -74,6 +74,12 @@
   become: yes
   become_user: "{{ user }}"
 
+- name: Remove earlier overrides of the unit
+  file:
+    path: /etc/systemd/system/kafka.service.d
+    state: absent
+  notify: restart kafka
+
 - name: Copy the unit
   template:
     src: kafka.service.j2

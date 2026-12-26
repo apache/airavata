@@ -65,6 +65,12 @@
       listeners=http://0.0.0.0:8082
   notify: restart kafka-rest-proxy
 
+- name: Remove earlier overrides of the unit
+  file:
+    path: /etc/systemd/system/kafka-rest-proxy.service.d
+    state: absent
+  notify: restart kafka-rest-proxy
+
 - name: Copy the unit
   template:
     src: kafka-rest-proxy.service.j2

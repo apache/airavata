@@ -60,6 +60,13 @@
   when: httpd_redirects | length > 0
   notify: restart httpd
 
+- name: Remove the sites that the redirects replace
+  file:
+    path: "/etc/apache2/sites-enabled/{{ item }}.conf"
+    state: absent
+  loop: [js2-aliases, www-aliases]
+  notify: restart httpd
+
 - name: Enable the redirects
   command: a2ensite redirects
   args:

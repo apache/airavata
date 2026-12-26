@@ -28,6 +28,7 @@
       - libjpeg-dev
       - pkg-config
       - python3-dev
+      - python3-packaging # for Ansible's pip
       - python3-venv
       - zlib1g-dev
 

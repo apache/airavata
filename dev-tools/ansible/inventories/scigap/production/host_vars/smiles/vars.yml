@@ -50,6 +50,6 @@ django_extra_settings:
       path: "{{ user_data_dir }}/smiles/Shared"
 django_apps:
   - name: smiles-django-portal
-    repo: "https://github.com/SciGaP/smiles-django-portal.git"
-    version: "adb7ef3945e342f09c634a82ef27ec579f836a12"
+    repo: "https://github.com/yasithdev/smiles-django-portal.git"
+    version: "{{ release_branch }}"
     frontend_dir: frontend

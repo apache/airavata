@@ -49,35 +49,42 @@ each command.
 
 The tags have the names of the services. A changed setting restarts its service.
 
-- `group_vars/all/versions.yml` lists the versions. Change them there to update
-  something.
-- A repository in that file can be a path on your machine, for commits that are
-  not on GitHub. scigap.org is the exception: its server gets the code and theme
-  itself, from the repositories in `pga_config/scigap/vars.yml`.
-- Airavata is built from the last commit of the checkout you run this from.
+- To update the programs, push to their branch and deploy again. Everything comes
+  from the branch `release_branch` of each repository, and only what changed is
+  built and restarted.
+- `group_vars/all/versions.yml` lists the versions and repositories. Change them
+  there to update something else.
+- A repository can be a path on your machine. The BSR and tRecX apps of the AMOS
+  gateway need `~/code/artisan/bsr-django-app` and `trecx-django-app`, because
+  their branches are not on GitHub.
+- `--check --diff` shows what a deployment would change, except inside programs
+  that it would build again.
 
 ## Take something down
 
     ansible-playbook -i inventories/scigap/production teardown.yml -e part=kafka
 
-This removes one part from one server after you type the server's name.
+This removes one part from one server after you type the server's name, or
+everything on it with `part=all`.
 Databases, files of users, logs, disks, certificates and addresses stay, and
 deploying the part again uses them. To only stop a service, use `systemctl stop`
 on its server.
 
 ## New servers
 
-`infrastructure.yml` creates missing servers, disks, addresses and firewall
-rules on Jetstream2. It needs the clouds `cis250568` and `che070035` in your
-`clouds.yaml`. Then:
+`site.yml` starts with `infrastructure.yml`, which creates missing servers,
+disks, addresses and firewall rules on Jetstream2. It needs the clouds
+`cis250568` and `che070035` in your `clouds.yaml`. The host names must point to
+the addresses in `hosts`, because Let's Encrypt checks them.
 
-1.  Create a file system on the data disk with `mkfs.ext4` and put its UUID in
-    `data_volume_uuid` of the server's variables.
-2.  Restore the databases and user files, if there are any.
-3.  Run `site.yml`. The host names must point to the server by then, because
-    Let's Encrypt checks them.
-4.  Without a restored Keycloak database, create the first administrator on the
-    server with `kc.sh bootstrap-admin user`.
+A server that is created again gets its old data disk with everything on it. An
+empty disk gets a file system, empty databases and a first Keycloak
+administrator. To fill new databases from backups, put a `DATABASE.sql.gz` for
+each into one directory and pass it:
+
+    ansible-playbook -i inventories/scigap/production site.yml -e mariadb_backups=/path/to/backups
+
+If you interrupt this, drop the unfinished database before you try again.
 
 ## Without security updates
 

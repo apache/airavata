@@ -48,14 +48,14 @@ django_extra_settings:
       path: "{{ user_data_dir }}/amp/shared"
 django_apps:
   - name: trecx-django-app
-    repo: "https://github.com/SciGaP/trecx-django-app.git"
-    version: "59601f6048473197c5ed5095cae2d0c9d3118ad8"
+    repo: "{{ lookup('env', 'HOME') }}/code/artisan/trecx-django-app" # not on GitHub yet
+    version: "{{ release_branch }}"
     frontend_dir: trecx_django_app
   - name: epolyscat-django-app
-    repo: "https://github.com/SciGaP/epolyscat-django-app.git"
-    version: "6e58d4b542bedcbeaacfd7f5e7c43904e562020f"
+    repo: "https://github.com/yasithdev/epolyscat-django-app.git"
+    version: "{{ release_branch }}"
     frontend_dir: epolyscat_django_app
   - name: bsr-django-app
-    repo: "https://github.com/SciGaP/bsr-django-app.git"
-    version: "4dcebe5346c0de4f64a5253cd4e721456e2435a6"
+    repo: "{{ lookup('env', 'HOME') }}/code/artisan/bsr-django-app" # not on GitHub yet
+    version: "{{ release_branch }}"
     frontend_dir: bsr_django_app

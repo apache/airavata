@@ -12,6 +12,7 @@
     {% endif %}
 
     DocumentRoot {{ doc_root_dir }}/public
+    RedirectMatch 404 "/\.git"
     <Directory "{{ doc_root_dir }}/public">
        AllowOverride All
        <FilesMatch \.php$>

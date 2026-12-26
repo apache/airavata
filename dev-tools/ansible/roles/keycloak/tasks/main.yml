@@ -66,6 +66,22 @@
     mode: "0644"
   notify: restart keycloak
 
+- name: Look for tables in Keycloak's database
+  ansible.mysql.mysql_query:
+    login_unix_socket: /run/mysqld/mysqld.sock
+    query: SELECT 1 FROM information_schema.tables WHERE table_schema = 'keycloak' LIMIT 1
+  register: keycloak_tables
+  check_mode: no
+
+- name: Create the first administrator
+  command: "{{ keycloak_dir }}/bin/kc.sh bootstrap-admin user --optimized --no-prompt --username:env ADMIN --password:env ADMIN_PASSWORD"
+  environment:
+    JAVA_HOME: "{{ java_home }}"
+    ADMIN: "{{ iam_server_super_admin_username }}"
+    ADMIN_PASSWORD: "{{ iam_server_super_admin_password }}"
+  become_user: "{{ user }}"
+  when: keycloak_tables.rowcount[0] == 0
+
 - name: Start Keycloak
   systemd_service:
     name: keycloak

@@ -63,8 +63,7 @@ servers:
     boot_disk_gb: 240
     data_disk: prod-scigap-portal-data
     data_disk_gb: 5000
-    # 49528 is Jetstream2's browser desktop
-    open_ports: [22, 80, 443, 49528]
+    open_ports: [22, 80, 443]
   prod-smiles-portal:
     project: che070035
     flavor: m3.small
