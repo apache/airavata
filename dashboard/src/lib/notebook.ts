@@ -46,6 +46,16 @@ export interface NotebookSession {
 export const NOTEBOOK_SOURCE_KEY = "airavata.notebook.source";
 export const NOTEBOOK_PROCESS_PARAM = "process";
 
+// Only carry a process ID through login, never an arbitrary return URL.
+export function notebookProcessId(): string | null {
+  const id = new URLSearchParams(window.location.search).get(NOTEBOOK_PROCESS_PARAM);
+  return id && /^[a-zA-Z0-9_-]+$/.test(id) ? id : null;
+}
+
+export function notebookPath(id: string): string {
+  return `/notebooks/?${NOTEBOOK_PROCESS_PARAM}=${encodeURIComponent(id)}`;
+}
+
 // A run section an administrator can deploy the notebook template with. It sources the
 // staged link config, installs Linkspan if need be, and starts Jupyter in the work
 // directory on the port Airavata proxies to.

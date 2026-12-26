@@ -38,6 +38,7 @@ interface Pending {
   state: string;
   verifier: string;
   redirectUri: string;
+  processId: string | null;
 }
 
 // The page CILogon returns to. It must be registered as a redirect URI of the client.
@@ -60,13 +61,13 @@ function randomString(size: number): string {
 }
 
 // beginCILogon sends the browser to CILogon. It does not return.
-export async function beginCILogon(config: CILogonConfig): Promise<void> {
+export async function beginCILogon(config: CILogonConfig, processId: string | null): Promise<void> {
   if (!config.enabled || !config.authorizationEndpoint || !config.clientId) {
     throw new Error("CILogon sign-in is not configured on this server");
   }
   const verifier = randomString(32);
   const challenge = base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
-  const pending: Pending = { state: randomString(16), verifier, redirectUri: callbackUri() };
+  const pending: Pending = { state: randomString(16), verifier, redirectUri: callbackUri(), processId };
   sessionStorage.setItem(PENDING_KEY, JSON.stringify(pending));
 
   const url = new URL(config.authorizationEndpoint);
@@ -84,7 +85,7 @@ export async function beginCILogon(config: CILogonConfig): Promise<void> {
 
 // finishCILogon redeems the code CILogon returned with, once: the pending request is
 // forgotten whatever the outcome.
-export async function finishCILogon(params: URLSearchParams): Promise<SignInTokens> {
+export async function finishCILogon(params: URLSearchParams) {
   let pending: Pending | null = null;
   try {
     pending = JSON.parse(sessionStorage.getItem(PENDING_KEY) ?? "null");
@@ -97,9 +98,10 @@ export async function finishCILogon(params: URLSearchParams): Promise<SignInToke
   if (!pending || !code) throw new Error("This sign-in was not started from this tab. Start it again.");
   if (params.get("state") !== pending.state) throw new Error("The sign-in response did not match its request. Start it again.");
 
-  return api.post<SignInTokens>("/api/v1/auth/cilogon/token", {
+  const tokens = await api.post<SignInTokens>("/api/v1/auth/cilogon/token", {
     code,
     codeVerifier: pending.verifier,
     redirectUri: pending.redirectUri,
   });
+  return { tokens, processId: pending.processId };
 }

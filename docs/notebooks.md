@@ -9,6 +9,12 @@ browser ──HTTPS──▶ Airavata ──link (WebSocket, yamux)──▶ Lin
                    /api/v1/processes/{id}/jupyter/      dialled from the job        on the compute node
 ```
 
+## Opening an existing session
+
+Link to `/dashboard/notebooks/<processId>` with or without a trailing slash.
+Airavata redirects to `/dashboard/notebooks/?process=<processId>` and selects
+the session after sign-in. The link does not grant access to the process.
+
 ## Launching a session
 
 On the Notebooks page, **Launch on a cluster** starts a *notebook session*: a `BATCH_JOB` process of a deployment of the **Jupyter Notebook** template. Choose the cluster, the cluster config the job runs as, an optional base work directory, and the resources. The job lasts as long as its Jupyter Server, or until its walltime, so the walltime is how long the session can stay open.

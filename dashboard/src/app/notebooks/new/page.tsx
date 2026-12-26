@@ -32,7 +32,7 @@ import { Alert, Card, Field, PageHead, strOrNull } from "@/components/ui";
 import { api, ApiError, errorText } from "@/lib/api";
 import { useResource } from "@/lib/hooks";
 import {
-  NOTEBOOK_PROCESS_PARAM,
+  notebookPath,
   NOTEBOOK_RUN_SECTION,
   NOTEBOOK_SOURCE_KEY,
   type NotebookLaunch,
@@ -97,7 +97,7 @@ export default function LaunchNotebookPage() {
       try {
         window.localStorage.setItem(NOTEBOOK_SOURCE_KEY, session.processId);
       } catch {}
-      router.push(`/notebooks/?${NOTEBOOK_PROCESS_PARAM}=${encodeURIComponent(session.processId)}`);
+      router.push(notebookPath(session.processId));
     } catch (e) {
       setError(e instanceof ApiError ? e.describe() : errorText(e));
       setBusy(false);

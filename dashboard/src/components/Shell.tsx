@@ -21,9 +21,10 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useBrand } from "@/lib/branding";
 import { useInteractiveAuth } from "@/lib/interactive-auth";
+import { NOTEBOOK_PROCESS_PARAM, notebookProcessId } from "@/lib/notebook";
 import { useSession } from "@/lib/session";
 import { AiravataMark, Icon, type IconName } from "./Icons";
 import { InteractiveAuthDialog } from "./InteractiveAuth";
@@ -105,6 +106,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const brand = useBrand();
   const pathname = usePathname();
   const router = useRouter();
+  const wasSignedIn = useRef(false);
   const onLogin = pathname.startsWith("/login");
   const [collapsed, setCollapsed] = useState(false);
 
@@ -127,9 +129,16 @@ export function Shell({ children }: { children: React.ReactNode }) {
   // this app (public/landing/, or the directory AIRAVATA_LANDING_DIR names); anywhere
   // else they are sent to sign in.
   useEffect(() => {
+    if (token) wasSignedIn.current = true;
     if (token !== null || onLogin) return;
-    if (pathname === "/") window.location.replace(LANDING_URL);
-    else router.replace("/login/");
+    if (pathname === "/") {
+      window.location.replace(LANDING_URL);
+      return;
+    }
+    // Resume an incoming notebook link, never the page the user signed out of.
+    const onNotebooks = pathname === "/notebooks" || pathname === "/notebooks/";
+    const id = !wasSignedIn.current && onNotebooks ? notebookProcessId() : null;
+    router.replace(id ? `/login/?${NOTEBOOK_PROCESS_PARAM}=${encodeURIComponent(id)}` : "/login/");
   }, [token, onLogin, pathname, router]);
 
   if (onLogin) return <>{children}</>;

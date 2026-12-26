@@ -26,6 +26,7 @@ import { errorText } from "@/lib/api";
 import { useBrand } from "@/lib/branding";
 import { beginCILogon, getCILogonConfig } from "@/lib/cilogon";
 import type { CILogonConfig } from "@/lib/cilogon";
+import { notebookPath, notebookProcessId } from "@/lib/notebook";
 import { useSession } from "@/lib/session";
 
 export default function LoginPage() {
@@ -40,7 +41,9 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (token) router.replace("/");
+    if (!token) return;
+    const id = notebookProcessId();
+    router.replace(id ? notebookPath(id) : "/");
   }, [token, router]);
 
   useEffect(() => {
@@ -58,7 +61,6 @@ export default function LoginPage() {
         setError(null);
         try {
           await signIn(value);
-          router.replace("/");
         } catch (err) {
           setError(errorText(err));
         } finally {
@@ -105,7 +107,7 @@ export default function LoginPage() {
                   setRedirecting(true);
                   setError(null);
                   try {
-                    await beginCILogon(cilogon);
+                    await beginCILogon(cilogon, notebookProcessId());
                   } catch (err) {
                     setError(errorText(err));
                     setRedirecting(false);

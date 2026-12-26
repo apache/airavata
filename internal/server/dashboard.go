@@ -27,6 +27,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"regexp"
 	"strings"
 )
 
@@ -63,7 +64,7 @@ func registerDashboard(mux *http.ServeMux, dir, landingDir string) {
 	}
 
 	slog.Info("serving dashboard", "path", dashboardPrefix+"/", "dir", dir)
-	mux.Handle("GET "+dashboardPrefix+"/", http.StripPrefix(dashboardPrefix, dashboardHandler(os.DirFS(dir))))
+	mux.Handle("GET "+dashboardPrefix+"/", dashboardHandler(dashboardPrefix, os.DirFS(dir)))
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, dashboardPrefix+"/", http.StatusFound)
 	})
@@ -83,7 +84,7 @@ func registerLanding(mux *http.ServeMux, dir string) {
 		return
 	}
 	slog.Info("serving landing page", "path", landingPrefix+"/", "dir", dir)
-	files := http.StripPrefix(landingPrefix, dashboardHandler(os.DirFS(dir)))
+	files := dashboardHandler(landingPrefix, os.DirFS(dir))
 	mux.Handle("GET "+landingPrefix+"/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		for _, segment := range strings.Split(path.Clean(r.URL.Path), "/") {
 			if segment == ".git" {
@@ -95,11 +96,14 @@ func registerLanding(mux *http.ServeMux, dir string) {
 	}))
 }
 
+// A process ID occupies one segment. Exclude filenames such as missing.js.
+var notebookProcessPath = regexp.MustCompile(`^notebooks/([a-zA-Z0-9_-]+)$`)
+
 // dashboardHandler serves files from the export, answering a path the export has no
 // file for with its 404 page rather than a directory listing or a bare "not found".
-func dashboardHandler(root fs.FS) http.Handler {
+func dashboardHandler(prefix string, root fs.FS) http.Handler {
 	files := http.FileServerFS(root)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return http.StripPrefix(prefix, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
 		if name == "" {
 			name = "."
@@ -109,6 +113,15 @@ func dashboardHandler(root fs.FS) http.Handler {
 			_, err = fs.Stat(root, path.Join(name, "index.html"))
 		}
 		if errors.Is(err, fs.ErrNotExist) {
+			// External links use a process subpath. Reuse the static page's launch
+			// URL, leaving real exports (including notebooks/new/) in charge.
+			match := notebookProcessPath.FindStringSubmatch(name)
+			if prefix == dashboardPrefix && match != nil && match[1] != "new" {
+				if _, err := fs.Stat(root, "notebooks/index.html"); err == nil {
+					http.Redirect(w, r, dashboardPrefix+"/notebooks/?process="+match[1], http.StatusFound)
+					return
+				}
+			}
 			notFound(w, root)
 			return
 		}
@@ -118,7 +131,7 @@ func dashboardHandler(root fs.FS) http.Handler {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		}
 		files.ServeHTTP(w, r)
-	})
+	}))
 }
 
 func notFound(w http.ResponseWriter, root fs.FS) {

@@ -30,7 +30,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { API_BASE, api, ApiError, errorText, getToken } from "@/lib/api";
 import { latestStatus, useDeploymentNames, withStatuses } from "@/lib/catalog";
 import { useResource } from "@/lib/hooks";
-import { NOTEBOOK_PROCESS_PARAM, NOTEBOOK_SOURCE_KEY } from "@/lib/notebook";
+import { NOTEBOOK_PROCESS_PARAM, NOTEBOOK_SOURCE_KEY, notebookProcessId } from "@/lib/notebook";
 import type { JupyterServer, Process, ProcessStatus } from "@/lib/types";
 import { Icon } from "./Icons";
 import { isNotebook, NotebookFiles } from "./NotebookFiles";
@@ -130,7 +130,7 @@ function writeStored(key: string, value: string | null) {
 // The process named in the address (a launch navigates here with ?process=), else the
 // source chosen last.
 function readSource(): Source {
-  const fromUrl = new URLSearchParams(window.location.search).get(NOTEBOOK_PROCESS_PARAM);
+  const fromUrl = notebookProcessId();
   if (fromUrl) {
     writeStored(SOURCE_KEY, fromUrl);
     return { kind: "process", processId: fromUrl };
@@ -225,6 +225,11 @@ export default function NotebookView() {
   const setSource = (next: Source) => {
     writeStored(SOURCE_KEY, next.kind === "process" ? next.processId : null);
     setSourceState(next);
+    // Refreshing after a switch must not reopen the previous process.
+    const url = new URL(window.location.href);
+    if (next.kind === "process") url.searchParams.set(NOTEBOOK_PROCESS_PARAM, next.processId);
+    else url.searchParams.delete(NOTEBOOK_PROCESS_PARAM);
+    window.history.replaceState(null, "", url);
   };
   return (
     <div className="stack">

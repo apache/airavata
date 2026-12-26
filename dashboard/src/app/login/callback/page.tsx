@@ -25,6 +25,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert } from "@/components/ui";
 import { errorText } from "@/lib/api";
 import { finishCILogon } from "@/lib/cilogon";
+import { notebookPath } from "@/lib/notebook";
 import { useSession } from "@/lib/session";
 
 // CILogon returns here with ?code=…&state=… (or ?error=…). The code is redeemed once,
@@ -43,8 +44,9 @@ export default function CILogonCallbackPage() {
     // Keep the code out of history and of anything that reads the address bar.
     window.history.replaceState(null, "", window.location.pathname);
     (async () => {
-      await signInWithCILogon(await finishCILogon(params));
-      router.replace("/");
+      const { tokens, processId } = await finishCILogon(params);
+      await signInWithCILogon(tokens);
+      router.replace(processId ? notebookPath(processId) : "/");
     })().catch((e) => setError(errorText(e)));
   }, [signInWithCILogon, router]);
 
