@@ -532,7 +532,7 @@ public class TaskContext {
 
     public ProcessState getProcessState() {
         if(processModel.getProcessStatuses() != null && processModel.getProcessStatuses().size() > 0)
-            return processModel.getProcessStatuses().get(0).getState();
+            return processModel.getProcessStatuses().get(processModel.getProcessStatuses().size() - 1).getState();
         else
             return null;
     }

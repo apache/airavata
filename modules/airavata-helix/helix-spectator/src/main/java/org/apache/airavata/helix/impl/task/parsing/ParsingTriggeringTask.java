@@ -19,7 +19,7 @@ import java.util.concurrent.ExecutionException;
 @TaskDef(name = "Parsing Triggering Task")
 public class ParsingTriggeringTask extends AiravataTask {
 
-    private final static Logger logger = LoggerFactory.getLogger(DataParsingTask.class);
+    private final static Logger logger = LoggerFactory.getLogger(ParsingTriggeringTask.class);
 
     private static Producer<String, ProcessCompletionMessage> producer;
 
@@ -61,6 +61,7 @@ public class ParsingTriggeringTask extends AiravataTask {
             submitMessageToParserEngine(completionMessage);
         } catch (Exception e) {
             logger.error("Failed to submit completion message to parsing engine", e);
+            return onSuccess("Continuing without output parsing");
         }
         return onSuccess("Successfully completed parsing triggering task");
     }

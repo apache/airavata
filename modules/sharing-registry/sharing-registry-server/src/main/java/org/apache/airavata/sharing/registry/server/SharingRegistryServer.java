@@ -83,6 +83,7 @@ public class SharingRegistryServer implements IServer {
                 serverTransport = new TServerSocket(inetSocketAddress);
                 TThreadPoolServer.Args options = new TThreadPoolServer.Args(serverTransport);
                 options.minWorkerThreads = 30;
+                options.stopTimeoutVal = 2; // seconds; connected idle clients would hold up a stop for the default 60
                 server = new TThreadPoolServer(options.processor(processor));
             }else{
                 TSSLTransportFactory.TSSLTransportParameters TLSParams =
@@ -97,6 +98,7 @@ public class SharingRegistryServer implements IServer {
                         InetAddress.getByName(serverHost), TLSParams);
                 TThreadPoolServer.Args options = new TThreadPoolServer.Args(TLSServerTransport);
                 options.minWorkerThreads = 30;
+                options.stopTimeoutVal = 2; // seconds; connected idle clients would hold up a stop for the default 60
                 server = new TThreadPoolServer(options.processor(processor));
             }
 

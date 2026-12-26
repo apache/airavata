@@ -411,7 +411,6 @@ public class ParserWorkflowManager extends WorkflowManager {
                 }
             }
 
-            consumerRecords.forEach(record -> process(record.value()));
             consumer.commitAsync();
         }
     }

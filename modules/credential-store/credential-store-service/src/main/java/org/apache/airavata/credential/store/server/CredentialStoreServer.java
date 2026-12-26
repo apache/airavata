@@ -73,6 +73,7 @@ public class CredentialStoreServer  implements IServer {
             }
             TThreadPoolServer.Args options = new TThreadPoolServer.Args(serverTransport);
             options.minWorkerThreads = 30;
+            options.stopTimeoutVal = 2; // seconds; connected idle clients would hold up a stop for the default 60
             server = new TThreadPoolServer(options.processor(processor));
 
             new Thread() {

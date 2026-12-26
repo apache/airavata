@@ -212,8 +212,13 @@ public class DefaultJobSubmissionTask extends JobSubmissionTask {
                         }
 
                         logger.info("Usage reporting output " + output.toString());
-                        commandSubmit.waitFor();
-                        logger.info("Usage reporting completed");
+                        int exitCode = commandSubmit.waitFor();
+                        if (exitCode == 0) {
+                            logger.info("Usage reporting completed");
+                        } else {
+                            logger.warn("Usage reporting failed with exit code {}: {}", exitCode,
+                                    new String(commandSubmit.getErrorStream().readAllBytes()));
+                        }
 
                     } else {
                         logger.info("No usage reporting found for gateway {} and compute resource id {}",

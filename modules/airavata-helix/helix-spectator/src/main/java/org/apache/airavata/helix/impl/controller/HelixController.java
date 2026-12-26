@@ -66,7 +66,7 @@ public class HelixController implements Runnable {
 
             // Creates the zk cluster if not available
             if (! zkHelixAdmin.getClusters().contains(clusterName)) {
-                zkHelixAdmin.addCluster(clusterName, true);
+                zkHelixAdmin.addCluster(clusterName, false);
             }
 
             zkHelixAdmin.close();

@@ -114,8 +114,8 @@ public class DBEventManagerRunner implements IServer {
 
     @Override
     public void stop() throws Exception {
-
-        // TODO: implement stopping the DBEventManager
+        // its RabbitMQ connections end with the process
+        setStatus(ServerStatus.STOPPED);
     }
 
     @Override

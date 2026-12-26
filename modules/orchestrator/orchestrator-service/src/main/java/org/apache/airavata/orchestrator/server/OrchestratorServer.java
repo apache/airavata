@@ -75,12 +75,13 @@ public class OrchestratorServer implements IServer {
             //      new TServer.Args(serverTransport).processor(orchestratorServerHandlerProcessor));
             TThreadPoolServer.Args options = new TThreadPoolServer.Args(serverTransport);
             options.minWorkerThreads = Integer.parseInt(ServerSettings.getSetting(Constants.ORCHESTRATOT_SERVER_MIN_THREADS, "30"));
+            options.stopTimeoutVal = 2; // seconds; connected idle clients would hold up a stop for the default 60
             server = new TThreadPoolServer(options.processor(orchestratorServerHandlerProcessor));
             new Thread() {
                 public void run() {
                     server.serve();
-                    setStatus(ServerStatus.STARTING);
-                    logger.info("Starting Orchestrator Server ... ");
+                    setStatus(ServerStatus.STOPPED);
+                    logger.info("Orchestrator Server Stopped.");
                 }
             }.start();
             new Thread() {

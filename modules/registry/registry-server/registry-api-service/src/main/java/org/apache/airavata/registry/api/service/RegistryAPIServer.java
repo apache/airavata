@@ -84,6 +84,7 @@ public class RegistryAPIServer implements IServer {
             // thrift server start
             TThreadPoolServer.Args options = new TThreadPoolServer.Args(serverTransport);
             options.minWorkerThreads = Integer.parseInt(ServerSettings.getSetting(Constants.REGISTRY_SERVER_MIN_THREADS, "30"));
+            options.stopTimeoutVal = 2; // seconds; connected idle clients would hold up a stop for the default 60
             server = new TThreadPoolServer(options.processor(orchestratorServerHandlerProcessor));
             new Thread() {
                 public void run() {

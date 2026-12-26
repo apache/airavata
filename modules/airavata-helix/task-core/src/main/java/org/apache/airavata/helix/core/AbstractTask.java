@@ -217,13 +217,13 @@ public abstract class AbstractTask extends UserContentStore implements Task {
         this.nextTask = nextTask;
     }
 
-    protected synchronized CuratorFramework getCuratorClient() {
+    protected static synchronized CuratorFramework getCuratorClient() {
 
         if (curatorClient == null) {
             RetryPolicy retryPolicy = new ExponentialBackoffRetry(1000, 3);
             try {
-                this.curatorClient = CuratorFrameworkFactory.newClient(ServerSettings.getZookeeperConnection(), retryPolicy);
-                this.curatorClient.start();
+                curatorClient = CuratorFrameworkFactory.newClient(ServerSettings.getZookeeperConnection(), retryPolicy);
+                curatorClient.start();
             } catch (ApplicationSettingsException e) {
                 logger.error("Failed to create curator client ", e);
                 throw new RuntimeException(e);

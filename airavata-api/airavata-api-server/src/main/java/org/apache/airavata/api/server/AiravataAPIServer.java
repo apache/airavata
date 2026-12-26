@@ -89,6 +89,7 @@ public class AiravataAPIServer implements IServer{
 
 				TThreadPoolServer.Args options = new TThreadPoolServer.Args(serverTransport);
 				options.minWorkerThreads = Integer.parseInt(ServerSettings.getSetting(Constants.API_SERVER_MIN_THREADS, "50"));
+				options.stopTimeoutVal = 2; // seconds; connected idle clients would hold up a stop for the default 60
 				server = new TThreadPoolServer(options.processor(airavataAPIServer));
 				new Thread() {
 					public void run() {
@@ -125,6 +126,7 @@ public class AiravataAPIServer implements IServer{
                 TThreadPoolServer.Args settings = new TThreadPoolServer.Args(TLSServerTransport);
                 settings.minWorkerThreads = Integer.parseInt(ServerSettings.getSetting(
                         Constants.API_SERVER_MIN_THREADS, "50"));
+                settings.stopTimeoutVal = 2;
                 TLSServer = new TThreadPoolServer(settings.processor(airavataAPIServer));
                 new Thread() {
                     public void run() {

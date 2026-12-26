@@ -85,7 +85,8 @@ public class ExperimentRepository extends ExpCatAbstractRepository<ExperimentMod
             experimentEntity.getUserConfigurationData().setExperimentId(experimentId);
         }
 
-        if (experimentEntity.getUserConfigurationData().getAutoScheduledCompResourceSchedulingList() != null) {
+        if (experimentEntity.getUserConfigurationData() != null
+                && experimentEntity.getUserConfigurationData().getAutoScheduledCompResourceSchedulingList() != null) {
             logger.debug("Populating the Primary Key of UserConfigurationData.ComputationalResourceSchedulingEntities object for the Experiment");
             for(ComputationalResourceSchedulingEntity entity : experimentEntity.getUserConfigurationData().getAutoScheduledCompResourceSchedulingList()){
                 entity.setExperimentId(experimentId);

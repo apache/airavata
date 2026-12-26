@@ -37,13 +37,6 @@ public class WorkflowCancellationTask extends AbstractTask {
             helixManager = HelixManagerFactory.getZKHelixManager(ServerSettings.getSetting("helix.cluster.name"), taskName,
                     InstanceType.SPECTATOR, ServerSettings.getZookeeperConnection());
             helixManager.connect();
-            Runtime.getRuntime().addShutdownHook(
-                    new Thread(() -> {
-                        if (helixManager.isConnected()) {
-                            helixManager.disconnect();
-                        }
-                    })
-            );
             taskDriver = new TaskDriver(helixManager);
         } catch (Exception e) {
             try {
@@ -98,6 +91,10 @@ public class WorkflowCancellationTask extends AbstractTask {
                         TaskState.COMPLETED, TaskState.FAILED, TaskState.STOPPED, TaskState.ABORTED, TaskState.NOT_STARTED);
 
                 logger.info("Workflow " + cancellingWorkflowName + " state changed to " + newWorkflowState.name());
+                if (newWorkflowState == TaskState.STOPPED) {
+                    // Helix never expires a stopped workflow
+                    taskDriver.delete(cancellingWorkflowName);
+                }
                 return onSuccess("Successfully cancelled workflow " + cancellingWorkflowName);
 
             } catch (Exception e) {
