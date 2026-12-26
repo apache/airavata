@@ -592,6 +592,11 @@ public class ComputeResourceRepositoryTest extends TestBase {
         return equals;
     }
 
+    private boolean sameElement(Object expected, Object actual) {
+        return expected instanceof String ? expected.equals(actual)
+                : EqualsBuilder.reflectionEquals(expected, actual, "__isset_bitfield");
+    }
+
     private boolean deepCompareArrayList(List expected, List actual, boolean preferOrder) {
         if ((expected == null) == (actual == null)) {
             if (expected == null) {
@@ -605,7 +610,7 @@ public class ComputeResourceRepositoryTest extends TestBase {
             boolean equals = true;
             if (preferOrder) {
                 for (int i = 0; i < expected.size(); i++) {
-                    equals = equals & EqualsBuilder.reflectionEquals(expected.get(i), actual.get(i), "__isset_bitfield");
+                    equals = equals & sameElement(expected.get(i), actual.get(i));
                 }
             } else {
                 boolean checked[] = new boolean[expected.size()];
@@ -615,7 +620,7 @@ public class ComputeResourceRepositoryTest extends TestBase {
                         if (checked[j]) {
                             continue;
                         }
-                        equals = equals | EqualsBuilder.reflectionEquals(expected.get(i), actual.get(j), "__isset_bitfield");
+                        equals = equals | sameElement(expected.get(i), actual.get(j));
                         if (equals) {
                             checked[j] = true;
                             break;

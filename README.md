@@ -24,7 +24,7 @@ Learn more about Airavata at
 - Sources compilation requires Java SDK 11.
 - The project is built with Apache Maven 3+.
 - Set or export JAVA_HOME to point to JDK. For example in Ubuntu:
-`export JAVA_HOME=/usr/lib/jvm/adoptopenjdk-11`
+`export JAVA_HOME=/usr/lib/jvm/java-21-openjdk`
 - Git
 
 ### Build the distribution

@@ -29,6 +29,7 @@ import org.apache.airavata.model.parallelism.ApplicationParallelismType;
 import org.apache.airavata.registry.core.repositories.common.TestBase;
 import org.apache.airavata.registry.core.utils.DBConstants;
 import org.apache.airavata.registry.cpi.AppCatalogException;
+import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.builder.EqualsBuilder;
 import org.junit.Assert;
 import org.junit.Test;
@@ -75,21 +76,30 @@ public class ApplicationDeploymentRepositoryTest extends TestBase {
                 "moduleLoadCmds", "libPrependPaths", "libAppendPaths" ,"setEnvironment" ,"preJobCommands"
                 ,"postJobCommands", "__isset_bitfield");
         equals = equals && deepCompareLists(expected.getSetEnvironment(), actual.getSetEnvironment(), Comparator.comparingInt(SetEnvPaths::getEnvPathOrder));
-        equals = equals && deepCompareLists(expected.getLibPrependPaths(), actual.getLibPrependPaths(), Comparator.comparingInt(SetEnvPaths::getEnvPathOrder));
-        equals = equals && deepCompareLists(expected.getLibAppendPaths(), actual.getLibAppendPaths(), Comparator.comparingInt(SetEnvPaths::getEnvPathOrder));
+        // The library path tables have no column for the order
+        equals = equals && deepCompareLists(expected.getLibPrependPaths(), actual.getLibPrependPaths(), Comparator.comparing(SetEnvPaths::getName), "envPathOrder");
+        equals = equals && deepCompareLists(expected.getLibAppendPaths(), actual.getLibAppendPaths(), Comparator.comparing(SetEnvPaths::getName), "envPathOrder");
         equals = equals && deepCompareLists(expected.getModuleLoadCmds(), actual.getModuleLoadCmds(), Comparator.comparingInt(CommandObject::getCommandOrder));
         equals = equals && deepCompareLists(expected.getPreJobCommands(), actual.getPreJobCommands(), Comparator.comparingInt(CommandObject::getCommandOrder));
         equals = equals && deepCompareLists(expected.getPostJobCommands(), actual.getPostJobCommands(), Comparator.comparingInt(CommandObject::getCommandOrder));
         return equals;
     }
 
-    private <T> boolean deepCompareLists(List<T> expected, List<T> actual, Comparator<? super T> c) {
+    private <T> boolean deepCompareLists(List<T> expected, List<T> actual, Comparator<? super T> c, String... excludedFields) {
 
         List<T> expectedCopy = new ArrayList<>(expected);
         expectedCopy.sort(c);
         List<T> actualCopy = new ArrayList<>(actual);
         actualCopy.sort(c);
-        return EqualsBuilder.reflectionEquals(expectedCopy, actualCopy);
+        if (expectedCopy.size() != actualCopy.size()) {
+            return false;
+        }
+        for (int i = 0; i < expectedCopy.size(); i++) {
+            if (!EqualsBuilder.reflectionEquals(expectedCopy.get(i), actualCopy.get(i), ArrayUtils.add(excludedFields, "__isset_bitfield"))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private ApplicationDeploymentDescription prepareSampleDeployment(String tag, String applicationModule, String computeResource) {
