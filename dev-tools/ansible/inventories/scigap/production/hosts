@@ -20,8 +20,7 @@ prod-smiles-portal
 [pga]
 scigap.org ansible_host=149.165.151.145
 
-# One entry per gateway. Settings of gateways that no longer run are still in
-# host_vars, but they are not up to date.
+# One entry per gateway
 [django]
 ampgateway ansible_host=149.165.151.145
 enveomics ansible_host=149.165.151.145

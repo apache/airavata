@@ -4,7 +4,7 @@ These scripts hold the whole SciGaP production: the servers, every service that
 runs on them, their settings and the portals. Settings are in the inventory,
 secrets are in encrypted `vault.yml` files next to them.
 
-Only `inventories/scigap/production` is kept up to date.
+The inventory is `inventories/scigap/production`.
 
 ## Setup
 
@@ -81,15 +81,10 @@ rules on Jetstream2. It needs the clouds `cis250568` and `che070035` in your
 
 ## Without security updates
 
-- Libraries in Airavata: Keycloak client 2.5, RESTEasy 3.0, ZooKeeper client
-  3.4, Helix 0.9, Curator 2.8, Netty 3.2, Jackson 1.9, Derby 10.13, Groovy 2.4,
-  iBATIS, Dozer, JSch
+- Libraries in Airavata: Dozer 5, OpenJPA 3.1 and Prometheus simpleclient 0.9.
+  None has a known vulnerability as of December 2026.
 - Libraries in web pages: Vue 2 and Bootstrap 4 in the Django portals, Bootstrap
   3 on scigap.org
 
 Airavata's output parsing needs Docker on its server, which these scripts do not
 install.
-
-## Other playbooks
-
-`zabbix.yml`, `dev_*.yml` and `local_*.yml` are older and not maintained.

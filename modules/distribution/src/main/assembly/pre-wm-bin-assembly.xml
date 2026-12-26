@@ -45,14 +45,6 @@
 
     <fileSets>
         <fileSet>
-            <directory>src/main/resources/pre-wm/bin</directory>
-            <outputDirectory>bin</outputDirectory>
-            <fileMode>777</fileMode>
-            <includes>
-                <include>*.sh</include>
-            </includes>
-        </fileSet>
-        <fileSet>
             <directory>src/main/resources/pre-wm/conf</directory>
             <outputDirectory>conf</outputDirectory>
             <includes>

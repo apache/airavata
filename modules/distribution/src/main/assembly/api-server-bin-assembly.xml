@@ -61,8 +61,6 @@
             <includes>
                 <include>LICENSE</include>
                 <include>NOTICE</include>
-                <include>README</include>
-                <include>INSTALL</include>
             </includes>
         </fileSet>
 
@@ -104,37 +102,16 @@
             </includes>
         </fileSet>
         <fileSet>
-            <directory>src/main/resources/api-server/bin</directory>
-            <outputDirectory>bin</outputDirectory>
-            <fileMode>777</fileMode>
-            <includes>
-                <include>*.sh</include>
-                <include>*.bat</include>
-                <include>logo.txt</include>
-            </includes>
-        </fileSet>
-        <fileSet>
             <directory>${project.build.directory}/conf</directory>
             <outputDirectory>bin</outputDirectory>
             <includes>
                 <include>airavata-server.properties</include>
-                <include>zoo.cfg</include>
-                <include>registry.properties</include>
                 <include>log4j2.xml</include>
-                <include>host.xml</include>
-                <include>persistence.xml</include>
-                <include>provenance.sql</include>
-                <include>gfac-config.yaml</include>
                 <include>PBS_Groovy.template</include>
                 <include>SLURM_Groovy.template</include>
                 <include>LSF_Groovy.template</include>
                 <include>UGE_Groovy.template</include>
                 <include>FORK_Groovy.template</include>
-                <include>gsissh.properties</include>
-                <include>airavata.jks</include>
-                <include>client_truststore.jks</include>
-                <include>airavata-default-xacml-policy.xml</include>
-                <include>enableLegacyTLS.properties</include>
             </includes>
         </fileSet>
 

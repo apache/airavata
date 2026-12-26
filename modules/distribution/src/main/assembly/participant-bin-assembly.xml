@@ -45,14 +45,6 @@
 
     <fileSets>
         <fileSet>
-            <directory>src/main/resources/participant/bin</directory>
-            <outputDirectory>bin</outputDirectory>
-            <fileMode>777</fileMode>
-            <includes>
-                <include>*.sh</include>
-            </includes>
-        </fileSet>
-        <fileSet>
             <directory>src/main/resources/participant/conf</directory>
             <outputDirectory>conf</outputDirectory>
             <includes>
