@@ -20,14 +20,14 @@
 
  package org.apache.airavata.patform.monitoring;
 
-import io.prometheus.client.Gauge;
+import io.prometheus.metrics.core.metrics.Gauge;
 
 public class GaugeMonitor {
 
     private Gauge gauge;
 
     public GaugeMonitor(String monitorName) {
-        gauge = Gauge.build().name(monitorName).help(monitorName).register();
+        gauge = Gauge.builder().name(monitorName).help(monitorName).register();
     }
 
     public void inc() {

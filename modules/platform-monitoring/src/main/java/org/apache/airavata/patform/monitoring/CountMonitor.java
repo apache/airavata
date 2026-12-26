@@ -19,18 +19,18 @@
  */
  package org.apache.airavata.patform.monitoring;
 
-import io.prometheus.client.Counter;
+import io.prometheus.metrics.core.metrics.Counter;
 
 public class CountMonitor {
 
     private Counter counter;
 
     public CountMonitor(String monitorName) {
-        counter = Counter.build().name(monitorName).help(monitorName).register();
+        counter = Counter.builder().name(monitorName).help(monitorName).register();
     }
 
     public CountMonitor(String monitorName, String... labelNames) {
-        counter = Counter.build().name(monitorName).help(monitorName).labelNames(labelNames).register();
+        counter = Counter.builder().name(monitorName).help(monitorName).labelNames(labelNames).register();
     }
 
     public void inc() {
@@ -38,7 +38,7 @@ public class CountMonitor {
     }
 
     public void inc(String... labelValues) {
-        counter.labels(labelValues).inc();
+        counter.labelValues(labelValues).inc();
     }
 
     public void inc(double amount) {
@@ -46,6 +46,6 @@ public class CountMonitor {
     }
 
     public void inc(double amount, String... labelValues) {
-        counter.labels(labelValues).inc(amount);
+        counter.labelValues(labelValues).inc(amount);
     }
 }

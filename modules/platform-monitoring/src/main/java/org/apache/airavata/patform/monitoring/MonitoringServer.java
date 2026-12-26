@@ -20,7 +20,7 @@
 
  package org.apache.airavata.patform.monitoring;
 
-import io.prometheus.client.exporter.HTTPServer;
+import io.prometheus.metrics.exporter.httpserver.HTTPServer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -42,7 +42,7 @@ public class MonitoringServer {
     public void start() throws IOException {
         try {
             logger.info("Starting the monitoring server");
-            httpServer = new HTTPServer(host, port, true);
+            httpServer = HTTPServer.builder().hostname(host).port(port).buildAndStart();
         } catch (IOException e) {
             logger.error("Failed to start the monitoring server on host {} na port {}", host, port, e);
         }

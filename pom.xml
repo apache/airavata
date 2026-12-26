@@ -137,6 +137,7 @@
         <jmockit.version>1.44</jmockit.version>
         <!-- since 2.13 (POOL-424) dropping a connection opens a new one, and fails if the server is down -->
         <org.apache.commons.pool2.version>2.12.1</org.apache.commons.pool2.version>
+        <prometheus.version>1.10.0</prometheus.version>
         <docker.java.version>3.7.1</docker.java.version>
         <helix.version>2.0.1</helix.version>
         <httpclient.version>4.5.14</httpclient.version>
