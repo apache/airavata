@@ -86,5 +86,5 @@ rules on Jetstream2. It needs the clouds `cis250568` and `che070035` in your
 - Libraries in web pages: Vue 2 and Bootstrap 4 in the Django portals, Bootstrap
   3 on scigap.org
 
-Airavata's output parsing needs Docker on its server, which these scripts do not
-install.
+Airavata's output parsing starts Docker containers, so it does not work on these
+servers. No gateway uses it.
