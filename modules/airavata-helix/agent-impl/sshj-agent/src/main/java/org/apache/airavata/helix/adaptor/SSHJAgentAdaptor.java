@@ -47,6 +47,9 @@ import org.apache.airavata.model.appcatalog.computeresource.JobSubmissionInterfa
 import org.apache.airavata.model.appcatalog.computeresource.JobSubmissionProtocol;
 import org.apache.airavata.model.appcatalog.computeresource.SSHJobSubmission;
 import org.apache.airavata.model.credential.store.SSHCredential;
+import org.apache.airavata.model.data.movement.DataMovementInterface;
+import org.apache.airavata.model.data.movement.DataMovementProtocol;
+import org.apache.airavata.model.data.movement.SCPDataMovement;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -63,13 +66,20 @@ public class SSHJAgentAdaptor implements AgentAdaptor {
     private static final int FILE_CHECK_ATTEMPTS = 3;
 
     private PoolingSSHJClient sshjClient;
+    // same as sshjClient unless the cluster names a separate file transfer host
+    private PoolingSSHJClient transferClient;
 
     protected void createPoolingSSHJClient(String user, String host, int port, String publicKey, String privateKey, String passphrase) throws IOException {
+        sshjClient = newPoolingSSHJClient(user, host, port, publicKey, privateKey, passphrase);
+        transferClient = sshjClient;
+    }
+
+    private PoolingSSHJClient newPoolingSSHJClient(String user, String host, int port, String publicKey, String privateKey, String passphrase) throws IOException {
         DefaultConfig defaultConfig = new DefaultConfig();
         defaultConfig.setKeepAliveProvider(KeepAliveProvider.KEEP_ALIVE);
 
-        sshjClient = new PoolingSSHJClient(defaultConfig, host, port == 0 ? 22 : port);
-        sshjClient.addHostKeyVerifier(new HostKeyVerifier() {
+        PoolingSSHJClient client = new PoolingSSHJClient(defaultConfig, host, port == 0 ? 22 : port);
+        client.addHostKeyVerifier(new HostKeyVerifier() {
 
             @Override
             public boolean verify(String hostname, int port, PublicKey key) {
@@ -82,11 +92,11 @@ public class SSHJAgentAdaptor implements AgentAdaptor {
             }
         });
 
-        sshjClient.setMaxSessionsForConnection(1);
+        client.setMaxSessionsForConnection(1);
 
         PasswordFinder passwordFinder = passphrase != null ? PasswordUtils.createOneOff(passphrase.toCharArray()) : null;
 
-        KeyProvider keyProvider = sshjClient.loadKeys(privateKey, publicKey, passwordFinder);
+        KeyProvider keyProvider = client.loadKeys(privateKey, publicKey, passwordFinder);
 
         final List<AuthMethod> am = new LinkedList<>();
         am.add(new AuthPublickey(keyProvider));
@@ -113,7 +123,8 @@ public class SSHJAgentAdaptor implements AgentAdaptor {
             }
         }));
 
-        sshjClient.auth(user, am);
+        client.auth(user, am);
+        return client;
     }
 
     public void init(String user, String host, int port, String publicKey, String privateKey, String passphrase) throws AgentException {
@@ -161,8 +172,24 @@ public class SSHJAgentAdaptor implements AgentAdaptor {
             logger.info("Using user {}, Host {}, Port {} to create ssh client for compute resource {}",
                     userId, selectedHostName, selectedPort, computeResource);
 
+            Optional<DataMovementInterface> scpInterfaceOp = computeResourceDescription.isSetDataMovementInterfaces()
+                    ? computeResourceDescription.getDataMovementInterfaces().stream()
+                            .filter(iface -> iface.getDataMovementProtocol() == DataMovementProtocol.SCP).findFirst()
+                    : Optional.empty();
+
+            SCPDataMovement scpDataMovement = scpInterfaceOp.isPresent()
+                    ? AgentUtils.getRegistryServiceClient().getSCPDataMovement(scpInterfaceOp.get().getDataMovementInterfaceId())
+                    : new SCPDataMovement();
+            String transferHostName = scpDataMovement.getAlternativeSCPHostName();
+
             createPoolingSSHJClient(userId, selectedHostName, selectedPort,
                     sshCredential.getPublicKey(), sshCredential.getPrivateKey(), sshCredential.getPassphrase());
+
+            if (transferHostName != null && !transferHostName.isEmpty() && !transferHostName.equals(selectedHostName)) {
+                logger.info("Using host {} for file transfers of compute resource {}", transferHostName, computeResource);
+                transferClient = newPoolingSSHJClient(userId, transferHostName, scpDataMovement.getSshPort(),
+                        sshCredential.getPublicKey(), sshCredential.getPrivateKey(), sshCredential.getPassphrase());
+            }
 
         } catch (Exception e) {
             logger.error("Error while initializing ssh agent for compute resource " + computeResource + " to token " + token, e);
@@ -172,14 +199,21 @@ public class SSHJAgentAdaptor implements AgentAdaptor {
 
     @Override
     public void destroy() {
+        close(sshjClient);
+        if (transferClient != sshjClient) {
+            close(transferClient);
+        }
+    }
+
+    private void close(PoolingSSHJClient client) {
         try {
-            if (sshjClient != null) {
-                sshjClient.disconnect();
-                sshjClient.close();
+            if (client != null) {
+                client.disconnect();
+                client.close();
             }
         } catch (IOException e) {
-            logger.warn("Failed to stop sshj client for host " + sshjClient.getHost() + " and user " +
-                    sshjClient.getUsername() + " due to : " + e.getMessage());
+            logger.warn("Failed to stop sshj client for host " + client.getHost() + " and user " +
+                    client.getUsername() + " due to : " + e.getMessage());
             // ignore
         }
     }
@@ -227,7 +261,7 @@ public class SSHJAgentAdaptor implements AgentAdaptor {
     public void createDirectory(String path, boolean recursive) throws AgentException {
         SFTPClientWrapper sftpClient = null;
         try {
-            sftpClient = sshjClient.newSFTPClientWrapper();
+            sftpClient = transferClient.newSFTPClientWrapper();
             if (recursive) {
                 sftpClient.mkdirs(path);
             } else {
@@ -254,7 +288,7 @@ public class SSHJAgentAdaptor implements AgentAdaptor {
     public void uploadFile(String localFile, String remoteFile) throws AgentException {
         SCPFileTransferWrapper fileTransfer = null;
         try {
-            fileTransfer = sshjClient.newSCPFileTransferWrapper();
+            fileTransfer = transferClient.newSCPFileTransferWrapper();
             fileTransfer.upload(localFile, remoteFile);
 
         } catch (Exception e) {
@@ -279,7 +313,7 @@ public class SSHJAgentAdaptor implements AgentAdaptor {
         SCPFileTransferWrapper fileTransfer = null;
 
         try {
-            fileTransfer = sshjClient.newSCPFileTransferWrapper();
+            fileTransfer = transferClient.newSCPFileTransferWrapper();
             fileTransfer.upload(new LocalSourceFile() {
                 @Override
                 public String getName() {
@@ -352,7 +386,7 @@ public class SSHJAgentAdaptor implements AgentAdaptor {
     public void downloadFile(String remoteFile, String localFile) throws AgentException {
         SCPFileTransferWrapper fileTransfer = null;
         try {
-            fileTransfer = sshjClient.newSCPFileTransferWrapper();
+            fileTransfer = transferClient.newSCPFileTransferWrapper();
             fileTransfer.download(remoteFile, localFile);
 
         } catch (Exception e) {
@@ -376,7 +410,7 @@ public class SSHJAgentAdaptor implements AgentAdaptor {
     public void downloadFile(String remoteFile, OutputStream localOutStream, FileMetadata metadata) throws AgentException {
         SCPFileTransferWrapper fileTransfer = null;
         try {
-            fileTransfer = sshjClient.newSCPFileTransferWrapper();
+            fileTransfer = transferClient.newSCPFileTransferWrapper();
             fileTransfer.download(remoteFile, new LocalDestFile() {
                 @Override
                 public long getLength() {
@@ -444,7 +478,7 @@ public class SSHJAgentAdaptor implements AgentAdaptor {
     public List<String> listDirectory(String path) throws AgentException {
         SFTPClientWrapper sftpClient = null;
         try {
-            sftpClient = sshjClient.newSFTPClientWrapper();
+            sftpClient = transferClient.newSFTPClientWrapper();
             List<RemoteResourceInfo> ls = sftpClient.ls(path);
             return ls.stream().map(RemoteResourceInfo::getName).collect(Collectors.toList());
         } catch (Exception e) {
@@ -481,7 +515,7 @@ public class SSHJAgentAdaptor implements AgentAdaptor {
     private boolean checkFileExists(String filePath) throws AgentException {
         SFTPClientWrapper sftpClient = null;
         try {
-            sftpClient = sshjClient.newSFTPClientWrapper();
+            sftpClient = transferClient.newSFTPClientWrapper();
             return sftpClient.statExistence(filePath) != null;
         } catch (Exception e) {
             if (e instanceof ConnectionException) {
@@ -530,7 +564,7 @@ public class SSHJAgentAdaptor implements AgentAdaptor {
     public FileMetadata getFileMetadata(String remoteFile) throws AgentException {
         SFTPClientWrapper sftpClient = null;
         try {
-            sftpClient = sshjClient.newSFTPClientWrapper();
+            sftpClient = transferClient.newSFTPClientWrapper();
             FileAttributes stat = sftpClient.stat(remoteFile);
             FileMetadata metadata = new FileMetadata();
             metadata.setName(new File(remoteFile).getName());
