@@ -1688,6 +1688,20 @@ func TestProcessMappingsMustMatchTheDeploymentTemplate(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("update with another template's input: status = %d, want 400: %s", rec.Code, rec.Body.String())
 	}
+
+	// Renaming an input gives it a new id, so a client still sending the old one is told
+	// which mapping is stale instead of failing on the foreign key.
+	h.mustDo(http.MethodPut, "/api/v1/application-templates/"+deployment["templateId"].(string), tokenAdmin, map[string]any{
+		"templateName": "matching",
+		"inputs":       []any{map[string]any{"inputName": "fasta", "inputType": "FILE"}},
+		"outputs":      []any{map[string]any{"outputName": "model", "outputType": "FILE"}},
+	}, http.StatusOK)
+	rec = h.do(http.MethodPost, "/api/v1/processes", tokenAlice, body([]any{input}, nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("create with an input id from before a rename: status = %d, want 400: %s", rec.Code, rec.Body.String())
+	} else if field := firstFieldError(t, rec); field != "batchProcess.inputMappings[0].templateInputId" {
+		t.Errorf("create with an input id from before a rename: field = %q", field)
+	}
 }
 
 // A batch job is not a resource of its own: it is configured as a section of the
