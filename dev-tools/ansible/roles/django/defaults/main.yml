@@ -22,6 +22,8 @@
 django_checkout: "{{ doc_root_dir }}/airavata-django-portal"
 experiment_data_dir: "{{ user_data_dir }}/{{ gateway_id }}"
 
+cleanup_gateways: [] # whose old experiments are deleted, after cleanup_max_age_days
+
 # Apps of single gateways: name, repo, version and frontend_dir of each
 django_apps: []
 

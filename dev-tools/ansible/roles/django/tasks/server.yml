@@ -51,3 +51,16 @@
     state: directory
     owner: "{{ user }}"
     group: "{{ group }}"
+
+- name: Delete old experiments every hour
+  template:
+    src: gateway-data-storage-cleanup.j2
+    dest: /etc/cron.hourly/gateway-data-storage-cleanup
+    mode: "0755"
+  when: cleanup_gateways | length > 0
+
+- name: Keep old experiments when no gateway wants them deleted
+  file:
+    path: /etc/cron.hourly/gateway-data-storage-cleanup
+    state: absent
+  when: cleanup_gateways | length == 0

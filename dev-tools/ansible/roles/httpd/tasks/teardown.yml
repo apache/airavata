@@ -26,5 +26,6 @@
     service_units: [apache2]
     service_packages: [apache2]
     service_files:
+      - /etc/cron.hourly/gateway-data-storage-cleanup # serves all portals of the server
       - /etc/apache2/sites-enabled/redirects.conf
       - /etc/apache2/sites-available/redirects.conf
