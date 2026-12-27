@@ -43,6 +43,7 @@
     use_ssh_args: yes
     ssh_connection_multiplexing: yes
     rsync_opts:
+      - "--omit-dir-times" # changed by the ignored files inside
       - "--exclude=.git"
       - "--exclude=__pycache__"
       - "--exclude=*.egg-info"
@@ -61,6 +62,7 @@
     use_ssh_args: yes
     ssh_connection_multiplexing: yes
     rsync_opts:
+      - "--omit-dir-times"
       - "--exclude=.git"
       - "--exclude=build"
       - "--exclude=*.egg-info"
@@ -78,6 +80,7 @@
     use_ssh_args: yes
     ssh_connection_multiplexing: yes
     rsync_opts:
+      - "--omit-dir-times"
       - "--exclude=/*/src" # of the pages, which are built already
       - "--exclude=__pycache__"
       - "--exclude=*.egg-info"
