@@ -55,6 +55,10 @@
   become: yes
   become_user: "{{user}}"
 
+- name: Let the portal user write what composer generates
+  file: path="{{ doc_root_dir }}/bootstrap/cache" state=directory owner="{{user}}" group="{{group}}" recurse=yes
+  become: yes
+
 - name: Run composer install
   composer:
     command: install

@@ -18,22 +18,6 @@
 # under the License.
 #
 ---
-# Ubuntu's own PHP 8.3, beside any PHP that other sites on the host use
-
-- name: Take PHP 8.3 from Ubuntu, not from another archive
-  copy:
-    dest: /etc/apt/preferences.d/php-from-ubuntu
-    content: |
-      Package: php8.3*
-      Pin: release o=Ubuntu
-      Pin-Priority: 1001
-  become: yes
-
-- name: Find the PHP version of the php command
-  command: readlink -f /usr/bin/php
-  register: php_command
-  changed_when: false
-
 - name: Install PHP 8.3
   apt:
     name:
@@ -47,16 +31,9 @@
       - php8.3-xml
     update_cache: yes
     install_recommends: no
-    allow_downgrade: yes
   become: yes
-  register: php_packages
 
-- name: Keep the php command on its version for the rest of the host
-  alternatives: name=php path={{ php_command.stdout }}
-  become: yes
-  when: php_packages is changed and php_command.stdout != "/usr/bin/php"
-
-# Ubuntu's composer package can pull in another PHP version
+# Newer than Ubuntu's composer package
 - name: Install Composer
   get_url:
     url: https://getcomposer.org/download/2.11.4/composer.phar
