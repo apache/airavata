@@ -20,6 +20,7 @@
 
 ---
 data_dir: /media/volume/prod-scigap-portal-data
+user_data_mount: "{{ data_dir }}" # user_data_dir is a link, which systemd does not follow
 data_volume_uuid: add959a9-4983-426a-93a5-0da2cfeb3a14
 data_links:
   - path: "{{ user_data_dir }}"

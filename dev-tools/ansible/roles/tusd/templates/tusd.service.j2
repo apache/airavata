@@ -1,7 +1,7 @@
 [Unit]
 Description=tusd upload server
 After=network.target
-RequiresMountsFor={{ user_data_dir }}
+RequiresMountsFor={{ user_data_mount }}
 StartLimitIntervalSec=0
 
 [Service]

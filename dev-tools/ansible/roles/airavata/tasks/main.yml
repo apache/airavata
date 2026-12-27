@@ -83,6 +83,15 @@
   register: airavata_archives
   notify: restart airavata
 
+# The running programs load libraries as they need them
+- name: Stop Airavata while its libraries are replaced
+  systemd_service:
+    name: airavata.service
+    state: stopped
+  register: airavata_stopped
+  failed_when: airavata_stopped is failed and 'Could not find the requested service' not in airavata_stopped.msg
+  when: airavata_archives is changed
+
 # Libraries of an older build must not stay next to the new ones
 - name: Remove the libraries of the previous build
   file:

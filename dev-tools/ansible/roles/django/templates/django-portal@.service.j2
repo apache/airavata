@@ -2,7 +2,7 @@
 Description=Django portal %i
 Requires=django-portal@%i.socket
 After=network-online.target
-RequiresMountsFor={{ user_data_dir }}
+RequiresMountsFor={{ user_data_mount }}
 StartLimitIntervalSec=0
 
 [Service]

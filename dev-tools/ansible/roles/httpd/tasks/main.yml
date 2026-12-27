@@ -34,7 +34,7 @@
     tasks_from: restart_policy
   vars:
     service_name: apache2
-    service_data_dir: "{{ user_data_dir }}"
+    service_data_dir: "{{ user_data_mount }}"
 
 - name: Start Apache
   systemd_service:

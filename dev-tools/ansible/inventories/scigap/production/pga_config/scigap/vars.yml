@@ -28,9 +28,6 @@ pga_site: "scigap-next"
 vhost_servername: "scigap.org"
 #vhost_servername: "beta.scigap.org"
 vhost_ssl: True
-ssl_certificate_file: "/etc/letsencrypt/live/scigap.org/cert.pem"
-ssl_certificate_chain_file: "/etc/letsencrypt/live/scigap.org/fullchain.pem"
-ssl_certificate_key_file: "/etc/letsencrypt/live/scigap.org/privkey.pem"
 
 ## Keycloak related variables
 tenant_domain: "{{ gateway_id }}"
