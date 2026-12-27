@@ -48,7 +48,7 @@ django_extra_settings:
       path: "{{ user_data_dir }}/amp/shared"
 django_apps:
   - name: trecx-django-app
-    repo: "{{ lookup('env', 'HOME') }}/code/artisan/trecx-django-app" # not on GitHub yet
+    repo: "https://github.com/gt-artisan/trecx-django-app.git" # private
     version: "{{ release_branch }}"
     frontend_dir: trecx_django_app
   - name: epolyscat-django-app
@@ -56,6 +56,6 @@ django_apps:
     version: "{{ release_branch }}"
     frontend_dir: epolyscat_django_app
   - name: bsr-django-app
-    repo: "{{ lookup('env', 'HOME') }}/code/artisan/bsr-django-app" # not on GitHub yet
+    repo: "https://github.com/gt-artisan/bsr-django-app.git" # private
     version: "{{ release_branch }}"
     frontend_dir: bsr_django_app

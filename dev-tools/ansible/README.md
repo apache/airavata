@@ -54,9 +54,9 @@ The tags have the names of the services. A changed setting restarts its service.
   built and restarted.
 - `group_vars/all/versions.yml` lists the versions and repositories. Change them
   there to update something else.
-- A repository can be a path on your machine. The BSR and tRecX apps of the AMOS
-  gateway need `~/code/artisan/bsr-django-app` and `trecx-django-app`, because
-  their branches are not on GitHub.
+- A repository can be a path on your machine.
+- The BSR and tRecX apps of the AMOS gateway are private repositories in the
+  `gt-artisan` organization. Run `gh auth setup-git` once so that git can read them.
 - `--check --diff` shows what a deployment would change, except inside programs
   that it would build again.
 
