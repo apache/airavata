@@ -157,7 +157,8 @@ func stagingFixture(t *testing.T) (context.Context, *LaunchService, func(path st
 	s := &LaunchService{
 		db: gdb, dataStagingTasks: repository.NewDataStagingTaskRepository(gdb),
 		dataProductService: datasvc.NewDataProductService(gdb, datarepo.NewDataProductRepository(gdb), sharingrepo.NewRepository(gdb),
-			nil, nil, iamrepo.NewUserRepository(gdb), iamrepo.NewGroupMemberRepository(gdb)),
+			nil, nil, iamrepo.NewUserRepository(gdb), iamrepo.NewGroupMemberRepository(gdb),
+			datarepo.NewVirtualDataDirectoryRepository(gdb), datarepo.NewVirtualDataFileRepository(gdb)),
 	}
 	product := func(path string, isFile bool) string {
 		p := &datamodel.DataProduct{Path: &path, IsFile: isFile, OwnerID: &owner, DataStorageID: &storage,
