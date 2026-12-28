@@ -146,18 +146,19 @@ func load() (Config, error) {
 	return cfg, nil
 }
 
+// FetchSystemConfigs loads the configuration once and returns the cached result.
+var (
+	loadOnce sync.Once
+	loaded   Config
+	loadErr  error
+)
+
 func FetchSystemConfigs() (Config, error) {
-	// Make this singleton to only load the configuration once.
-	var (
-		once sync.Once
-		cfg  Config
-		err  error
-	)
-	once.Do(func() {
-		cfg, err = load()
+	loadOnce.Do(func() {
+		loaded, loadErr = load()
 	})
 
-	return cfg, err
+	return loaded, loadErr
 }
 
 // defaultDSN builds the PostgreSQL connection URL from the same host, port, database,
