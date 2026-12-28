@@ -153,7 +153,7 @@ func (s *Service) Launch(ctx context.Context, req *LaunchNotebookRequest) (*Laun
 	if err != nil {
 		return nil, err
 	}
-	input, err := s.linkConfigInput(ctx, req.DeploymentID)
+	template, input, err := s.linkConfigInput(ctx, req.DeploymentID)
 	if err != nil {
 		return nil, err
 	}
@@ -170,6 +170,7 @@ func (s *Service) Launch(ctx context.Context, req *LaunchNotebookRequest) (*Laun
 		BaseWorkDir:          req.BaseWorkDir,
 		BatchJobConfig:       req.BatchJobConfig,
 		InputMappings:        []processdto.InputMapping{{TemplateInputID: input.ID, Value: &product.DataID}},
+		OutputMappings:       stdStreamOutputs(template),
 	}})
 	if err != nil {
 		s.discard(ctx, product.DataID)
@@ -255,28 +256,47 @@ func (s *Service) discard(ctx context.Context, productID string) {
 	}
 }
 
+// stdStreamOutputs maps the template's stdout.txt and stderr.txt FILE outputs, where it
+// declares them, to be tracked in place: launching registers a data product at each
+// file in the work directory, so the job's output can be read even when it failed. A
+// template that declares neither still launches, without them.
+func stdStreamOutputs(template *appmodel.Template) []processdto.OutputMapping {
+	trackInPlace := procmodel.TrackInPlace
+	var mappings []processdto.OutputMapping
+	for i := range template.Outputs {
+		out := &template.Outputs[i]
+		if out.OutputName == nil || out.OutputType == nil || *out.OutputType != appmodel.TemplateOutputTypeFile {
+			continue
+		}
+		if name := *out.OutputName; name == linkspan.StdoutOutput || name == linkspan.StderrOutput {
+			mappings = append(mappings, processdto.OutputMapping{TemplateOutputID: out.ID, Value: &trackInPlace})
+		}
+	}
+	return mappings
+}
+
 // linkConfigInput checks the deployment is one of the notebook template and returns the
-// template's link_config input.
-func (s *Service) linkConfigInput(ctx context.Context, deploymentID string) (*appmodel.TemplateInput, error) {
+// template with its link_config input.
+func (s *Service) linkConfigInput(ctx context.Context, deploymentID string) (*appmodel.Template, *appmodel.TemplateInput, error) {
 	deployment, err := s.deployments.FindByID(ctx, deploymentID)
 	if err != nil {
-		return nil, common.NotFoundAs(err, "Deployment %s not found", deploymentID)
+		return nil, nil, common.NotFoundAs(err, "Deployment %s not found", deploymentID)
 	}
 	if deployment.TemplateID == nil || *deployment.TemplateID != s.templateID {
-		return nil, httpx.BadRequest("Deployment %s is not a deployment of the notebook template %s", deploymentID, s.templateID)
+		return nil, nil, httpx.BadRequest("Deployment %s is not a deployment of the notebook template %s", deploymentID, s.templateID)
 	}
 	template, err := s.templates.FindByID(ctx, s.templateID)
 	if err != nil {
-		return nil, common.NotFoundAs(err, "Notebook template %s not found", s.templateID)
+		return nil, nil, common.NotFoundAs(err, "Notebook template %s not found", s.templateID)
 	}
 	for i := range template.Inputs {
 		in := &template.Inputs[i]
 		if in.InputName != nil && *in.InputName == linkspan.LinkConfigInput {
 			if in.InputType == nil || *in.InputType != appmodel.TemplateInputTypeFile {
-				return nil, httpx.Conflict("Notebook template %s declares %s, but not as a FILE input", s.templateID, linkspan.LinkConfigInput)
+				return nil, nil, httpx.Conflict("Notebook template %s declares %s, but not as a FILE input", s.templateID, linkspan.LinkConfigInput)
 			}
-			return in, nil
+			return template, in, nil
 		}
 	}
-	return nil, httpx.Conflict("Notebook template %s declares no %s input", s.templateID, linkspan.LinkConfigInput)
+	return nil, nil, httpx.Conflict("Notebook template %s declares no %s input", s.templateID, linkspan.LinkConfigInput)
 }

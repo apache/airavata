@@ -74,6 +74,15 @@ func TestNotebookTemplateIsSeeded(t *testing.T) {
 	if in["inputName"] != linkspan.LinkConfigInput || in["inputType"] != "FILE" {
 		t.Errorf("seeded input = %v, want a FILE named %s", in, linkspan.LinkConfigInput)
 	}
+	outputs, _ := tmpl["outputs"].([]any)
+	names := map[string]any{}
+	for _, o := range outputs {
+		out := o.(map[string]any)
+		names[out["outputName"].(string)] = out["outputType"]
+	}
+	if len(names) != 2 || names[linkspan.StdoutOutput] != "FILE" || names[linkspan.StderrOutput] != "FILE" {
+		t.Errorf("seeded outputs = %v, want FILE outputs %s and %s", tmpl["outputs"], linkspan.StdoutOutput, linkspan.StderrOutput)
+	}
 }
 
 // Launching a notebook session creates a process whose link_config input is a data
@@ -99,6 +108,24 @@ func TestNotebookLaunchUploadsLinkConfig(t *testing.T) {
 		t.Fatalf("input mappings = %v, want the link config", mappings)
 	}
 	productID := mappings[0].(map[string]any)["value"].(string)
+
+	// stdout.txt and stderr.txt are tracked in place: launching registered a product at
+	// each in the work directory.
+	outputs := proc["batchProcess"].(map[string]any)["outputMappings"].([]any)
+	if len(outputs) != 2 {
+		t.Fatalf("output mappings = %v, want stdout.txt and stderr.txt", outputs)
+	}
+	for _, o := range outputs {
+		value, _ := o.(map[string]any)["value"].(string)
+		if value == "" || value == "TRACK_IN_PLACE" {
+			t.Errorf("output mapping = %v, want it pointing at a registered product", o)
+			continue
+		}
+		out := h.mustDo(http.MethodGet, "/api/v1/data-products/"+value, tokenAlice, nil, http.StatusOK)
+		if path, _ := out["path"].(string); !strings.HasSuffix(path, "/"+linkspan.StdoutOutput) && !strings.HasSuffix(path, "/"+linkspan.StderrOutput) {
+			t.Errorf("output product path = %v, want the work directory's stdout.txt or stderr.txt", out["path"])
+		}
+	}
 
 	product := h.mustDo(http.MethodGet, "/api/v1/data-products/"+productID, tokenAlice, nil, http.StatusOK)
 	if product["dataStorageType"] != "AIRAVATA" || product["provisionStatus"] != "PROVISIONED" {

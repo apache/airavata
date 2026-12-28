@@ -39,6 +39,8 @@ Compute nodes must be able to reach Airavata at `AIRAVATA_PUBLIC_URL` (see [INST
 
 Migration `0024_notebook_template.sql` (or AutoMigrate) seeds the Jupyter Notebook template, `3c1f7e52-9a4d-4f0b-8e2a-6d5b1c9f0a21`. To use a different template, set `AIRAVATA_NOTEBOOK_TEMPLATE_ID`; it must declare a `FILE` input named `link_config`.
 
+The template also declares `FILE` outputs `stdout.txt` and `stderr.txt`, which migration `0031_notebook_std_streams.sql` adds. The job writes its stdout and stderr to these files in its work directory. Each session tracks both in place, so its process lists them as data products. When a session's Jupyter Server fails to start, open `stderr.txt` to see why. A replacement template that declares outputs with the same names gets them too.
+
 An administrator deploys the template on each cluster (Applications → Deployments). The run section sources `./link_config`, makes sure Linkspan is installed, writes a Linkspan workflow that starts a Jupyter Server on `CS_JUPYTER_PORT`, and runs Linkspan with the link transport:
 
 ```jinja
