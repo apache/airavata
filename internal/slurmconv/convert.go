@@ -538,7 +538,8 @@ func softwareIn(cmd []string, line int) []SoftwareRequirement {
 		return a
 	}
 	switch {
-	case cmd[0] == "module" && (cmd[1] == "load" || cmd[1] == "add" || cmd[1] == "try-load"):
+	case (cmd[0] == "module" || cmd[0] == "ml") &&
+		(cmd[1] == "load" || cmd[1] == "add" || cmd[1] == "try-load"):
 		for _, m := range args(2) {
 			name, ver, _ := strings.Cut(m, "/")
 			out = append(out, SoftwareRequirement{Manager: "module", Name: name, Version: ver, Line: line})
