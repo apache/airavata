@@ -27,6 +27,7 @@ import (
 	"gorm.io/gorm"
 
 	model "github.com/apache/airavata/api/application/model"
+	"github.com/apache/airavata/internal/ptr"
 )
 
 // TemplateRepository reads and writes application templates and their owned
@@ -70,35 +71,29 @@ func (r *TemplateRepository) SaveTemplate(ctx context.Context, t *model.Template
 //
 // The Java service replaced the collections wholesale on every update, so child ids
 // are regenerated and any id supplied on the request is ignored. That is preserved
-// here: an update declares what the inputs and outputs now are, not a patch of them.
-func (r *TemplateRepository) ReplaceChildren(ctx context.Context, templateID string, inputs []model.TemplateInput, outputs []model.TemplateOutput) error {
-	db := r.db.WithContext(ctx)
+// here: an update declares the whole set, not a patch, but a kept name keeps its id.
+func (r *TemplateRepository) ReplaceChildren(ctx context.Context, t *model.Template, inputs []model.TemplateInput, outputs []model.TemplateOutput) error {
+	inputIDs, outputIDs := map[string]string{}, map[string]string{}
+	for _, in := range t.Inputs {
+		inputIDs[ptr.From(in.InputName)] = in.ID
+	}
+	for _, out := range t.Outputs {
+		outputIDs[ptr.From(out.OutputName)] = out.ID
+	}
+	for i := range inputs {
+		inputs[i].ID = inputIDs[ptr.From(inputs[i].InputName)]
+	}
+	for i := range outputs {
+		name := ptr.From(outputs[i].OutputName)
+		outputs[i].ID = outputIDs[name]
+		delete(outputIDs, name) // Output names may repeat.
+	}
 
-	if err := db.Where("template_id = ?", templateID).Delete(&model.TemplateInput{}).Error; err != nil {
+	db := r.db.WithContext(ctx).Session(&gorm.Session{FullSaveAssociations: true})
+	if err := db.Model(t).Association("Inputs").Unscoped().Replace(&inputs); err != nil {
 		return err
 	}
-	if err := db.Where("template_id = ?", templateID).Delete(&model.TemplateOutput{}).Error; err != nil {
-		return err
-	}
-	if len(inputs) > 0 {
-		for i := range inputs {
-			inputs[i].ID = ""
-			inputs[i].TemplateID = &templateID
-		}
-		if err := db.Create(&inputs).Error; err != nil {
-			return err
-		}
-	}
-	if len(outputs) > 0 {
-		for i := range outputs {
-			outputs[i].ID = ""
-			outputs[i].TemplateID = &templateID
-		}
-		if err := db.Create(&outputs).Error; err != nil {
-			return err
-		}
-	}
-	return nil
+	return db.Model(t).Association("Outputs").Unscoped().Replace(&outputs)
 }
 
 // Delete removes a template; its declarations go with it via the cascade.

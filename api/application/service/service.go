@@ -106,7 +106,7 @@ func (s *TemplateService) Create(ctx context.Context, req *dto.TemplateRequest) 
 		if err := templates.SaveTemplate(ctx, template); err != nil {
 			return err
 		}
-		if err := templates.ReplaceChildren(ctx, template.ID, dto.ToInputEntities(req.Inputs), dto.ToOutputEntities(req.Outputs)); err != nil {
+		if err := templates.ReplaceChildren(ctx, template, dto.ToInputEntities(req.Inputs), dto.ToOutputEntities(req.Outputs)); err != nil {
 			return err
 		}
 
@@ -144,7 +144,7 @@ func (s *TemplateService) Update(ctx context.Context, id string, req *dto.Templa
 		if err := templates.SaveTemplate(ctx, template); err != nil {
 			return err
 		}
-		if err := templates.ReplaceChildren(ctx, template.ID, dto.ToInputEntities(req.Inputs), dto.ToOutputEntities(req.Outputs)); err != nil {
+		if err := templates.ReplaceChildren(ctx, template, dto.ToInputEntities(req.Inputs), dto.ToOutputEntities(req.Outputs)); err != nil {
 			return err
 		}
 
