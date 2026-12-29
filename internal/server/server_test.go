@@ -1798,6 +1798,169 @@ func TestProcessCarriesItsTemplateMappings(t *testing.T) {
 	}
 }
 
+// A mapping id must name a declaration on the deployment's own template: an id that
+// resolves nowhere, or to another template's declaration, is a 400 naming the field —
+// not a 500 from the foreign key, and not a mapping stored against the wrong template.
+func TestProcessRejectsMappingsOutsideItsTemplate(t *testing.T) {
+	h := newHarness(t)
+	deployment, configID, inputID, outputID := h.seedDeploymentWithIO("mapping-ownership")
+	_, _, otherInputID, otherOutputID := h.seedDeploymentWithIO("mapping-ownership-other")
+
+	batch := func(inputID, outputID string) map[string]any {
+		return map[string]any{
+			"deploymentId":         deployment["deploymentId"],
+			"slurmClusterConfigId": configID,
+			"batchJobConfig":       map[string]any{"wallTimeMinutes": 10, "allocation": "A"},
+			"inputMappings":        []any{map[string]any{"templateInputId": inputID, "value": `{"value": "/scratch/in.fasta"}`}},
+			"outputMappings":       []any{map[string]any{"templateOutputId": outputID, "value": `{"value": "/scratch/out.pdb"}`}},
+		}
+	}
+	create := func(inputID, outputID string) *httptest.ResponseRecorder {
+		return h.do(http.MethodPost, "/api/v1/processes", tokenAlice, map[string]any{
+			"processType": "BATCH_JOB", "batchProcess": batch(inputID, outputID),
+		})
+	}
+
+	for _, tc := range []struct {
+		name, in, out, field string
+	}{
+		{"unknown input id", "no-such-input", outputID, "batchProcess.inputMappings[0].templateInputId"},
+		{"input id of another template", otherInputID, outputID, "batchProcess.inputMappings[0].templateInputId"},
+		{"unknown output id", inputID, "no-such-output", "batchProcess.outputMappings[0].templateOutputId"},
+		{"output id of another template", inputID, otherOutputID, "batchProcess.outputMappings[0].templateOutputId"},
+	} {
+		if rec := create(tc.in, tc.out); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400\nbody: %s", tc.name, rec.Code, rec.Body.String())
+		} else if field := firstFieldError(t, rec); field != tc.field {
+			t.Errorf("%s: field = %q, want %q", tc.name, field, tc.field)
+		}
+	}
+
+	// The deployment's own ids still create, and an update is held to the same rule.
+	created := h.mustDo(http.MethodPost, "/api/v1/processes", tokenAlice, map[string]any{
+		"processType": "BATCH_JOB", "batchProcess": batch(inputID, outputID),
+	}, http.StatusCreated)
+	rec := h.do(http.MethodPut, "/api/v1/processes/"+created["processId"].(string), tokenAdmin, map[string]any{
+		"processType": "BATCH_JOB", "batchProcess": batch(otherInputID, outputID),
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("update with another template's input id: status = %d, want 400\nbody: %s", rec.Code, rec.Body.String())
+	}
+
+	// The rejection rolls the whole update back: the stored mappings are still the
+	// created ones, read back through the API the owner sees.
+	stored := h.mustDo(http.MethodGet, "/api/v1/processes/"+created["processId"].(string), tokenAlice, nil, http.StatusOK)
+	section := stored["batchProcess"].(map[string]any)
+	if got := section["inputMappings"].([]any)[0].(map[string]any)["templateInputId"]; got != inputID {
+		t.Errorf("stored input mapping after the rejected update = %v, want the original %s", got, inputID)
+	}
+	if got := section["outputMappings"].([]any)[0].(map[string]any)["templateOutputId"]; got != outputID {
+		t.Errorf("stored output mapping after the rejected update = %v, want the original %s", got, outputID)
+	}
+}
+
+// A process missing a required input may be created — a workflow step's inputs are
+// filled later — but launching it is refused, naming the input, before any task is
+// written against the cluster.
+func TestLaunchRefusesProcessMissingRequiredInput(t *testing.T) {
+	h := newHarness(t)
+	configID, clusterID := h.seedClusterConfig(tokenAlice, "required-launch")
+	tmpl := h.mustDo(http.MethodPost, "/api/v1/application-templates", tokenAdmin, map[string]any{
+		"templateName": "required-launch",
+		"inputs":       []any{map[string]any{"inputName": "sequence", "inputType": "FILE", "required": true}},
+	}, http.StatusCreated)
+	inputID := tmpl["inputs"].([]any)[0].(map[string]any)["inputId"].(string)
+	deployment := h.mustDo(http.MethodPost, "/api/v1/slurm-deployments", tokenAdmin, map[string]any{
+		"templateId": tmpl["templateId"], "slurmRunSection": "run",
+		"slurmClusterId":        clusterID,
+		"defaultBatchJobConfig": map[string]any{"wallTimeMinutes": 60, "allocation": "DEFAULT"},
+	}, http.StatusCreated)
+
+	created := h.mustDo(http.MethodPost, "/api/v1/processes", tokenAlice, map[string]any{
+		"processType": "BATCH_JOB",
+		"batchProcess": map[string]any{
+			"deploymentId":         deployment["deploymentId"],
+			"slurmClusterConfigId": configID,
+			"batchJobConfig":       map[string]any{"wallTimeMinutes": 60, "allocation": "ALLOC"},
+		},
+	}, http.StatusCreated)
+
+	rec := h.do(http.MethodPost, "/api/v1/processes/"+created["processId"].(string)+"/launch", tokenAlice, nil)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("launch without required input: status = %d, want 409\nbody: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "sequence") {
+		t.Errorf("launch refusal does not name the missing input: %s", rec.Body.String())
+	}
+
+	// The refusal is a pre-pass: staging saves tasks one by one with no transaction,
+	// so anything written before refusing would strand tasks that block relaunch
+	// (requireNotLaunched) even after the user fixes the value. Nothing may exist.
+	var tasks int64
+	h.db.Table("data_staging_tasks").Where("process_id = ?", created["processId"]).Count(&tasks)
+	if tasks != 0 {
+		t.Errorf("%d staging tasks were written before the refusal; want none", tasks)
+	}
+
+	// An empty JSON document is still no value: supplying {"value":""} and launching
+	// again is refused the same way, again leaving no tasks behind.
+	h.mustDo(http.MethodPut, "/api/v1/processes/"+created["processId"].(string), tokenAdmin, map[string]any{
+		"processType": "BATCH_JOB",
+		"batchProcess": map[string]any{
+			"deploymentId":         deployment["deploymentId"],
+			"slurmClusterConfigId": configID,
+			"batchJobConfig":       map[string]any{"wallTimeMinutes": 60, "allocation": "ALLOC"},
+			"inputMappings":        []any{map[string]any{"templateInputId": inputID, "value": `{"value":""}`}},
+		},
+	}, http.StatusOK)
+	if rec := h.do(http.MethodPost, "/api/v1/processes/"+created["processId"].(string)+"/launch", tokenAlice, nil); rec.Code != http.StatusConflict {
+		t.Errorf("launch with empty-document value: status = %d, want 409\nbody: %s", rec.Code, rec.Body.String())
+	}
+	h.db.Table("data_staging_tasks").Where("process_id = ?", created["processId"]).Count(&tasks)
+	if tasks != 0 {
+		t.Errorf("%d staging tasks after the empty-document refusal; want none", tasks)
+	}
+}
+
+// A process stored before creation-time mapping validation existed — or orphaned by
+// a template edit that regenerated declaration ids — carries a mapping naming another
+// template's input. Launching it is refused by name, before any task is written,
+// instead of failing staging part-way with a 500 and stranding tasks that block
+// relaunch. The row is seeded by hand here, the way the legacy rows got there.
+func TestLaunchRefusesMappingsOutsideItsTemplate(t *testing.T) {
+	h := newHarness(t)
+	deployment, configID, inputID, _ := h.seedDeploymentWithIO("orphan-launch")
+	_, _, otherInputID, _ := h.seedDeploymentWithIO("orphan-launch-other")
+
+	created := h.mustDo(http.MethodPost, "/api/v1/processes", tokenAlice, map[string]any{
+		"processType": "BATCH_JOB",
+		"batchProcess": map[string]any{
+			"deploymentId":         deployment["deploymentId"],
+			"slurmClusterConfigId": configID,
+			"batchJobConfig":       map[string]any{"wallTimeMinutes": 10, "allocation": "A"},
+			"inputMappings":        []any{map[string]any{"templateInputId": inputID, "value": "dp-001"}},
+		},
+	}, http.StatusCreated)
+
+	if res := h.db.Table("process_template_input_mappings").
+		Where("template_input_id = ?", inputID).Update("template_input_id", otherInputID); res.Error != nil {
+		t.Fatalf("seeding the orphaned mapping: %v", res.Error)
+	}
+
+	rec := h.do(http.MethodPost, "/api/v1/processes/"+created["processId"].(string)+"/launch", tokenAlice, nil)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("launch with another template's mapping: status = %d, want 409\nbody: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), otherInputID) {
+		t.Errorf("launch refusal does not name the offending mapping id: %s", rec.Body.String())
+	}
+	var tasks int64
+	h.db.Table("data_staging_tasks").Where("process_id = ?", created["processId"]).Count(&tasks)
+	if tasks != 0 {
+		t.Errorf("%d staging tasks were written before the refusal; want none", tasks)
+	}
+}
+
 // An update corrects the resources a run asked for. It must mutate the config the
 // process already owns rather than replacing it, since a new row would leave the old
 // one orphaned with nothing pointing at it.

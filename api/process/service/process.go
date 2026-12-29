@@ -25,6 +25,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"gorm.io/gorm"
@@ -82,6 +83,7 @@ type ProcessService struct {
 	db          *gorm.DB
 	processes   *repository.ProcessRepository
 	deployments *applicationrepo.BatchDeploymentRepository
+	templates   *applicationrepo.TemplateRepository
 	configs     *computesvc.ConfigAccess
 	users       *iamrepo.UserRepository
 	statuses    *StatusService
@@ -92,6 +94,7 @@ func NewProcessService(
 	db *gorm.DB,
 	processes *repository.ProcessRepository,
 	deployments *applicationrepo.BatchDeploymentRepository,
+	templates *applicationrepo.TemplateRepository,
 	configs *computesvc.ConfigAccess,
 	users *iamrepo.UserRepository,
 	statuses *StatusService,
@@ -100,6 +103,7 @@ func NewProcessService(
 		db:          db,
 		processes:   processes,
 		deployments: deployments,
+		templates:   templates,
 		configs:     configs,
 		users:       users,
 		statuses:    statuses,
@@ -190,11 +194,11 @@ func (s *ProcessService) Create(ctx context.Context, req *dto.Request) (*dto.Res
 		}
 
 		if req.BatchProcess != nil {
-			batch, err := s.saveBatchProcess(ctx, tx, proc.ID, nil, req.BatchProcess)
+			batch, deployment, err := s.saveBatchProcess(ctx, tx, proc.ID, nil, req.BatchProcess)
 			if err != nil {
 				return err
 			}
-			if err := s.saveMappings(ctx, tx, batch.ID, req.BatchProcess); err != nil {
+			if err := s.saveMappings(ctx, tx, batch.ID, deployment, req.BatchProcess); err != nil {
 				return err
 			}
 		}
@@ -241,11 +245,11 @@ func (s *ProcessService) Update(ctx context.Context, id string, req *dto.Request
 		}
 
 		if req.BatchProcess != nil {
-			batch, err := s.saveBatchProcess(ctx, tx, proc.ID, proc.BatchProcess, req.BatchProcess)
+			batch, deployment, err := s.saveBatchProcess(ctx, tx, proc.ID, proc.BatchProcess, req.BatchProcess)
 			if err != nil {
 				return err
 			}
-			if err := s.saveMappings(ctx, tx, batch.ID, req.BatchProcess); err != nil {
+			if err := s.saveMappings(ctx, tx, batch.ID, deployment, req.BatchProcess); err != nil {
 				return err
 			}
 		}
@@ -286,22 +290,22 @@ func (s *ProcessService) saveBatchProcess(
 	processID string,
 	existing *model.BatchJobProcess,
 	req *dto.BatchProcessRequest,
-) (*model.BatchJobProcess, error) {
+) (*model.BatchJobProcess, *applicationmodel.BatchDeployment, error) {
 	processes, deployments := s.processes.WithTx(tx), s.deployments.WithTx(tx)
 
 	deployment, err := deployments.FindByID(ctx, req.DeploymentID)
 	if err != nil {
-		return nil, notFoundAs(err, "Deployment not found: %s", req.DeploymentID)
+		return nil, nil, notFoundAs(err, "Deployment not found: %s", req.DeploymentID)
 	}
 	clusterConfig, err := s.resolveClusterConfig(ctx, tx, req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// A disabled config takes no new processes. An edit that keeps the config a
 	// process already has is not a new one, so it is let through.
 	if existing == nil || existing.SlurmClusterConfigID != clusterConfig.ID {
 		if err := computesvc.RequireEnabled(clusterConfig.ID, clusterConfig.Disabled); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	clusterConfigID := clusterConfig.ID
@@ -320,7 +324,7 @@ func (s *ProcessService) saveBatchProcess(
 
 	applicationdto.ApplyBatchJobConfigRequest(config, req.BatchJobConfig)
 	if err := processes.SaveBatchJobConfig(ctx, config); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	dto.ApplyBatchProcessRequest(batch, req)
@@ -328,9 +332,9 @@ func (s *ProcessService) saveBatchProcess(
 	batch.SlurmClusterConfigID = clusterConfigID
 	batch.BatchJobConfigID = config.ID
 	if err := processes.SaveBatchProcess(ctx, batch); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return batch, nil
+	return batch, deployment, nil
 }
 
 // resolveClusterConfig authorises the cluster login config this run submits under.
@@ -356,12 +360,60 @@ func (s *ProcessService) resolveClusterConfig(
 // The sets are part of the batchProcess section rather than of the process, so this
 // runs after the section has been written and is keyed by its id. A process with no
 // batch section carries no mappings at all — there is no field to send them in.
-func (s *ProcessService) saveMappings(ctx context.Context, tx *gorm.DB, batchProcessID string, req *dto.BatchProcessRequest) error {
+func (s *ProcessService) saveMappings(ctx context.Context, tx *gorm.DB, batchProcessID string, deployment *applicationmodel.BatchDeployment, req *dto.BatchProcessRequest) error {
+	if err := s.checkMappingsBelong(ctx, tx, deployment, req); err != nil {
+		return err
+	}
 	processes := s.processes.WithTx(tx)
 	if err := processes.ReplaceInputMappings(ctx, batchProcessID, dto.ToInputMappingEntities(batchProcessID, req.InputMappings)); err != nil {
 		return err
 	}
 	return processes.ReplaceOutputMappings(ctx, batchProcessID, dto.ToOutputMappingEntities(batchProcessID, req.OutputMappings))
+}
+
+// checkMappingsBelong checks every mapping id names a declaration on the deployment's
+// template. Without it an unknown id surfaced as a 500 from the foreign key at insert,
+// and an id belonging to another template was stored against a template that never
+// declared it — the launch then failed on the cluster with no usable message. The
+// deployment is the one saveBatchProcess resolved in this transaction, passed through
+// rather than re-read.
+func (s *ProcessService) checkMappingsBelong(ctx context.Context, tx *gorm.DB, deployment *applicationmodel.BatchDeployment, req *dto.BatchProcessRequest) error {
+	if len(req.InputMappings) == 0 && len(req.OutputMappings) == 0 {
+		return nil
+	}
+
+	declaredInputs := map[string]bool{}
+	declaredOutputs := map[string]bool{}
+	if deployment.TemplateID != nil {
+		template, err := s.templates.WithTx(tx).FindByID(ctx, *deployment.TemplateID)
+		if err != nil {
+			return notFoundAs(err, "Template not found: %s", *deployment.TemplateID)
+		}
+		for _, in := range template.Inputs {
+			declaredInputs[in.ID] = true
+		}
+		for _, out := range template.Outputs {
+			declaredOutputs[out.ID] = true
+		}
+	}
+
+	var c httpx.Constraints
+	for i, m := range req.InputMappings {
+		if !declaredInputs[m.TemplateInputID] {
+			c.Add(fmt.Sprintf("batchProcess.inputMappings[%d].templateInputId", i),
+				"The deployment's template has no input with id "+m.TemplateInputID)
+		}
+	}
+	for i, m := range req.OutputMappings {
+		if !declaredOutputs[m.TemplateOutputID] {
+			c.Add(fmt.Sprintf("batchProcess.outputMappings[%d].templateOutputId", i),
+				"The deployment's template has no output with id "+m.TemplateOutputID)
+		}
+	}
+	if fields := c.Fields(); len(fields) > 0 {
+		return httpx.Invalid(fields)
+	}
+	return nil
 }
 
 // render reloads a process and writes its response into out.

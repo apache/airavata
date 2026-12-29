@@ -1936,6 +1936,24 @@ there is nothing to match an incoming mapping to an existing row by. Omitting a 
 empties it. Validation errors are reported under the section that carries them, as
 `batchProcess.inputMappings[0].templateInputId`.
 
+A mapping whose id names no declaration on the deployment's template — whether it
+resolves nowhere or belongs to another template — is rejected the same way. This
+applies to a `PUT` exactly as to a creation, including when the stored mappings are
+resent unchanged as part of an unrelated edit: a process recorded before this
+validation existed, or before a template edit regenerated its declaration ids, must
+have its mappings fixed or emptied in the same request (nothing is partially written —
+the rejection rolls the whole update back). Rows that are never resent are not cleaned
+up automatically, but launching such a process is refused with `409` naming the
+offending mapping id, before any task is written.
+
+Omitting a required input is not rejected here: a process may be created incomplete
+(a workflow step's upstream-fed inputs are filled by the engine), but launching it is
+refused with `409`, naming the input, until every required input without a default
+carries a value. An empty JSON document (`{"value":""}`, `{"values":[]}`) counts as
+no value. Note the engine fills only upstream-fed inputs: a step input fed by a
+workflow input or a constant must be supplied on the step process itself when it is
+created.
+
 Deleting the process deletes the batch section, and the mappings with it.
 
 **Response — `201 Created`**
@@ -2022,8 +2040,10 @@ request, the status history, the tasks and the mappings.
 
 Returned when `processType` is missing or unrecognised, when a `BATCH_JOB` carries no
 `batchProcess`, when a `batchProcess` is sent for any other kind of process, or when a
-section fails its own constraints. A `deploymentId` or `templateInputId` that does not
-resolve to an existing record is returned as `404 Not Found` instead.
+section fails its own constraints. A `templateInputId` or `templateOutputId` that does
+not name a declaration on the deployment's template is returned this way too, as a
+field error under `batchProcess`. A `deploymentId` that does not resolve to an existing
+record is returned as `404 Not Found` instead.
 
 ```json
 {

@@ -230,6 +230,9 @@ func TestMappingValue(t *testing.T) {
 		{ptr(`{"values": ["a", "b"]}`), []string{"a", "b"}},
 		{ptr(`["a", "b"]`), []string{"a", "b"}},
 		{ptr(`[]`), []string{}},
+		{ptr(`{"values":[]}`), []string{}},
+		// An empty values list does not shadow a present value.
+		{ptr(`{"values":[],"value":"x"}`), []string{"x"}},
 		{ptr(`{not json`), []string{`{not json`}},
 		{ptr(`[not json`), []string{`[not json`}},
 	}
