@@ -329,22 +329,38 @@ func outputPaths(batchProcess *model.BatchJobProcess, template *appmodel.Templat
 	return out
 }
 
-func mappingValue(raw *string) ([]string, error) {
+// mappingKind classifies how a mapping value document is read.
+type mappingKind int
+
+const (
+	mappingAbsent mappingKind = iota // carries no value: nil raw, {}, {"value":null}
+	mappingText                      // used verbatim: bare text, empty text, invalid JSON
+	mappingItems                     // {"value":…}, {"values":[…]}, or bare […]
+)
+
+type parsedMapping struct {
+	kind  mappingKind
+	text  string
+	items []any
+}
+
+// parseMapping reads a mapping value document once, the way mappingValue renders it.
+func parseMapping(raw *string) parsedMapping {
 	if raw == nil {
-		return nil, nil
+		return parsedMapping{kind: mappingAbsent}
 	}
 	text := strings.TrimSpace(*raw)
 	if text == "" {
-		return []string{text}, nil
+		return parsedMapping{kind: mappingText, text: text}
 	}
 
 	switch text[0] {
 	case '[':
 		var items []any
 		if err := decodeJSON(text, &items); err != nil {
-			return []string{text}, nil
+			return parsedMapping{kind: mappingText, text: text}
 		}
-		return stringify(items), nil
+		return parsedMapping{kind: mappingItems, items: items}
 
 	case '{':
 		var doc struct {
@@ -352,18 +368,86 @@ func mappingValue(raw *string) ([]string, error) {
 			Values []any `json:"values"`
 		}
 		if err := decodeJSON(text, &doc); err != nil {
-			return []string{text}, nil
+			return parsedMapping{kind: mappingText, text: text}
 		}
-		if doc.Values != nil { // If the mapping contains multiple values, return them as a slice.
-			return stringify(doc.Values), nil
+		if len(doc.Values) > 0 { // If the mapping contains multiple values, return them as a slice.
+			return parsedMapping{kind: mappingItems, items: doc.Values}
 		}
-		if doc.Value == nil {
-			return nil, nil
+		if doc.Value != nil {
+			return parsedMapping{kind: mappingItems, items: []any{doc.Value}}
 		}
-		return []string{fmt.Sprint(doc.Value)}, nil
+		if doc.Values != nil { // An explicit empty list carries no value, like {}.
+			return parsedMapping{kind: mappingItems, items: doc.Values}
+		}
+		return parsedMapping{kind: mappingAbsent}
 	}
 
-	return []string{text}, nil
+	return parsedMapping{kind: mappingText, text: text}
+}
+
+func mappingValue(raw *string) ([]string, error) {
+	parsed := parseMapping(raw)
+	switch parsed.kind {
+	case mappingAbsent:
+		return nil, nil
+	case mappingItems:
+		return stringify(parsed.items), nil
+	default:
+		return []string{parsed.text}, nil
+	}
+}
+
+// MappingHasValue reports whether a mapping value carries anything at all, judged the
+// way it will be read by mappingValue: a {"value": …} document needs a non-blank
+// value, a {"values": […]} document (or a bare […]) needs a non-blank element, and
+// anything else — a FILE input's bare data-product id, or text that is not JSON,
+// which the submission task uses verbatim — counts as given when non-blank. This is
+// stricter than len(mappingValue(raw)) > 0: mappingValue renders {"value":""} as one
+// blank string, which carries no value. Launch uses it to refuse a required input
+// before any task is written.
+func MappingHasValue(raw *string) bool {
+	parsed := parseMapping(raw)
+	switch parsed.kind {
+	case mappingItems:
+		return anyNonBlank(parsed.items)
+	case mappingText:
+		return strings.TrimSpace(parsed.text) != ""
+	default:
+		return false
+	}
+}
+
+// anyNonBlank reports whether at least one list element carries a value: a blank
+// string, null, or an empty container carries none; anything else (a number or
+// boolean included) does. Nested containers are judged by their contents, so
+// {"value":[]} and {"values":[{"a":""}]} carry nothing.
+func anyNonBlank(items []any) bool {
+	for _, item := range items {
+		if itemHasValue(item) {
+			return true
+		}
+	}
+	return false
+}
+
+func itemHasValue(item any) bool {
+	switch v := item.(type) {
+	case nil:
+		return false
+	case string:
+		return strings.TrimSpace(v) != ""
+	case []any:
+		return anyNonBlank(v)
+	case map[string]any:
+		for _, e := range v {
+			if itemHasValue(e) {
+				return true
+			}
+		}
+		return false
+	default:
+		return true
+	}
 }
 
 // decodeJSON reads text into v with numbers kept as the text they were written with, so
