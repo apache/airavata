@@ -21,6 +21,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -156,7 +157,8 @@ type discovered struct {
 	defaultWall   *int64
 	maxNodes      *int32
 	maxProcessors *int32
-	maxMemory     *int64
+	maxMemPerNode *int64
+	nodeMemory    *int64
 	cpuPerNode    *int32
 	gres          *string
 	nodes         *string
@@ -177,7 +179,7 @@ func (d *discovered) request() dto.ClusterPartitionRequest {
 		DefaultWalltime: d.defaultWall,
 		MaxNodes:        d.maxNodes,
 		MaxProcessors:   d.maxProcessors,
-		MaxMemory:       d.maxMemory,
+		MaxMemory:       cmp.Or(d.maxMemPerNode, d.nodeMemory),
 		CPUPerNode:      cpuPerNode,
 		Gres:            d.gres,
 		Nodes:           d.nodes,
@@ -216,7 +218,7 @@ func parseScontrolPartitions(out string) []*discovered {
 			d.maxProcessors = int32Ptr(d.totalCPUs)
 		}
 		if mem, err := strconv.ParseInt(fields["MaxMemPerNode"], 10, 64); err == nil && mem > 0 {
-			d.maxMemory = &mem
+			d.maxMemPerNode = &mem
 		}
 		if nodes := fields["Nodes"]; nodes != "" && !strings.EqualFold(nodes, "(null)") {
 			d.nodes = &nodes
@@ -257,9 +259,9 @@ func applySinfo(parts []*discovered, out string) {
 		if cpus, ok := leadingInt(cols[1]); ok && (p.cpuPerNode == nil || int64(*p.cpuPerNode) < cpus) {
 			p.cpuPerNode = int32Ptr(cpus)
 		}
-		// scontrol's MaxMemPerNode is a limit; where none is set, the node size is.
-		if mem, ok := leadingInt(cols[2]); ok && mem > 0 && (p.maxMemory == nil || *p.maxMemory < mem) {
-			p.maxMemory = &mem
+		// The largest node is the fallback when scontrol sets no MaxMemPerNode.
+		if mem, ok := leadingInt(cols[2]); ok && mem > 0 && (p.nodeMemory == nil || *p.nodeMemory < mem) {
+			p.nodeMemory = &mem
 		}
 		for _, g := range strings.Split(cols[3], ",") {
 			// gpu:a100:4(S:0-1) — the socket binding is not part of a request.
