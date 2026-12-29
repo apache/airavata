@@ -33,7 +33,7 @@ PartitionName=debug Default=NO DefaultTime=15 MaxNodes=2 MaxTime=30 Nodes=(null)
 const sinfoOut = `cpu|128|250000|(null)
 cpu|128+|500000|(null)
 gpu|64|512000|gpu:a100:4(S:0-1)
-gpu|64|512000|gpu:h100:4(S:0-1)
+gpu|64|1024000|gpu:h100:4(S:0-1)
 unknown|1|1|(null)
 `
 
@@ -64,8 +64,11 @@ func TestParsesScontrolAndSinfo(t *testing.T) {
 	if *gpu.IsDefaultQueue || *gpu.MaxRunTime != 720 || gpu.DefaultWalltime != nil || *gpu.MaxNodes != 4 {
 		t.Errorf("gpu = %+v", gpu)
 	}
-	if *gpu.Gres != "gpu:a100:4,gpu:h100:4" || *gpu.MaxMemory != 512000 {
-		t.Errorf("gpu gres %q mem %d", *gpu.Gres, *gpu.MaxMemory)
+	if *gpu.Gres != "gpu:a100:4,gpu:h100:4" {
+		t.Errorf("gpu gres %q", *gpu.Gres)
+	}
+	if *gpu.MaxMemory != 512000 {
+		t.Errorf("gpu maxMemory = %d, want 512000 from MaxMemPerNode", *gpu.MaxMemory)
 	}
 
 	debug := parts[2].request()
