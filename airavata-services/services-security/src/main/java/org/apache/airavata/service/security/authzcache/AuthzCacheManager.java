@@ -27,16 +27,7 @@ import org.apache.airavata.security.AiravataSecurityException;
  */
 public interface AuthzCacheManager {
     /**
-     * Returns the status of the cache w.r.t the given authorization request which is encapsulated in
-     * the AuthzCacheIndex.
-     *
-     * @param authzCacheIndex
-     * @return
-     */
-    public AuthzCachedStatus getAuthzCachedStatus(AuthzCacheIndex authzCacheIndex) throws AiravataSecurityException;
-
-    /**
-     * Add to cache the authorization decision pertaining to a given authorization request.
+     * Add to cache the caller verified from an access token.
      *
      * @param authzCacheIndex
      * @param authzCacheEntry
@@ -45,15 +36,7 @@ public interface AuthzCacheManager {
     public void addToAuthzCache(AuthzCacheIndex authzCacheIndex, AuthzCacheEntry authzCacheEntry) throws AiravataSecurityException;
 
     /**
-     * Check if a valid decision is cached for a given authorization request.
-     *
-     * @param authzCacheIndex
-     * @return
-     */
-    public boolean isAuthzDecisionCached(AuthzCacheIndex authzCacheIndex) throws AiravataSecurityException;
-
-    /**
-     * Returns the AuthzCacheEntry for a given authorization request.
+     * Returns the entry for the given access token, or null if there is none or it has expired.
      *
      * @param authzCacheIndex
      * @return
@@ -62,7 +45,7 @@ public interface AuthzCacheManager {
     public AuthzCacheEntry getAuthzCacheEntry(AuthzCacheIndex authzCacheIndex) throws AiravataSecurityException;
 
     /**
-     * Removes the authorization cache entry for a given authorization request.
+     * Removes the authorization cache entry for a given access token.
      *
      * @param authzCacheIndex
      * @throws AiravataSecurityException

@@ -26,15 +26,17 @@ import org.apache.airavata.common.exception.ApplicationSettingsException;
 import org.apache.airavata.common.utils.Constants;
 import org.apache.airavata.common.utils.ServerSettings;
 import org.apache.airavata.model.appcatalog.gatewaygroups.GatewayGroups;
+import org.apache.airavata.model.appcatalog.gatewayprofile.GatewayResourceProfile;
 import org.apache.airavata.model.security.AuthzToken;
+import org.apache.airavata.model.workspace.Gateway;
 import org.apache.airavata.registry.api.RegistryService;
 import org.apache.airavata.registry.api.client.RegistryServiceClientFactory;
 import org.apache.airavata.security.AiravataSecurityException;
 import org.apache.airavata.security.util.TrustStoreManager;
+import org.apache.airavata.service.security.authzcache.AuthzCacheEntry;
 import org.apache.airavata.service.security.authzcache.AuthzCacheIndex;
 import org.apache.airavata.service.security.authzcache.AuthzCacheManager;
 import org.apache.airavata.service.security.authzcache.AuthzCacheManagerFactory;
-import org.apache.airavata.service.security.authzcache.AuthzCachedStatus;
 import org.apache.airavata.sharing.registry.client.SharingRegistryServiceClientFactory;
 import org.apache.airavata.sharing.registry.models.UserGroup;
 import org.apache.airavata.sharing.registry.service.cpi.SharingRegistryService;
@@ -49,6 +51,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -77,9 +80,8 @@ public class KeyCloakSecurityManagerTest {
     @Before
     public void setUp() throws AiravataSecurityException, ApplicationSettingsException {
         new Expectations() {{
-            mockServerSettings.isTrustStorePathDefined(); result = true;
-            mockTrustStoreManager.initializeTrustStoreManager(anyString, anyString);
-            mockServerSettings.isAPISecured(); result = true;
+            mockServerSettings.isTrustStorePathDefined(); result = true; minTimes = 0;
+            mockTrustStoreManager.initializeTrustStoreManager(anyString, anyString); minTimes = 0;
             mockServerSettings.getRegistryServerHost(); result = "localhost"; minTimes = 0;
             mockServerSettings.getRegistryServerPort(); result = "8970"; minTimes = 0;
             mockServerSettings.getSharingRegistryHost(); result = "localhost"; minTimes = 0;
@@ -163,56 +165,156 @@ public class KeyCloakSecurityManagerTest {
     }
 
     @Test
-    public void testAuthorizedMethodFromCache() throws AiravataSecurityException, ApplicationSettingsException, IOException, TException {
+    public void testCallerFromCache() throws AiravataSecurityException, ApplicationSettingsException {
 
-        createExpectationsForAuthzCache(true, "someMethod", AuthzCachedStatus.AUTHORIZED);
+        VerifiedCaller cachedCaller = VerifiedCaller.person(TEST_USERNAME, TEST_GATEWAY, false, true);
+        createExpectationsForAuthzCache(true, new AuthzCacheEntry(cachedCaller, Long.MAX_VALUE));
 
-        runIsUserAuthorizedTest("someMethod", true);
+        Assert.assertSame(cachedCaller, verifyCaller(TEST_USERNAME));
+        assertRefused("does not match", authzToken("someone-else", TEST_GATEWAY));
     }
 
     @Test
-    public void testNotAuthorizedMethodFromCache() throws AiravataSecurityException, ApplicationSettingsException, IOException, TException {
-
-        createExpectationsForAuthzCache(true, "someMethod", AuthzCachedStatus.NOT_AUTHORIZED);
-
-        runIsUserAuthorizedTest("someMethod", false);
-    }
-
-    @Test
-    public void testWithAuthzDecisionNotInCache(@Mocked URL anyURL, @Mocked HttpURLConnection openidConfigHttpURLConnection, @Mocked HttpURLConnection userinfoHttpURLConnection) throws AiravataSecurityException, ApplicationSettingsException, IOException, TException {
+    public void testCallerNotInCache(@Mocked URL anyURL, @Mocked HttpURLConnection openidConfigHttpURLConnection, @Mocked HttpURLConnection userinfoHttpURLConnection) throws AiravataSecurityException, ApplicationSettingsException, IOException, TException {
 
         createExpectationsForTokenVerification(openidConfigHttpURLConnection, userinfoHttpURLConnection);
         createExpectationsForGatewayGroupsMembership(false, true);
-        createExpectationsForAuthzCache(true, "getAllGatewaySSHPubKeys", AuthzCachedStatus.NOT_CACHED);
+        createExpectationsForAuthzCache(true, null);
 
-        runIsUserAuthorizedTest("getAllGatewaySSHPubKeys", true);
+        Assert.assertTrue(verifyCaller(TEST_USERNAME).isReadOnlyGatewayAdmin());
+    }
+
+    @Test
+    public void testClaimedUserDiffersFromToken(@Mocked URL anyURL, @Mocked HttpURLConnection openidConfigHttpURLConnection, @Mocked HttpURLConnection userinfoHttpURLConnection) throws AiravataSecurityException, ApplicationSettingsException, IOException, TException {
+
+        createExpectationsForTokenVerification(openidConfigHttpURLConnection, userinfoHttpURLConnection);
+        createExpectationsForAuthzCacheDisabled();
+        createExpectationsForGatewayGroupsMembership(false, false);
+
+        assertRefused("does not match", authzToken("someone-else", TEST_GATEWAY));
+    }
+
+    @Test
+    public void testServiceAccountOfTheGateway(@Mocked URL anyURL, @Mocked HttpURLConnection openidConfigHttpURLConnection, @Mocked HttpURLConnection userinfoHttpURLConnection) throws AiravataSecurityException, ApplicationSettingsException, IOException, TException {
+
+        createExpectationsForTokenVerification(openidConfigHttpURLConnection, userinfoHttpURLConnection, "{\"preferred_username\": \"service-account-portal\"}");
+        createExpectationsForAuthzCacheDisabled();
+        createExpectationsForOauthClient("Portal");
+
+        VerifiedCaller caller = verifyCaller(null);
+
+        Assert.assertTrue(caller.isServiceAccount());
+        Assert.assertFalse(caller.isGatewayAdmin());
+        Assert.assertFalse("The Airavata API is for persons", new KeyCloakSecurityManager().isUserAuthorized(caller, "createProject"));
+    }
+
+    @Test
+    public void testServiceAccountOfAnotherClientIsAnOrdinaryUser(@Mocked URL anyURL, @Mocked HttpURLConnection openidConfigHttpURLConnection, @Mocked HttpURLConnection userinfoHttpURLConnection) throws AiravataSecurityException, ApplicationSettingsException, IOException, TException {
+
+        createExpectationsForTokenVerification(openidConfigHttpURLConnection, userinfoHttpURLConnection, "{\"preferred_username\": \"service-account-other\"}");
+        createExpectationsForAuthzCacheDisabled();
+        createExpectationsForOauthClient("portal");
+
+        createExpectationsForGatewayGroupsMembership("service-account-other", true, false);
+
+        VerifiedCaller caller = verifyCaller("service-account-other");
+        Assert.assertFalse(caller.isServiceAccount());
+        Assert.assertTrue(caller.isGatewayAdmin());
+    }
+
+    @Test
+    public void testIncompleteRequestsAreRefused() throws AiravataSecurityException {
+
+        assertRefused("access token is missing", null);
+        assertRefused("access token is missing", new AuthzToken());
+        assertRefused("gatewayID is missing", new AuthzToken(TEST_ACCESS_TOKEN));
+        assertRefused("gatewayID is missing", authzToken(TEST_USERNAME, null));
+    }
+
+    @Test
+    public void testGatewayWithoutIdentityServer() throws AiravataSecurityException, ApplicationSettingsException, TException {
+
+        createExpectationsForAuthzCacheDisabled();
+        new Expectations() {{
+            mockRegistryServiceClient.getGatewayResourceProfile(TEST_GATEWAY); result = new GatewayResourceProfile(TEST_GATEWAY);
+        }};
+
+        assertRefused("no identity server", authzToken(TEST_USERNAME, TEST_GATEWAY));
+    }
+
+    @Test
+    public void testCacheExpiry() {
+
+        long now = System.currentTimeMillis();
+        long limit = now + 5 * 60 * 1000;
+
+        long tokenExpiresFirst = (now / 1000 + 60) * 1000;
+        Assert.assertEquals(tokenExpiresFirst, KeyCloakSecurityManager.getCacheExpiryMillis(jwtExpiringAt(tokenExpiresFirst)));
+        assertCloseTo(limit, KeyCloakSecurityManager.getCacheExpiryMillis(jwtExpiringAt(now + 60 * 60 * 1000)));
+        assertCloseTo(limit, KeyCloakSecurityManager.getCacheExpiryMillis(TEST_ACCESS_TOKEN));
+    }
+
+    private static void assertCloseTo(long expected, long actual) {
+        Assert.assertTrue(actual >= expected && actual < expected + 10_000);
+    }
+
+    private static String jwtExpiringAt(long millis) {
+        String payload = "{\"exp\": " + millis / 1000 + "}";
+        return "header." + Base64.getUrlEncoder().withoutPadding().encodeToString(payload.getBytes(StandardCharsets.UTF_8)) + ".signature";
     }
 
     private void runIsUserAuthorizedTest(String apiMethod, boolean expectedAuthorization) throws AiravataSecurityException {
 
-        KeyCloakSecurityManager keyCloakSecurityManager = new KeyCloakSecurityManager();
-
-        AuthzToken authzToken = new AuthzToken();
-        authzToken.setAccessToken(TEST_ACCESS_TOKEN);
-        Map<String,String> claimsMap = new HashMap<>();
-        claimsMap.put(Constants.USER_NAME, TEST_USERNAME);
-        claimsMap.put(Constants.GATEWAY_ID, TEST_GATEWAY);
-        authzToken.setClaimsMap(claimsMap);
-        Map<String, String> metadata = new HashMap<>();
-        metadata.put(Constants.API_METHOD_NAME, apiMethod);
-        boolean authorized = keyCloakSecurityManager.isUserAuthorized(authzToken, metadata);
-        if (expectedAuthorization) {
-
-            Assert.assertTrue("User should be authorized for method " + apiMethod, authorized);
-        } else {
-
-            Assert.assertFalse("User should NOT be authorized for method " + apiMethod, authorized);
-        }
+        VerifiedCaller caller = verifyCaller(TEST_USERNAME);
+        Assert.assertEquals(TEST_USERNAME, caller.getUsername());
+        Assert.assertEquals("Authorization for method " + apiMethod, expectedAuthorization,
+                new KeyCloakSecurityManager().isUserAuthorized(caller, apiMethod));
     }
 
-    private void createExpectationsForTokenVerification(HttpURLConnection openidConfigHttpURLConnection, HttpURLConnection userinfoHttpURLConnection) throws IOException, ApplicationSettingsException {
+    private static VerifiedCaller verifyCaller(String claimedUsername) throws AiravataSecurityException {
+        return new KeyCloakSecurityManager().verifyCaller(authzToken(claimedUsername, TEST_GATEWAY));
+    }
 
+    private static void assertRefused(String reason, AuthzToken authzToken) throws AiravataSecurityException {
+        KeyCloakSecurityManager keyCloakSecurityManager = new KeyCloakSecurityManager();
+        try {
+            keyCloakSecurityManager.verifyCaller(authzToken);
+        } catch (AiravataSecurityException e) {
+            Assert.assertTrue(e.getMessage(), e.getMessage().contains(reason));
+            return;
+        }
+        Assert.fail("The caller should be refused");
+    }
+
+    private static AuthzToken authzToken(String username, String gatewayId) {
+        AuthzToken authzToken = new AuthzToken(TEST_ACCESS_TOKEN);
+        Map<String, String> claimsMap = new HashMap<>();
+        claimsMap.put(Constants.USER_NAME, username);
+        claimsMap.put(Constants.GATEWAY_ID, gatewayId);
+        authzToken.setClaimsMap(claimsMap);
+        return authzToken;
+    }
+
+    private void createExpectationsForOauthClient(String oauthClientId) throws TException {
+        Gateway gateway = new Gateway();
+        gateway.setOauthClientId(oauthClientId);
         new Expectations() {{
+            mockRegistryServiceClient.getGateway(TEST_GATEWAY); result = gateway;
+        }};
+    }
+
+    private void createExpectationsForTokenVerification(HttpURLConnection openidConfigHttpURLConnection, HttpURLConnection userinfoHttpURLConnection) throws IOException, TException {
+
+        createExpectationsForTokenVerification(openidConfigHttpURLConnection, userinfoHttpURLConnection, "{\"preferred_username\": \"test-user\"}");
+    }
+
+    private void createExpectationsForTokenVerification(HttpURLConnection openidConfigHttpURLConnection, HttpURLConnection userinfoHttpURLConnection, String userinfo) throws IOException, TException {
+
+        GatewayResourceProfile gatewayResourceProfile = new GatewayResourceProfile(TEST_GATEWAY);
+        gatewayResourceProfile.setIdentityServerTenant(TEST_GATEWAY);
+        new Expectations() {{
+
+            mockRegistryServiceClient.getGatewayResourceProfile(TEST_GATEWAY); result = gatewayResourceProfile;
 
             // Load openid configuration
             URL openidConfigUrl = new URL(withSuffix(".well-known/openid-configuration"));
@@ -227,18 +329,16 @@ public class KeyCloakSecurityManagerTest {
             userinfoUrl.openConnection();
             result = userinfoHttpURLConnection;
             userinfoHttpURLConnection.getInputStream();
-            result = new ByteArrayInputStream(("{" +
-                    "\"preferred_username\": \"test-user\", " +
-                    "\"sub\": \"c7f06e26-120c-41d8-8e5f-d768d6be91cf\", " +
-                    "\"name\": \"Bob Smith\", " +
-                    "\"given_name\": \"Bob\", " +
-                    "\"family_name\": \"Smith\", " +
-                    "\"email\": \"bob@smith.name\"" +
-                    "}").getBytes(StandardCharsets.UTF_8));
+            result = new ByteArrayInputStream(userinfo.getBytes(StandardCharsets.UTF_8));
         }};
     }
     
     private void createExpectationsForGatewayGroupsMembership(boolean isInAdminsGroup, boolean isInReadOnlyAdminsGroup) throws TException {
+
+        createExpectationsForGatewayGroupsMembership(TEST_USERNAME, isInAdminsGroup, isInReadOnlyAdminsGroup);
+    }
+
+    private void createExpectationsForGatewayGroupsMembership(String username, boolean isInAdminsGroup, boolean isInReadOnlyAdminsGroup) throws TException {
 
         new Expectations() {{
 
@@ -261,16 +361,16 @@ public class KeyCloakSecurityManagerTest {
                 readOnlyAdminsGroup.setGroupId("read-only-admins-group-id");
                 userGroups.add(readOnlyAdminsGroup);
             }
-            mockSharingRegistryServiceClient.getAllMemberGroupsForUser(TEST_GATEWAY, TEST_USERNAME + "@" + TEST_GATEWAY); result = userGroups;
+            mockSharingRegistryServiceClient.getAllMemberGroupsForUser(TEST_GATEWAY, username + "@" + TEST_GATEWAY); result = userGroups;
         }};
     }
 
     private void createExpectationsForAuthzCacheDisabled() throws ApplicationSettingsException, AiravataSecurityException {
 
-        createExpectationsForAuthzCache(false, null, null);
+        createExpectationsForAuthzCache(false, null);
     }
 
-    private void createExpectationsForAuthzCache(boolean cacheEnabled, String apiMethod, AuthzCachedStatus authzCachedStatus) throws ApplicationSettingsException, AiravataSecurityException {
+    private void createExpectationsForAuthzCache(boolean cacheEnabled, AuthzCacheEntry cacheEntry) throws ApplicationSettingsException, AiravataSecurityException {
 
         new Expectations() {{
 
@@ -278,8 +378,8 @@ public class KeyCloakSecurityManagerTest {
 
             if (cacheEnabled) {
 
-                mockAuthzCacheManager.getAuthzCachedStatus(new AuthzCacheIndex(TEST_USERNAME, TEST_GATEWAY, TEST_ACCESS_TOKEN, "/airavata/" + apiMethod));
-                result = authzCachedStatus;
+                mockAuthzCacheManager.getAuthzCacheEntry(new AuthzCacheIndex(TEST_GATEWAY, TEST_ACCESS_TOKEN));
+                result = cacheEntry;
             }
         }};
 

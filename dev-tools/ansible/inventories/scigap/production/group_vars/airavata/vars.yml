@@ -33,6 +33,8 @@ monitor_email_address: "scigap03jobs@scigap.org"
 monitor_email_password: "{{ vault_monitor_email_password }}"
 usage_reporting_key: "{{ vault_usage_reporting_key }}"
 
+super_admin_gateway: "scigap" # the gateway of the super admin portal
+
 # Where the compute clusters report that a job started or ended
 job_status_publish_endpoint: "http://{{ airavata_server_address }}:8082/topics/helix-airavata-mq"
 parser_storage_resource_id: "pgadev.scigap.org_7ddf28fd-d503-4ff8-bbc5-3279a7c3b99e"

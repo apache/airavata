@@ -17,17 +17,27 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.airavata.service.security.authzcache;
+package org.apache.airavata.service.security;
+
+import org.apache.airavata.model.workspace.Gateway;
+
+import java.util.List;
 
 /**
- * This enum defines the status of the authorization cache returned by the authorization cache manager
- * when an authorization status is checked against an authorization request.
+ * Hides the credentials of a gateway from everyone but the admins of the super gateway, who set gateways up.
  */
-public enum AuthzCachedStatus {
-    /*Authorization decision is cached for the given authrization request and the decision authorizes the request.*/
-    AUTHORIZED,
-    /*Authorization decision is cached for the given authorization request and the decision denies authorization.*/
-    NOT_AUTHORIZED,
-    /*Authorization decision is not either cached or the cached entry is invalid such that re-authorization is needed.*/
-    NOT_CACHED
+public class GatewaySecrets {
+
+    public static Gateway hideFromCaller(Gateway gateway) {
+        if (!IdentityContext.mayManageAllGateways()) {
+            gateway.unsetOauthClientSecret();
+            gateway.unsetIdentityServerPasswordToken();
+        }
+        return gateway;
+    }
+
+    public static List<Gateway> hideFromCaller(List<Gateway> gateways) {
+        gateways.forEach(GatewaySecrets::hideFromCaller);
+        return gateways;
+    }
 }

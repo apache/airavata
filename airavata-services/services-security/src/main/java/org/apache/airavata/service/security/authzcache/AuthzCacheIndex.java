@@ -19,71 +19,32 @@
  */
 package org.apache.airavata.service.security.authzcache;
 
+import java.util.Objects;
+
 /**
  * Cache index of the default authorization cache.
  */
 public class AuthzCacheIndex {
 
-    private String subject;
-    private String oauthAccessToken;
-    private String action;
-    private String gatewayId;
+    private final String gatewayId;
+    private final String oauthAccessToken;
 
-    public AuthzCacheIndex(String userName, String gatewayId, String accessToken, String actionString) {
-        this.subject = userName;
+    public AuthzCacheIndex(String gatewayId, String accessToken) {
+        this.gatewayId = gatewayId;
         this.oauthAccessToken = accessToken;
-        this.action = actionString;
-        this.gatewayId = gatewayId;
     }
 
-    public String getSubject() {
-        return subject;
-    }
-
-    public void setSubject(String subject) {
-        this.subject = subject;
-    }
-
-    public String getAction() {
-        return action;
-    }
-
-    public void setAction(String action) {
-        this.action = action;
-    }
-
-    public String getOauthAccessToken() {
-        return oauthAccessToken;
-    }
-
-    public void setOauthAccessToken(String oauthAccessToken) {
-        this.oauthAccessToken = oauthAccessToken;
-    }
-
-    public String getGatewayId() {
-        return gatewayId;
-    }
-
-    public void setGatewayId(String gatewayId) {
-        this.gatewayId = gatewayId;
-    }
-
-    /*Equals and hash code methods are overridden since this is being used as an index of a map and that containsKey method
-        * should return true if the values of two index objects are equal.*/
     @Override
     public boolean equals(Object other) {
         if (other == null || other.getClass() != getClass()) {
             return false;
         }
-        return ((this.getSubject().equals(((AuthzCacheIndex) other).getSubject()))
-                && (this.getGatewayId().equals(((AuthzCacheIndex) other).getGatewayId()))
-                && (this.getOauthAccessToken().equals(((AuthzCacheIndex) other).getOauthAccessToken()))
-                && (this.getAction().equals(((AuthzCacheIndex) other).getAction())));
+        AuthzCacheIndex index = (AuthzCacheIndex) other;
+        return gatewayId.equals(index.gatewayId) && oauthAccessToken.equals(index.oauthAccessToken);
     }
 
     @Override
     public int hashCode() {
-        return this.getSubject().hashCode() + this.getOauthAccessToken().hashCode() + this.getGatewayId().hashCode()
-                + this.getAction().hashCode();
+        return Objects.hash(gatewayId, oauthAccessToken);
     }
 }

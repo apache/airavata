@@ -19,6 +19,8 @@
  */
 package org.apache.airavata.service.profile.server;
 
+import com.google.inject.Guice;
+import com.google.inject.Injector;
 import org.apache.airavata.common.utils.DBInitConfig;
 import org.apache.airavata.common.utils.DBInitializer;
 import org.apache.airavata.common.utils.IServer;
@@ -36,6 +38,7 @@ import org.apache.airavata.service.profile.tenant.cpi.TenantProfileService;
 import org.apache.airavata.service.profile.user.core.utils.UserProfileCatalogDBInitConfig;
 import org.apache.airavata.service.profile.user.cpi.UserProfileService;
 import org.apache.airavata.service.profile.user.cpi.profile_user_cpiConstants;
+import org.apache.airavata.service.security.interceptor.SecurityModule;
 import org.apache.thrift.TMultiplexedProcessor;
 import org.apache.thrift.server.TServer;
 import org.apache.thrift.server.TThreadPoolServer;
@@ -100,11 +103,12 @@ public class ProfileServiceServer implements IServer {
             final int serverPort = Integer.parseInt(ServerSettings.getProfileServiceServerPort());
             final String serverHost = ServerSettings.getProfileServiceServerHost();
 
-            // create multiple processors for each profile-service
-            UserProfileService.Processor userProfileProcessor = new UserProfileService.Processor(new UserProfileServiceHandler());
-            TenantProfileService.Processor teneantProfileProcessor = new TenantProfileService.Processor(new TenantProfileServiceHandler());
-            IamAdminServices.Processor iamAdminServicesProcessor = new IamAdminServices.Processor(new IamAdminServicesHandler());
-            GroupManagerService.Processor groupmanagerProcessor = new GroupManagerService.Processor(new GroupManagerServiceHandler());
+            // create multiple processors for each profile-service; Guice adds the security checks to the handlers
+            Injector injector = Guice.createInjector(new SecurityModule());
+            UserProfileService.Processor userProfileProcessor = new UserProfileService.Processor(injector.getInstance(UserProfileServiceHandler.class));
+            TenantProfileService.Processor teneantProfileProcessor = new TenantProfileService.Processor(injector.getInstance(TenantProfileServiceHandler.class));
+            IamAdminServices.Processor iamAdminServicesProcessor = new IamAdminServices.Processor(injector.getInstance(IamAdminServicesHandler.class));
+            GroupManagerService.Processor groupmanagerProcessor = new GroupManagerService.Processor(injector.getInstance(GroupManagerServiceHandler.class));
 
             // create a multiplexed processor
             TMultiplexedProcessor profileServiceProcessor = new TMultiplexedProcessor();

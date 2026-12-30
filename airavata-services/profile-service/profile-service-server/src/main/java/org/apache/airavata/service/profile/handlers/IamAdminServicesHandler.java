@@ -47,6 +47,8 @@ import org.apache.airavata.service.profile.iam.admin.services.cpi.IamAdminServic
 import org.apache.airavata.service.profile.iam.admin.services.cpi.iam_admin_services_cpiConstants;
 import org.apache.airavata.service.profile.iam.admin.services.cpi.exception.IamAdminServicesException;
 import org.apache.airavata.service.profile.user.core.repositories.UserProfileRepository;
+import org.apache.airavata.service.security.VerifiedCaller;
+import org.apache.airavata.service.security.interceptor.AllowedCaller;
 import org.apache.airavata.service.security.interceptor.SecurityCheck;
 import org.apache.thrift.TException;
 import org.slf4j.Logger;
@@ -64,7 +66,7 @@ public class IamAdminServicesHandler implements IamAdminServices.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public Gateway setUpGateway(AuthzToken authzToken, Gateway gateway) throws IamAdminServicesException, AuthorizationException {
         TenantManagementKeycloakImpl keycloakclient = new TenantManagementKeycloakImpl();
         PasswordCredential isSuperAdminCredentials = getSuperAdminPasswordCredential();
@@ -89,7 +91,7 @@ public class IamAdminServicesHandler implements IamAdminServices.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.GATEWAY_SERVICE_ACCOUNT)
     public boolean isUsernameAvailable(AuthzToken authzToken, String username) throws IamAdminServicesException, AuthorizationException, TException {
         TenantManagementKeycloakImpl keycloakClient = new TenantManagementKeycloakImpl();
         String gatewayId = authzToken.getClaimsMap().get(Constants.GATEWAY_ID);
@@ -98,8 +100,11 @@ public class IamAdminServicesHandler implements IamAdminServices.Iface {
 
     //ToDo: Will only be secure when using SSL between PGA and Airavata
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = {AllowedCaller.GATEWAY_SERVICE_ACCOUNT, AllowedCaller.GATEWAY_ADMIN})
     public boolean registerUser(AuthzToken authzToken, String username, String emailAddress, String firstName, String lastName, String newPassword) throws IamAdminServicesException, AuthorizationException {
+        if (username == null || VerifiedCaller.isServiceAccountName(username.trim())) {
+            throw new IamAdminServicesException("The username " + username + " is not available for users.");
+        }
         TenantManagementKeycloakImpl keycloakclient = new TenantManagementKeycloakImpl();
         String gatewayId = authzToken.getClaimsMap().get(Constants.GATEWAY_ID);
         try {
@@ -115,7 +120,7 @@ public class IamAdminServicesHandler implements IamAdminServices.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = {AllowedCaller.GATEWAY_SERVICE_ACCOUNT, AllowedCaller.GATEWAY_ADMIN})
     public boolean enableUser(AuthzToken authzToken, String username) throws IamAdminServicesException, AuthorizationException {
         TenantManagementKeycloakImpl keycloakclient = new TenantManagementKeycloakImpl();
         String gatewayId = authzToken.getClaimsMap().get(Constants.GATEWAY_ID);
@@ -145,7 +150,7 @@ public class IamAdminServicesHandler implements IamAdminServices.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = {AllowedCaller.GATEWAY_SERVICE_ACCOUNT, AllowedCaller.GATEWAY_ADMIN})
     public boolean isUserEnabled(AuthzToken authzToken, String username) throws IamAdminServicesException, AuthorizationException, TException {
         TenantManagementKeycloakImpl keycloakclient = new TenantManagementKeycloakImpl();
         String gatewayId = authzToken.getClaimsMap().get(Constants.GATEWAY_ID);
@@ -159,7 +164,7 @@ public class IamAdminServicesHandler implements IamAdminServices.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.GATEWAY_SERVICE_ACCOUNT)
     public boolean isUserExist(AuthzToken authzToken, String username) throws IamAdminServicesException, AuthorizationException, TException {
         TenantManagementKeycloakImpl keycloakclient = new TenantManagementKeycloakImpl();
         String gatewayId = authzToken.getClaimsMap().get(Constants.GATEWAY_ID);
@@ -173,7 +178,7 @@ public class IamAdminServicesHandler implements IamAdminServices.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.GATEWAY_SERVICE_ACCOUNT)
     public UserProfile getUser(AuthzToken authzToken, String username) throws IamAdminServicesException, AuthorizationException, TException {
         TenantManagementKeycloakImpl keycloakclient = new TenantManagementKeycloakImpl();
         String gatewayId = authzToken.getClaimsMap().get(Constants.GATEWAY_ID);
@@ -188,7 +193,7 @@ public class IamAdminServicesHandler implements IamAdminServices.Iface {
 
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.GATEWAY_SERVICE_ACCOUNT)
     public List<UserProfile> getUsers(AuthzToken authzToken, int offset, int limit, String search)
             throws IamAdminServicesException, AuthorizationException, TException {
         TenantManagementKeycloakImpl keycloakclient = new TenantManagementKeycloakImpl();
@@ -203,7 +208,7 @@ public class IamAdminServicesHandler implements IamAdminServices.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = {AllowedCaller.GATEWAY_SERVICE_ACCOUNT, AllowedCaller.GATEWAY_ADMIN})
     public boolean resetUserPassword(AuthzToken authzToken, String username, String newPassword) throws IamAdminServicesException, AuthorizationException, TException {
         TenantManagementKeycloakImpl keycloakclient = new TenantManagementKeycloakImpl();
         String gatewayId = authzToken.getClaimsMap().get(Constants.GATEWAY_ID);
@@ -220,7 +225,7 @@ public class IamAdminServicesHandler implements IamAdminServices.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.GATEWAY_ADMIN)
     public List<UserProfile> findUsers(AuthzToken authzToken, String email, String userId) throws IamAdminServicesException, AuthorizationException, TException {
         TenantManagementKeycloakImpl keycloakclient = new TenantManagementKeycloakImpl();
         String gatewayId = authzToken.getClaimsMap().get(Constants.GATEWAY_ID);
@@ -234,7 +239,7 @@ public class IamAdminServicesHandler implements IamAdminServices.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.GATEWAY_SERVICE_ACCOUNT)
     public void updateUserProfile(AuthzToken authzToken, UserProfile userDetails) throws IamAdminServicesException, AuthorizationException, TException {
 
         TenantManagementKeycloakImpl keycloakclient = new TenantManagementKeycloakImpl();
@@ -245,7 +250,7 @@ public class IamAdminServicesHandler implements IamAdminServices.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.GATEWAY_SERVICE_ACCOUNT)
     public boolean deleteUser(AuthzToken authzToken, String username) throws IamAdminServicesException, AuthorizationException, TException {
 
         TenantManagementKeycloakImpl keycloakclient = new TenantManagementKeycloakImpl();
@@ -255,7 +260,7 @@ public class IamAdminServicesHandler implements IamAdminServices.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = {AllowedCaller.GATEWAY_SERVICE_ACCOUNT, AllowedCaller.GATEWAY_ADMIN})
     @Deprecated
     public boolean addRoleToUser(AuthzToken authzToken, String username, String roleName) throws IamAdminServicesException, AuthorizationException, TException {
         TenantManagementKeycloakImpl keycloakclient = new TenantManagementKeycloakImpl();
@@ -271,7 +276,7 @@ public class IamAdminServicesHandler implements IamAdminServices.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.GATEWAY_ADMIN)
     @Deprecated
     public boolean removeRoleFromUser(AuthzToken authzToken, String username, String roleName) throws IamAdminServicesException, AuthorizationException, TException {
         TenantManagementKeycloakImpl keycloakclient = new TenantManagementKeycloakImpl();
@@ -287,7 +292,7 @@ public class IamAdminServicesHandler implements IamAdminServices.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = {AllowedCaller.GATEWAY_ADMIN, AllowedCaller.READ_ONLY_GATEWAY_ADMIN})
     @Deprecated
     public List<UserProfile> getUsersWithRole(AuthzToken authzToken, String roleName) throws IamAdminServicesException, AuthorizationException, TException {
 

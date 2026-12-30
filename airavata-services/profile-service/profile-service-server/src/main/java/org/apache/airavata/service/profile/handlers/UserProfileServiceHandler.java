@@ -43,7 +43,9 @@ import org.apache.airavata.service.security.AiravataSecurityManager;
 import org.apache.airavata.service.security.SecurityManagerFactory;
 import org.apache.airavata.service.security.UserInfo;
 import org.apache.airavata.service.profile.user.cpi.profile_user_cpiConstants;
+import org.apache.airavata.service.security.interceptor.AllowedCaller;
 import org.apache.airavata.service.security.interceptor.SecurityCheck;
+import org.apache.airavata.service.security.interceptor.UserArguments;
 import org.apache.thrift.TException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -68,7 +70,7 @@ public class UserProfileServiceHandler implements UserProfileService.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.USER)
     public String initializeUserProfile(AuthzToken authzToken) throws UserProfileServiceException, AuthorizationException, TException {
         String gatewayId = authzToken.getClaimsMap().get(Constants.GATEWAY_ID);
         try {
@@ -109,13 +111,13 @@ public class UserProfileServiceHandler implements UserProfileService.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.USER)
     public String addUserProfile(AuthzToken authzToken, UserProfile userProfile) throws UserProfileServiceException, AuthorizationException, TException {
         try{
             // Lowercase user id and internal id
             userProfile.setUserId(userProfile.getUserId().toLowerCase());
             userProfile.setAiravataInternalUserId(userProfile.getUserId() + "@" + userProfile.getGatewayId());
-            userProfile = userProfileRepository.updateUserProfile(userProfile, getIAMUserProfileUpdater(authzToken, userProfile));
+            userProfile = userProfileRepository.updateUserProfile(userProfile, getIAMUserProfileUpdater(userProfile));
             if (null != userProfile) {
                 logger.info("Added UserProfile with userId: " + userProfile.getUserId());
                 // replicate userProfile at end-places
@@ -134,13 +136,15 @@ public class UserProfileServiceHandler implements UserProfileService.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.USER)
     public boolean updateUserProfile(AuthzToken authzToken, UserProfile userProfile) throws UserProfileServiceException, AuthorizationException, TException {
         try {
+            // Update the stored record of this user
+            userProfile.setAiravataInternalUserId(userProfile.getUserId() + "@" + userProfile.getGatewayId());
             // After updating the user profile in the database but before committing the transaction, the
             // following will update the user profile in the IAM service also. If the update in the IAM service
             // fails then the transaction will be rolled back.
-            Runnable iamUserProfileUpdater = getIAMUserProfileUpdater(authzToken, userProfile);
+            Runnable iamUserProfileUpdater = getIAMUserProfileUpdater(userProfile);
             if(userProfileRepository.updateUserProfile(userProfile, iamUserProfileUpdater) != null) {
                 logger.info("Updated UserProfile with userId: " + userProfile.getUserId());
                 // replicate userProfile at end-places
@@ -156,8 +160,8 @@ public class UserProfileServiceHandler implements UserProfileService.Iface {
         }
     }
 
-    private Runnable getIAMUserProfileUpdater(AuthzToken authzToken, UserProfile userProfile) throws UserProfileServiceException {
-        String gatewayId = authzToken.getClaimsMap().get(Constants.GATEWAY_ID);
+    private Runnable getIAMUserProfileUpdater(UserProfile userProfile) {
+        String gatewayId = userProfile.getGatewayId();
         return () -> {
             try {
                 AiravataSecurityManager securityManager = SecurityManagerFactory.getSecurityManager();
@@ -171,7 +175,7 @@ public class UserProfileServiceHandler implements UserProfileService.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = {AllowedCaller.USER, AllowedCaller.GATEWAY_SERVICE_ACCOUNT}, userArguments = UserArguments.ANY_USER)
     public UserProfile getUserProfileById(AuthzToken authzToken, String userId, String gatewayId) throws UserProfileServiceException, AuthorizationException, TException {
         try{
             UserProfile userProfile = userProfileRepository.getUserProfileByIdAndGateWay(userId, gatewayId);
@@ -188,14 +192,17 @@ public class UserProfileServiceHandler implements UserProfileService.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.GATEWAY_ADMIN)
     public boolean deleteUserProfile(AuthzToken authzToken, String userId, String gatewayId) throws UserProfileServiceException, AuthorizationException, TException {
         try{
             // find user-profile
             UserProfile userProfile = userProfileRepository.getUserProfileByIdAndGateWay(userId, gatewayId);
+            if (userProfile == null) {
+                throw new Exception("User with userId: " + userId + ", in Gateway: " + gatewayId + ", does not exist.");
+            }
 
             // delete user
-            boolean deleteSuccess = userProfileRepository.delete(userId);
+            boolean deleteSuccess = userProfileRepository.delete(userProfile.getAiravataInternalUserId());
             logger.info("Delete UserProfile with userId: " + userId + ", " + (deleteSuccess? "Success!" : "Failed!"));
 
             if (deleteSuccess) {
@@ -212,7 +219,7 @@ public class UserProfileServiceHandler implements UserProfileService.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.USER)
     public List<UserProfile> getAllUserProfilesInGateway(AuthzToken authzToken, String gatewayId, int offset, int limit) throws UserProfileServiceException, AuthorizationException, TException {
         try{
             List<UserProfile> usersInGateway = userProfileRepository.getAllUserProfilesInGateway(gatewayId, offset, limit);
@@ -229,6 +236,7 @@ public class UserProfileServiceHandler implements UserProfileService.Iface {
     }
 
     @Override
+    @SecurityCheck(allow = AllowedCaller.USER, userArguments = UserArguments.ANY_USER)
     public boolean doesUserExist(AuthzToken authzToken, String userId, String gatewayId) throws UserProfileServiceException, AuthorizationException, TException {
         try{
             UserProfile userProfile = userProfileRepository.getUserProfileByIdAndGateWay(userId, gatewayId);

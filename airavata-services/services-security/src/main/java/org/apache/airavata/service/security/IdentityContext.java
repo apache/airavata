@@ -19,24 +19,26 @@
  */
 package org.apache.airavata.service.security;
 
-import org.apache.airavata.model.security.AuthzToken;
-
 /**
- * This provides a thread local container for AuthzToken through out the execution of a particular thread.
+ * The verified caller of the API method running on the current thread; null when the API is not secured.
  */
 public class IdentityContext {
-    private static ThreadLocal authzTokenContainer = new ThreadLocal();
+    private static final ThreadLocal<VerifiedCaller> currentCaller = new ThreadLocal<>();
 
-    public static void set(AuthzToken authzToken){
-        authzTokenContainer.set(authzToken);
+    public static void set(VerifiedCaller caller) {
+        currentCaller.set(caller);
     }
 
-    public static void unset(){
-        authzTokenContainer.remove();
+    public static void unset() {
+        currentCaller.remove();
     }
 
-    public static AuthzToken get(){
-        return (AuthzToken) authzTokenContainer.get();
+    public static VerifiedCaller get() {
+        return currentCaller.get();
     }
 
+    public static boolean mayManageAllGateways() {
+        VerifiedCaller caller = get();
+        return caller == null || caller.isSuperGatewayAdmin();
+    }
 }

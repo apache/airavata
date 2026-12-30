@@ -60,6 +60,7 @@ parser_broker_url: "{{ messaging_server_address }}:9092"
 default_registry_user: "admin"
 default_registry_password: "admin"
 default_gateway: "default"
+super_admin_gateway: "{{ default_gateway }}" # its admins manage all gateways
 cred_keystore_alias: "airavata"
 api_secured: "true"
 enable_sharing: "true"

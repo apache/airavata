@@ -11,7 +11,9 @@ import org.apache.airavata.service.profile.groupmanager.cpi.GroupManagerService;
 import org.apache.airavata.service.profile.groupmanager.cpi.group_manager_cpiConstants;
 import org.apache.airavata.service.profile.groupmanager.cpi.exception.GroupManagerServiceException;
 import org.apache.airavata.service.profile.user.core.repositories.UserProfileRepository;
+import org.apache.airavata.service.security.interceptor.AllowedCaller;
 import org.apache.airavata.service.security.interceptor.SecurityCheck;
+import org.apache.airavata.service.security.interceptor.UserArguments;
 import org.apache.airavata.sharing.registry.client.SharingRegistryServiceClientFactory;
 import org.apache.airavata.sharing.registry.models.GroupCardinality;
 import org.apache.airavata.sharing.registry.models.GroupType;
@@ -44,7 +46,7 @@ public class GroupManagerServiceHandler implements GroupManagerService.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.USER)
     public String createGroup(AuthzToken authzToken, GroupModel groupModel) throws GroupManagerServiceException, AuthorizationException, TException {
         try {
             //TODO Validations for authorization
@@ -75,7 +77,7 @@ public class GroupManagerServiceHandler implements GroupManagerService.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.USER)
     public boolean updateGroup(AuthzToken authzToken, GroupModel groupModel) throws GroupManagerServiceException, AuthorizationException, TException {
         try {
             SharingRegistryService.Client sharingClient = getSharingRegistryServiceClient();
@@ -107,7 +109,7 @@ public class GroupManagerServiceHandler implements GroupManagerService.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.USER, userArguments = UserArguments.ANY_USER)
     public boolean deleteGroup(AuthzToken authzToken, String groupId, String ownerId) throws GroupManagerServiceException, AuthorizationException, TException {
         try {
             SharingRegistryService.Client sharingClient = getSharingRegistryServiceClient();
@@ -130,7 +132,7 @@ public class GroupManagerServiceHandler implements GroupManagerService.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.USER)
     public GroupModel getGroup(AuthzToken authzToken, String groupId) throws GroupManagerServiceException, AuthorizationException, TException {
         try {
             SharingRegistryService.Client sharingClient = getSharingRegistryServiceClient();
@@ -151,7 +153,7 @@ public class GroupManagerServiceHandler implements GroupManagerService.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.USER)
     public List<GroupModel> getGroups(AuthzToken authzToken) throws GroupManagerServiceException, AuthorizationException, TException {
         final String domainId = getDomainId(authzToken);
         SharingRegistryService.Client sharingClient = null;
@@ -173,7 +175,7 @@ public class GroupManagerServiceHandler implements GroupManagerService.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.USER, userArguments = UserArguments.OWN_INTERNAL_USER_ID)
     public List<GroupModel> getAllGroupsUserBelongs(AuthzToken authzToken, String userName) throws GroupManagerServiceException, AuthorizationException, TException {
         try {
             SharingRegistryService.Client sharingClient = getSharingRegistryServiceClient();
@@ -193,6 +195,7 @@ public class GroupManagerServiceHandler implements GroupManagerService.Iface {
     }
 
     @Override
+    @SecurityCheck(allow = AllowedCaller.USER)
     public boolean addUsersToGroup(AuthzToken authzToken, List<String> userIds, String groupId) throws GroupManagerServiceException, AuthorizationException, TException {
         try {
             SharingRegistryService.Client sharingClient = getSharingRegistryServiceClient();
@@ -214,6 +217,7 @@ public class GroupManagerServiceHandler implements GroupManagerService.Iface {
     }
 
     @Override
+    @SecurityCheck(allow = AllowedCaller.USER)
     public boolean removeUsersFromGroup(AuthzToken authzToken, List<String> userIds, String groupId) throws GroupManagerServiceException, AuthorizationException, TException {
         try {
             SharingRegistryService.Client sharingClient = getSharingRegistryServiceClient();
@@ -234,7 +238,7 @@ public class GroupManagerServiceHandler implements GroupManagerService.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.USER)
     public boolean transferGroupOwnership(AuthzToken authzToken, String groupId, String newOwnerId) throws GroupManagerServiceException, AuthorizationException, TException {
        try{
            SharingRegistryService.Client sharingClient = getSharingRegistryServiceClient();
@@ -256,7 +260,7 @@ public class GroupManagerServiceHandler implements GroupManagerService.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.USER)
     public boolean addGroupAdmins(AuthzToken authzToken, String groupId, List<String> adminIds) throws GroupManagerServiceException, AuthorizationException, TException {
         try {
             SharingRegistryService.Client sharingClient = getSharingRegistryServiceClient();
@@ -277,7 +281,7 @@ public class GroupManagerServiceHandler implements GroupManagerService.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.USER)
     public boolean removeGroupAdmins(AuthzToken authzToken, String groupId, List<String> adminIds) throws GroupManagerServiceException, AuthorizationException, TException {
         try {
             SharingRegistryService.Client sharingClient = getSharingRegistryServiceClient();
@@ -298,7 +302,7 @@ public class GroupManagerServiceHandler implements GroupManagerService.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.USER, userArguments = UserArguments.OWN_INTERNAL_USER_ID)
     public boolean hasAdminAccess(AuthzToken authzToken, String groupId, String adminId) throws GroupManagerServiceException, AuthorizationException, TException {
         try {
             SharingRegistryService.Client sharingClient = getSharingRegistryServiceClient();
@@ -314,7 +318,7 @@ public class GroupManagerServiceHandler implements GroupManagerService.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.USER, userArguments = UserArguments.OWN_INTERNAL_USER_ID)
     public boolean hasOwnerAccess(AuthzToken authzToken, String groupId, String ownerId) throws GroupManagerServiceException, AuthorizationException, TException {
         try {
             SharingRegistryService.Client sharingClient = getSharingRegistryServiceClient();
@@ -398,6 +402,9 @@ public class GroupManagerServiceHandler implements GroupManagerService.Iface {
                 user.setDomainId(domainId);
                 user.setUserId(userId);
                 UserProfile userProfile = userProfileRepository.get(userId);
+                if (userProfile == null || !domainId.equals(userProfile.getGatewayId())) {
+                    throw new SharingRegistryException("User " + userId + " does not exist in gateway " + domainId);
+                }
                 user.setUserName(userProfile.getUserId());
                 user.setCreatedTime(userProfile.getCreationTime());
                 user.setEmail(userProfile.getEmailsSize() > 0 ? userProfile.getEmails().get(0) : null);

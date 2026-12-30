@@ -39,6 +39,9 @@ import org.apache.airavata.service.profile.tenant.core.repositories.TenantProfil
 import org.apache.airavata.service.profile.tenant.cpi.TenantProfileService;
 import org.apache.airavata.service.profile.tenant.cpi.exception.TenantProfileServiceException;
 import org.apache.airavata.service.profile.tenant.cpi.profile_tenant_cpiConstants;
+import org.apache.airavata.service.security.GatewaySecrets;
+import org.apache.airavata.service.security.IdentityContext;
+import org.apache.airavata.service.security.interceptor.AllowedCaller;
 import org.apache.airavata.service.security.interceptor.SecurityCheck;
 import org.apache.thrift.TException;
 import org.slf4j.Logger;
@@ -68,8 +71,14 @@ public class TenantProfileServiceHandler implements TenantProfileService.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_USER, anyGateway = true)
     public String addGateway(AuthzToken authzToken, Gateway gateway) throws TenantProfileServiceException, AuthorizationException, TException {
+        if (!IdentityContext.mayManageAllGateways()
+                && (gateway.getGatewayApprovalStatus() != GatewayApprovalStatus.REQUESTED
+                    || !isRequestedByCaller(gateway)
+                    || gateway.isSetIdentityServerPasswordToken())) {
+            throw new AuthorizationException("Only administrators may add a gateway; others may request one for themselves.");
+        }
         try {
             // Assign UUID to gateway
             gateway.setAiravataInternalGatewayId(UUID.randomUUID().toString());
@@ -104,8 +113,11 @@ public class TenantProfileServiceHandler implements TenantProfileService.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_USER, anyGateway = true)
     public boolean updateGateway(AuthzToken authzToken, Gateway updatedGateway) throws TenantProfileServiceException, AuthorizationException, TException {
+        if (!IdentityContext.mayManageAllGateways()) {
+            updatedGateway = applyRequesterChanges(updatedGateway);
+        }
         try {
 
             // if admin password token changes then copy the admin password and store under this gateway id and then update the admin password token
@@ -133,14 +145,19 @@ public class TenantProfileServiceHandler implements TenantProfileService.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_USER)
     public Gateway getGateway(AuthzToken authzToken, String airavataInternalGatewayId) throws TenantProfileServiceException, AuthorizationException, TException {
         try {
             Gateway gateway = tenantProfileRepository.getGateway(airavataInternalGatewayId);
             if (gateway == null) {
                 throw new Exception("Could not find Gateway with internal ID: " + airavataInternalGatewayId);
             }
-            return gateway;
+            if (!IdentityContext.mayManageAllGateways() && !isRequestedByCaller(gateway)) {
+                throw new AuthorizationException("Only administrators and its requester may see a gateway request.");
+            }
+            return GatewaySecrets.hideFromCaller(gateway);
+        } catch (AuthorizationException ex) {
+            throw ex;
         } catch (Exception ex) {
             logger.error("Error getting gateway-profile, reason: " + ex.getMessage(), ex);
             TenantProfileServiceException exception = new TenantProfileServiceException();
@@ -150,7 +167,7 @@ public class TenantProfileServiceHandler implements TenantProfileService.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public boolean deleteGateway(AuthzToken authzToken, String airavataInternalGatewayId, String gatewayId) throws TenantProfileServiceException, AuthorizationException, TException {
         try {
             logger.debug("Deleting Airavata gateway-profile with ID: " + gatewayId + "Internal ID: " + airavataInternalGatewayId);
@@ -172,7 +189,7 @@ public class TenantProfileServiceHandler implements TenantProfileService.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public List<Gateway> getAllGateways(AuthzToken authzToken) throws TenantProfileServiceException, AuthorizationException, TException {
         try {
             return tenantProfileRepository.getAllGateways();
@@ -185,7 +202,7 @@ public class TenantProfileServiceHandler implements TenantProfileService.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public boolean isGatewayExist(AuthzToken authzToken, String gatewayId) throws TenantProfileServiceException, AuthorizationException, TException {
         try {
             Gateway gateway = tenantProfileRepository.getGateway(gatewayId);
@@ -199,16 +216,49 @@ public class TenantProfileServiceHandler implements TenantProfileService.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_USER)
     public List<Gateway> getAllGatewaysForUser(AuthzToken authzToken, String requesterUsername) throws TenantProfileServiceException, AuthorizationException, TException {
         try {
-            return tenantProfileRepository.getAllGatewaysForUser(requesterUsername);
+            return GatewaySecrets.hideFromCaller(tenantProfileRepository.getAllGatewaysForUser(requesterUsername));
         } catch (Exception ex) {
             logger.error("Error getting user's gateway-profiles, reason: " + ex.getMessage(), ex);
             TenantProfileServiceException exception = new TenantProfileServiceException();
             exception.setMessage("Error getting user's gateway-profiles, reason: " + ex.getMessage());
             throw exception;
         }
+    }
+
+    private boolean isRequestedByCaller(Gateway gateway) {
+        return IdentityContext.get().getUsername().equals(gateway.getRequesterUsername());
+    }
+
+    /**
+     * A requester may cancel the request, or change its description once it is approved, and nothing else.
+     */
+    private Gateway applyRequesterChanges(Gateway requested) throws AuthorizationException, TenantProfileServiceException {
+        Gateway gateway;
+        try {
+            gateway = tenantProfileRepository.getGateway(requested.getAiravataInternalGatewayId());
+        } catch (Exception ex) {
+            throw new TenantProfileServiceException("Error updating gateway-profile, reason: " + ex.getMessage());
+        }
+        if (gateway == null || !isRequestedByCaller(gateway)) {
+            throw new AuthorizationException("Only administrators and its requester may change a gateway request.");
+        }
+        GatewayApprovalStatus currentStatus = gateway.getGatewayApprovalStatus();
+        GatewayApprovalStatus requestedStatus = requested.getGatewayApprovalStatus();
+        if (requestedStatus == GatewayApprovalStatus.CANCELLED
+                && (currentStatus == GatewayApprovalStatus.REQUESTED || currentStatus == GatewayApprovalStatus.APPROVED)) {
+            gateway.setGatewayApprovalStatus(GatewayApprovalStatus.CANCELLED);
+        } else if (requestedStatus == GatewayApprovalStatus.APPROVED && currentStatus == GatewayApprovalStatus.APPROVED) {
+            gateway.setEmailAddress(requested.getEmailAddress());
+            gateway.setGatewayURL(requested.getGatewayURL());
+            gateway.setReviewProposalDescription(requested.getReviewProposalDescription());
+            gateway.setGatewayPublicAbstract(requested.getGatewayPublicAbstract());
+        } else {
+            throw new AuthorizationException("Only administrators may change the status of a gateway request.");
+        }
+        return gateway;
     }
 
     private boolean checkDuplicateGateway(Gateway gateway) throws TenantProfileServiceException {

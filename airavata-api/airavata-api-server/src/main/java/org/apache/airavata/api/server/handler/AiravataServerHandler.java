@@ -52,6 +52,7 @@ import org.apache.airavata.model.appcatalog.gatewayprofile.GatewayResourceProfil
 import org.apache.airavata.model.appcatalog.gatewayprofile.StoragePreference;
 import org.apache.airavata.model.appcatalog.groupresourceprofile.BatchQueueResourcePolicy;
 import org.apache.airavata.model.appcatalog.groupresourceprofile.ComputeResourcePolicy;
+import org.apache.airavata.model.appcatalog.groupresourceprofile.ComputeResourceReservation;
 import org.apache.airavata.model.appcatalog.groupresourceprofile.GroupComputeResourcePreference;
 import org.apache.airavata.model.appcatalog.groupresourceprofile.GroupResourceProfile;
 import org.apache.airavata.model.appcatalog.storageresource.StorageResourceDescription;
@@ -93,7 +94,12 @@ import org.apache.airavata.model.workspace.Notification;
 import org.apache.airavata.model.workspace.Project;
 import org.apache.airavata.registry.api.RegistryService;
 import org.apache.airavata.registry.api.exception.RegistryServiceException;
+import org.apache.airavata.service.security.GatewaySecrets;
+import org.apache.airavata.service.security.IdentityContext;
+import org.apache.airavata.service.security.VerifiedCaller;
 import org.apache.airavata.service.security.interceptor.SecurityCheck;
+import org.apache.airavata.service.security.interceptor.AllowedCaller;
+import org.apache.airavata.service.security.interceptor.UserArguments;
 import org.apache.airavata.sharing.registry.models.*;
 import org.apache.airavata.sharing.registry.service.cpi.SharingRegistryService;
 import org.apache.commons.pool2.impl.GenericObjectPoolConfig;
@@ -103,10 +109,14 @@ import org.slf4j.LoggerFactory;
 
 import java.util.*;
 import java.util.function.BiFunction;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 public class AiravataServerHandler implements Airavata.Iface {
     private static final Logger logger = LoggerFactory.getLogger(AiravataServerHandler.class);
+    /** How the registry answers a request for a parser or parsing template it does not have. */
+    private static final Pattern NO_SUCH_ENTRY = Pattern.compile("No (Parser Info|Parsing Template) entry exists for .*", Pattern.DOTALL);
     private Publisher statusPublisher;
     private Publisher experimentPublisher;
 
@@ -460,6 +470,12 @@ public class AiravataServerHandler implements Airavata.Iface {
 
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
+            if (!IdentityContext.mayManageAllGateways()) {
+                // The caller was never shown the secrets, so what it sends back would erase them
+                Gateway storedGateway = regClient.getGateway(gatewayId);
+                updatedGateway.setOauthClientSecret(storedGateway.getOauthClientSecret());
+                updatedGateway.setIdentityServerPasswordToken(storedGateway.getIdentityServerPasswordToken());
+            }
             boolean result = regClient.updateGateway(gatewayId, updatedGateway);
             registryClientPool.returnResource(regClient);
             return result;
@@ -482,7 +498,7 @@ public class AiravataServerHandler implements Airavata.Iface {
         try {
             Gateway result = regClient.getGateway(gatewayId);
             registryClientPool.returnResource(regClient);
-            return result;
+            return GatewaySecrets.hideFromCaller(result);
         } catch (Exception e) {
             logger.error("Error while getting the gateway", e);
             AiravataSystemException exception = new AiravataSystemException();
@@ -520,7 +536,10 @@ public class AiravataServerHandler implements Airavata.Iface {
         try {
             List<Gateway> result = regClient.getAllGateways();
             registryClientPool.returnResource(regClient);
-            return result;
+            if (!IdentityContext.mayManageAllGateways()) {
+                result.removeIf(gateway -> !gateway.getGatewayId().equals(IdentityContext.get().getGatewayId()));
+            }
+            return GatewaySecrets.hideFromCaller(result);
         } catch (Exception e) {
             logger.error("Error while getting all the gateways", e);
             AiravataSystemException exception = new AiravataSystemException();
@@ -580,6 +599,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     @SecurityCheck
     public boolean updateNotification(AuthzToken authzToken, Notification notification) throws InvalidRequestException,
             AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        getNotification(authzToken, notification.getGatewayId(), notification.getNotificationId()); // refuses those of other gateways
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             boolean result = regClient.updateNotification(notification);
@@ -599,6 +619,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     @SecurityCheck
     public boolean deleteNotification(AuthzToken authzToken, String gatewayId, String notificationId) throws InvalidRequestException,
             AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        getNotification(authzToken, gatewayId, notificationId); // refuses those of other gateways
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             boolean result = regClient.deleteNotification(gatewayId, notificationId);
@@ -614,27 +635,18 @@ public class AiravataServerHandler implements Airavata.Iface {
         }
     }
 
-    // No security check
     @Override
+    @SecurityCheck
     public Notification getNotification(AuthzToken authzToken, String gatewayId, String notificationId) throws InvalidRequestException,
             AiravataClientException, AiravataSystemException, AuthorizationException, TException {
-        RegistryService.Client regClient = registryClientPool.getResource();
-        try {
-            Notification result = regClient.getNotification(gatewayId, notificationId);
-            registryClientPool.returnResource(regClient);
-            return result;
-        } catch (Exception e) {
-            logger.error("Error while retrieving notification", e);
-            AiravataSystemException exception = new AiravataSystemException();
-            exception.setAiravataErrorType(AiravataErrorType.INTERNAL_ERROR);
-            exception.setMessage("Error while retreiving notification. More info : " + e.getMessage());
-            registryClientPool.returnBrokenResource(regClient);
-            throw exception;
-        }
+        Notification notification = callRegistry("Error while retreiving notification",
+                regClient -> regClient.getNotification(gatewayId, notificationId));
+        requireOwnGateway(notification.getGatewayId());
+        return notification;
     }
 
-    // No security check
     @Override
+    @SecurityCheck
     public List<Notification> getAllNotifications(AuthzToken authzToken, String gatewayId) throws InvalidRequestException,
             AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         RegistryService.Client regClient = registryClientPool.getResource();
@@ -894,7 +906,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     @SecurityCheck
     public String createProject(AuthzToken authzToken, String gatewayId, Project project) throws InvalidRequestException,
             AiravataClientException, AiravataSystemException, AuthorizationException, TException {
-        // TODO: verify that gatewayId and project.gatewayId match authzToken
+        project.setProjectID(airavata_commonsConstants.DEFAULT_ID); // the server assigns the id
         RegistryService.Client regClient = registryClientPool.getResource();
         SharingRegistryService.Client sharingClient = sharingClientPool.getResource();
         try {
@@ -935,7 +947,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(userArguments = UserArguments.ANY_USER)
     public void updateProject(AuthzToken authzToken, String projectId, Project updatedProject) throws InvalidRequestException,
             AiravataClientException, AiravataSystemException, ProjectNotFoundException, AuthorizationException, TException {
         RegistryService.Client regClient = registryClientPool.getResource();
@@ -1476,7 +1488,8 @@ public class AiravataServerHandler implements Airavata.Iface {
     @SecurityCheck
     public String createExperiment(AuthzToken authzToken, String gatewayId, ExperimentModel experiment) throws InvalidRequestException,
             AiravataClientException, AiravataSystemException, AuthorizationException, TException {
-        // TODO: verify that gatewayId and experiment.gatewayId match authzToken
+        requireProjectAccess(authzToken, experiment.getProjectId());
+        experiment.unsetProcesses(); // the server adds them at launch
         logger.info("Api server accepted experiment creation with name {}", experiment.getExperimentName());
         RegistryService.Client regClient = registryClientPool.getResource();
         SharingRegistryService.Client sharingClient = sharingClientPool.getResource();
@@ -1707,6 +1720,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     @SecurityCheck
     public ExperimentModel getDetailedExperimentTree(AuthzToken authzToken, String airavataExperimentId) throws InvalidRequestException,
             ExperimentNotFoundException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        requireExperimentAccess(authzToken, airavataExperimentId, ResourcePermissionType.READ);
         RegistryService.Client regClient = registryClientPool.getResource();
         SharingRegistryService.Client sharingClient = sharingClientPool.getResource();
         try {
@@ -1750,7 +1764,7 @@ public class AiravataServerHandler implements Airavata.Iface {
      *                                                                   rather an Airavata Administrator will be notified to take corrective action.
      */
     @Override
-    @SecurityCheck
+    @SecurityCheck(userArguments = UserArguments.ANY_USER)
     public void updateExperiment(AuthzToken authzToken, String airavataExperimentId, ExperimentModel experiment)
             throws InvalidRequestException, ExperimentNotFoundException, AiravataClientException, AiravataSystemException,
             AuthorizationException, TException {
@@ -1772,6 +1786,16 @@ public class AiravataServerHandler implements Airavata.Iface {
                     throw new AuthorizationException("User does not have permission to access this resource");
                 }
             }
+
+            if (!Objects.equals(experiment.getProjectId(), experimentModel.getProjectId())) {
+                requireProjectAccess(authzToken, experiment.getProjectId());
+            }
+            // The server manages these
+            experiment.setExperimentId(airavataExperimentId);
+            experiment.setUserName(experimentModel.getUserName());
+            experiment.setGatewayId(experimentModel.getGatewayId());
+            experiment.setProcesses(experimentModel.getProcesses());
+            keepDataDirUnlessOwner(experiment.getUserConfigurationData(), experimentModel);
 
             try {
                 // Update name, description and parent on Entity
@@ -1803,8 +1827,10 @@ public class AiravataServerHandler implements Airavata.Iface {
     @SecurityCheck
     public void updateExperimentConfiguration(AuthzToken authzToken, String airavataExperimentId, UserConfigurationDataModel userConfiguration)
             throws AuthorizationException, TException {
+        requireExperimentAccess(authzToken, airavataExperimentId, ResourcePermissionType.WRITE);
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
+            keepDataDirUnlessOwner(userConfiguration, regClient.getExperiment(airavataExperimentId));
             regClient.updateExperimentConfiguration(airavataExperimentId, userConfiguration);
             registryClientPool.returnResource(regClient);
         } catch (Exception e) {
@@ -1824,6 +1850,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     @SecurityCheck
     public void updateResourceScheduleing(AuthzToken authzToken, String airavataExperimentId,
                                           ComputationalResourceSchedulingModel resourceScheduling) throws AuthorizationException, TException {
+        requireExperimentAccess(authzToken, airavataExperimentId, ResourcePermissionType.WRITE);
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             regClient.updateResourceScheduleing(airavataExperimentId, resourceScheduling);
@@ -1913,6 +1940,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     @Override
     @SecurityCheck
     public ExperimentStatus getExperimentStatus(AuthzToken authzToken, String airavataExperimentId) throws TException {
+        requireExperimentAccess(authzToken, airavataExperimentId, ResourcePermissionType.READ);
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             ExperimentStatus result = regClient.getExperimentStatus(airavataExperimentId);
@@ -1931,6 +1959,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     @SecurityCheck
     public List<OutputDataObjectType> getExperimentOutputs(AuthzToken authzToken, String airavataExperimentId)
             throws AuthorizationException, TException {
+        requireExperimentAccess(authzToken, airavataExperimentId, ResourcePermissionType.READ);
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             List<OutputDataObjectType> result = regClient.getExperimentOutputs(airavataExperimentId);
@@ -2089,6 +2118,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     @SecurityCheck
     public Map<String, JobStatus> getJobStatuses(AuthzToken authzToken, String airavataExperimentId)
             throws AuthorizationException, TException {
+        requireExperimentAccess(authzToken, airavataExperimentId, ResourcePermissionType.READ);
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             Map<String, JobStatus> result = regClient.getJobStatuses(airavataExperimentId);
@@ -2108,6 +2138,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     @SecurityCheck
     public List<JobModel> getJobDetails(AuthzToken authzToken, String airavataExperimentId) throws InvalidRequestException,
             ExperimentNotFoundException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        requireExperimentAccess(authzToken, airavataExperimentId, ResourcePermissionType.READ);
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             List<JobModel> result = regClient.getJobDetails(airavataExperimentId);
@@ -2155,7 +2186,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     @SecurityCheck
     public void launchExperiment(AuthzToken authzToken, final String airavataExperimentId, String gatewayId)
             throws AuthorizationException, AiravataSystemException, TException {
-        // TODO: verify that gatewayId matches gatewayId in authzToken
+        requireExperimentAccess(authzToken, airavataExperimentId, ResourcePermissionType.WRITE);
         logger.info("Launching experiment {}", airavataExperimentId);
         RegistryService.Client regClient = registryClientPool.getResource();
         SharingRegistryService.Client sharingClient = sharingClientPool.getResource();
@@ -2166,6 +2197,7 @@ public class AiravataServerHandler implements Airavata.Iface {
                 logger.error(airavataExperimentId, "Error while launching experiment, experiment {} doesn't exist.", airavataExperimentId);
                 throw new ExperimentNotFoundException("Requested experiment id " + airavataExperimentId + " does not exist in the system..");
             }
+            requireOwnerForFirstLaunch(experiment);
             String username = authzToken.getClaimsMap().get(Constants.USER_NAME);
 
             // For backwards compatibility, if there is no groupResourceProfileId, look up one that is shared with the user
@@ -2454,6 +2486,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     @SecurityCheck
     public void terminateExperiment(AuthzToken authzToken, String airavataExperimentId, String gatewayId)
             throws TException {
+        requireExperimentAccess(authzToken, airavataExperimentId, ResourcePermissionType.WRITE);
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             ExperimentModel existingExperiment = regClient.getExperiment(airavataExperimentId);
@@ -2497,6 +2530,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     @SecurityCheck
     public String registerApplicationModule(AuthzToken authzToken, String gatewayId, ApplicationModule applicationModule)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        applicationModule.setAppModuleId(airavata_commonsConstants.DEFAULT_ID); // the server assigns the id
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             String result = regClient.registerApplicationModule(gatewayId, applicationModule);
@@ -2523,6 +2557,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     @SecurityCheck
     public ApplicationModule getApplicationModule(AuthzToken authzToken, String appModuleId) throws InvalidRequestException,
             AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        requireOwnApplicationModule(appModuleId);
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             ApplicationModule result = regClient.getApplicationModule(appModuleId);
@@ -2550,6 +2585,8 @@ public class AiravataServerHandler implements Airavata.Iface {
     @SecurityCheck
     public boolean updateApplicationModule(AuthzToken authzToken, String appModuleId, ApplicationModule applicationModule)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        requireOwnApplicationModule(appModuleId);
+        applicationModule.setAppModuleId(appModuleId);
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             boolean result = regClient.updateApplicationModule(appModuleId, applicationModule);
@@ -2654,6 +2691,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     @SecurityCheck
     public boolean deleteApplicationModule(AuthzToken authzToken, String appModuleId) throws InvalidRequestException,
             AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        requireOwnApplicationModule(appModuleId);
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             boolean result = regClient.deleteApplicationModule(appModuleId);
@@ -2679,7 +2717,8 @@ public class AiravataServerHandler implements Airavata.Iface {
     @SecurityCheck
     public String registerApplicationDeployment(AuthzToken authzToken, String gatewayId, ApplicationDeploymentDescription applicationDeployment)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
-        // TODO: verify that gatewayId matches authzToken gatewayId
+        applicationDeployment.setAppDeploymentId(airavata_commonsConstants.DEFAULT_ID);
+        requireDeployableModuleAndHost(authzToken, applicationDeployment);
         RegistryService.Client regClient = registryClientPool.getResource();
         SharingRegistryService.Client sharingClient = sharingClientPool.getResource();
         try {
@@ -2757,6 +2796,8 @@ public class AiravataServerHandler implements Airavata.Iface {
     public boolean updateApplicationDeployment(AuthzToken authzToken, String appDeploymentId,
                                                ApplicationDeploymentDescription applicationDeployment)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        applicationDeployment.setAppDeploymentId(appDeploymentId);
+        requireDeployableModuleAndHost(authzToken, applicationDeployment);
         RegistryService.Client regClient = registryClientPool.getResource();
         SharingRegistryService.Client sharingClient = sharingClientPool.getResource();
         try {
@@ -2895,6 +2936,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     @Deprecated
     public List<String> getAppModuleDeployedResources(AuthzToken authzToken, String appModuleId) throws InvalidRequestException,
             AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        requireOwnApplicationModule(appModuleId);
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             // TODO: restrict to only application deployments that are accessible to user
@@ -2992,6 +3034,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     public String registerApplicationInterface(AuthzToken authzToken, String gatewayId,
                                                ApplicationInterfaceDescription applicationInterface) throws InvalidRequestException,
             AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        applicationInterface.setApplicationInterfaceId(airavata_commonsConstants.DEFAULT_ID); // the server assigns the id
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             String result = regClient.registerApplicationInterface(gatewayId, applicationInterface);
@@ -3011,6 +3054,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     @SecurityCheck
     public String cloneApplicationInterface(AuthzToken authzToken, String existingAppInterfaceID, String newApplicationName, String gatewayId)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        requireOwnApplicationInterface(existingAppInterfaceID);
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             ApplicationInterfaceDescription existingInterface = regClient.getApplicationInterface(existingAppInterfaceID);
@@ -3046,6 +3090,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     @SecurityCheck
     public ApplicationInterfaceDescription getApplicationInterface(AuthzToken authzToken, String appInterfaceId)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        requireOwnApplicationInterface(appInterfaceId);
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             ApplicationInterfaceDescription result = regClient.getApplicationInterface(appInterfaceId);
@@ -3074,6 +3119,8 @@ public class AiravataServerHandler implements Airavata.Iface {
     public boolean updateApplicationInterface(AuthzToken authzToken, String appInterfaceId,
                                               ApplicationInterfaceDescription applicationInterface) throws InvalidRequestException,
             AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        requireOwnApplicationInterface(appInterfaceId);
+        applicationInterface.setApplicationInterfaceId(appInterfaceId);
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             boolean result = regClient.updateApplicationInterface(appInterfaceId, applicationInterface);
@@ -3100,6 +3147,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     @SecurityCheck
     public boolean deleteApplicationInterface(AuthzToken authzToken, String appInterfaceId) throws InvalidRequestException,
             AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        requireOwnApplicationInterface(appInterfaceId);
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             boolean result = regClient.deleteApplicationInterface(appInterfaceId);
@@ -3176,6 +3224,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     @SecurityCheck
     public List<InputDataObjectType> getApplicationInputs(AuthzToken authzToken, String appInterfaceId) throws InvalidRequestException,
             AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        requireOwnApplicationInterface(appInterfaceId);
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             List<InputDataObjectType> result = regClient.getApplicationInputs(appInterfaceId);
@@ -3202,6 +3251,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     @SecurityCheck
     public List<OutputDataObjectType> getApplicationOutputs(AuthzToken authzToken, String appInterfaceId) throws InvalidRequestException,
             AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        requireOwnApplicationInterface(appInterfaceId);
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             List<OutputDataObjectType> result = regClient.getApplicationOutputs(appInterfaceId);
@@ -3229,6 +3279,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     @Deprecated
     public Map<String, String> getAvailableAppInterfaceComputeResources(AuthzToken authzToken, String appInterfaceId)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        requireOwnApplicationInterface(appInterfaceId);
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             Map<String, String> result = regClient.getAvailableAppInterfaceComputeResources(appInterfaceId);
@@ -3252,7 +3303,7 @@ public class AiravataServerHandler implements Airavata.Iface {
      * Returns a server-side generated airavata compute resource globally unique identifier.
      */
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public String registerComputeResource(AuthzToken authzToken, ComputeResourceDescription computeResourceDescription)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         RegistryService.Client regClient = registryClientPool.getResource();
@@ -3330,7 +3381,7 @@ public class AiravataServerHandler implements Airavata.Iface {
      * Returns a success/failure of the update.
      */
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public boolean updateComputeResource(AuthzToken authzToken, String computeResourceId, ComputeResourceDescription computeResourceDescription)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         RegistryService.Client regClient = registryClientPool.getResource();
@@ -3356,7 +3407,7 @@ public class AiravataServerHandler implements Airavata.Iface {
      * Returns a success/failure of the deletion.
      */
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public boolean deleteComputeResource(AuthzToken authzToken, String computeResourceId) throws InvalidRequestException,
             AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         RegistryService.Client regClient = registryClientPool.getResource();
@@ -3383,7 +3434,7 @@ public class AiravataServerHandler implements Airavata.Iface {
      * Returns a server-side generated airavata storage resource globally unique identifier.
      */
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public String registerStorageResource(AuthzToken authzToken, StorageResourceDescription storageResourceDescription)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         RegistryService.Client regClient = registryClientPool.getResource();
@@ -3462,7 +3513,7 @@ public class AiravataServerHandler implements Airavata.Iface {
      * Returns a success/failure of the update.
      */
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public boolean updateStorageResource(AuthzToken authzToken, String storageResourceId, StorageResourceDescription storageResourceDescription) throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
@@ -3488,7 +3539,7 @@ public class AiravataServerHandler implements Airavata.Iface {
      * Returns a success/failure of the deletion.
      */
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public boolean deleteStorageResource(AuthzToken authzToken, String storageResourceId) throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
@@ -3516,7 +3567,7 @@ public class AiravataServerHandler implements Airavata.Iface {
      * Returns a success/failure of the deletion.
      */
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public String addLocalSubmissionDetails(AuthzToken authzToken, String computeResourceId, int priorityOrder, LOCALSubmission localSubmission)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         RegistryService.Client regClient = registryClientPool.getResource();
@@ -3543,7 +3594,7 @@ public class AiravataServerHandler implements Airavata.Iface {
      * Returns a success/failure of the deletion.
      */
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public boolean updateLocalSubmissionDetails(AuthzToken authzToken, String jobSubmissionInterfaceId, LOCALSubmission localSubmission)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         RegistryService.Client regClient = registryClientPool.getResource();
@@ -3592,7 +3643,7 @@ public class AiravataServerHandler implements Airavata.Iface {
      * Returns a success/failure of the deletion.
      */
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public String addSSHJobSubmissionDetails(AuthzToken authzToken, String computeResourceId, int priorityOrder, SSHJobSubmission sshJobSubmission)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         RegistryService.Client regClient = registryClientPool.getResource();
@@ -3621,7 +3672,7 @@ public class AiravataServerHandler implements Airavata.Iface {
      * Returns a success/failure of the deletion.
      */
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public String addSSHForkJobSubmissionDetails(AuthzToken authzToken, String computeResourceId, int priorityOrder, SSHJobSubmission sshJobSubmission)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         RegistryService.Client regClient = registryClientPool.getResource();
@@ -3670,7 +3721,7 @@ public class AiravataServerHandler implements Airavata.Iface {
      * Returns a success/failure of the deletion.
      */
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public String addCloudJobSubmissionDetails(AuthzToken authzToken, String computeResourceId, int priorityOrder,
                                                CloudJobSubmission cloudJobSubmission) throws InvalidRequestException,
             AiravataClientException, AiravataSystemException, AuthorizationException, TException {
@@ -3710,7 +3761,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public String addUNICOREJobSubmissionDetails(AuthzToken authzToken, String computeResourceId, int priorityOrder,
                                                  UnicoreJobSubmission unicoreJobSubmission)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
@@ -3758,7 +3809,7 @@ public class AiravataServerHandler implements Airavata.Iface {
      * Returns a success/failure of the deletion.
      */
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public boolean updateSSHJobSubmissionDetails(AuthzToken authzToken, String jobSubmissionInterfaceId, SSHJobSubmission sshJobSubmission)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         RegistryService.Client regClient = registryClientPool.getResource();
@@ -3785,7 +3836,7 @@ public class AiravataServerHandler implements Airavata.Iface {
      * Returns a success/failure of the deletion.
      */
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public boolean updateCloudJobSubmissionDetails(AuthzToken authzToken, String jobSubmissionInterfaceId, CloudJobSubmission cloudJobSubmission)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         RegistryService.Client regClient = registryClientPool.getResource();
@@ -3804,7 +3855,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public boolean updateUnicoreJobSubmissionDetails(AuthzToken authzToken, String jobSubmissionInterfaceId, UnicoreJobSubmission unicoreJobSubmission)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         RegistryService.Client regClient = registryClientPool.getResource();
@@ -3833,7 +3884,7 @@ public class AiravataServerHandler implements Airavata.Iface {
      * Returns a success/failure of the deletion.
      */
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public String addLocalDataMovementDetails(AuthzToken authzToken, String resourceId, DMType dmType, int priorityOrder,
                                               LOCALDataMovement localDataMovement) throws InvalidRequestException,
             AiravataClientException, AiravataSystemException, AuthorizationException, TException {
@@ -3861,7 +3912,7 @@ public class AiravataServerHandler implements Airavata.Iface {
      * Returns a success/failure of the update.
      */
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public boolean updateLocalDataMovementDetails(AuthzToken authzToken, String dataMovementInterfaceId, LOCALDataMovement localDataMovement)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         RegistryService.Client regClient = registryClientPool.getResource();
@@ -3911,7 +3962,7 @@ public class AiravataServerHandler implements Airavata.Iface {
      * Returns a success/failure of the deletion.
      */
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public String addSCPDataMovementDetails(AuthzToken authzToken, String resourceId, DMType dmType, int priorityOrder, SCPDataMovement scpDataMovement)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         RegistryService.Client regClient = registryClientPool.getResource();
@@ -3939,7 +3990,7 @@ public class AiravataServerHandler implements Airavata.Iface {
      * Returns a success/failure of the update.
      */
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public boolean updateSCPDataMovementDetails(AuthzToken authzToken, String dataMovementInterfaceId, SCPDataMovement scpDataMovement)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         RegistryService.Client regClient = registryClientPool.getResource();
@@ -3978,7 +4029,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public String addUnicoreDataMovementDetails(AuthzToken authzToken, String resourceId, DMType dmType, int priorityOrder, UnicoreDataMovement unicoreDataMovement)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         RegistryService.Client regClient = registryClientPool.getResource();
@@ -3997,7 +4048,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public boolean updateUnicoreDataMovementDetails(AuthzToken authzToken, String dataMovementInterfaceId, UnicoreDataMovement unicoreDataMovement)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         RegistryService.Client regClient = registryClientPool.getResource();
@@ -4046,7 +4097,7 @@ public class AiravataServerHandler implements Airavata.Iface {
      * Returns a success/failure of the deletion.
      */
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public String addGridFTPDataMovementDetails(AuthzToken authzToken, String computeResourceId, DMType dmType, int priorityOrder,
                                                 GridFTPDataMovement gridFTPDataMovement) throws InvalidRequestException,
             AiravataClientException, AiravataSystemException, AuthorizationException, TException {
@@ -4075,7 +4126,7 @@ public class AiravataServerHandler implements Airavata.Iface {
      * Returns a success/failure of the updation.
      */
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public boolean updateGridFTPDataMovementDetails(AuthzToken authzToken, String dataMovementInterfaceId, GridFTPDataMovement gridFTPDataMovement)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         RegistryService.Client regClient = registryClientPool.getResource();
@@ -4122,7 +4173,7 @@ public class AiravataServerHandler implements Airavata.Iface {
      * Returns a success/failure of the change.
      */
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public boolean changeJobSubmissionPriority(AuthzToken authzToken, String jobSubmissionInterfaceId, int newPriorityOrder) throws InvalidRequestException,
             AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         return false;
@@ -4137,7 +4188,7 @@ public class AiravataServerHandler implements Airavata.Iface {
      * Returns a success/failure of the change.
      */
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public boolean changeDataMovementPriority(AuthzToken authzToken, String dataMovementInterfaceId, int newPriorityOrder)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         return false;
@@ -4151,7 +4202,7 @@ public class AiravataServerHandler implements Airavata.Iface {
      * Returns a success/failure of the changes.
      */
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public boolean changeJobSubmissionPriorities(AuthzToken authzToken, Map<String, Integer> jobSubmissionPriorityMap)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         return false;
@@ -4165,7 +4216,7 @@ public class AiravataServerHandler implements Airavata.Iface {
      * Returns a success/failure of the changes.
      */
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public boolean changeDataMovementPriorities(AuthzToken authzToken, Map<String, Integer> dataMovementPriorityMap)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         return false;
@@ -4179,7 +4230,7 @@ public class AiravataServerHandler implements Airavata.Iface {
      * Returns a success/failure of the deletion.
      */
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public boolean deleteJobSubmissionInterface(AuthzToken authzToken, String computeResourceId, String jobSubmissionInterfaceId)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         RegistryService.Client regClient = registryClientPool.getResource();
@@ -4205,7 +4256,7 @@ public class AiravataServerHandler implements Airavata.Iface {
      * Returns a success/failure of the deletion.
      */
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public boolean deleteDataMovementInterface(AuthzToken authzToken, String resourceId, String dataMovementInterfaceId, DMType dmType)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         RegistryService.Client regClient = registryClientPool.getResource();
@@ -4224,7 +4275,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public String registerResourceJobManager(AuthzToken authzToken, ResourceJobManager resourceJobManager) throws InvalidRequestException,
             AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         RegistryService.Client regClient = registryClientPool.getResource();
@@ -4243,7 +4294,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public boolean updateResourceJobManager(AuthzToken authzToken, String resourceJobManagerId, ResourceJobManager updatedResourceJobManager)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         RegistryService.Client regClient = registryClientPool.getResource();
@@ -4281,7 +4332,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public boolean deleteResourceJobManager(AuthzToken authzToken, String resourceJobManagerId) throws InvalidRequestException,
             AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         RegistryService.Client regClient = registryClientPool.getResource();
@@ -4300,7 +4351,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     }
 
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = AllowedCaller.SUPER_GATEWAY_ADMIN)
     public boolean deleteBatchQueue(AuthzToken authzToken, String computeResourceId, String queueName) throws InvalidRequestException,
             AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         RegistryService.Client regClient = registryClientPool.getResource();
@@ -4571,6 +4622,9 @@ public class AiravataServerHandler implements Airavata.Iface {
         try {
             List<GatewayResourceProfile> result = regClient.getAllGatewayResourceProfiles();
             registryClientPool.returnResource(regClient);
+            if (!IdentityContext.mayManageAllGateways()) {
+                result.removeIf(profile -> !profile.getGatewayID().equals(IdentityContext.get().getGatewayId()));
+            }
             return result;
         } catch (Exception e) {
             AiravataSystemException exception = new AiravataSystemException();
@@ -4727,6 +4781,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     @Override
     @SecurityCheck
     public boolean isSSHSetupCompleteForUserComputeResourcePreference(AuthzToken authzToken, String computeResourceId, String airavataCredStoreToken) throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        requireCredentialAccess(authzToken, airavataCredStoreToken);
         String gatewayId = authzToken.getClaimsMap().get(Constants.GATEWAY_ID);
         String userId = authzToken.getClaimsMap().get(Constants.USER_NAME);
         CredentialStoreService.Client csClient = csClientPool.getResource();
@@ -4758,6 +4813,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     @Override
     @SecurityCheck
     public UserComputeResourcePreference setupUserComputeResourcePreferencesForSSH(AuthzToken authzToken, String computeResourceId, String userId, String airavataCredStoreToken) throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        requireCredentialAccess(authzToken, airavataCredStoreToken);
         String gatewayId = authzToken.getClaimsMap().get(Constants.GATEWAY_ID);
         CredentialStoreService.Client csClient = csClientPool.getResource();
         SSHCredential sshCredential = null;
@@ -4798,6 +4854,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     @SecurityCheck
     public String registerUserResourceProfile(AuthzToken authzToken, UserResourceProfile userResourceProfile)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        requireCredentialAccess(authzToken, userResourceProfile);
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             String result = regClient.registerUserResourceProfile(userResourceProfile);
@@ -4875,6 +4932,7 @@ public class AiravataServerHandler implements Airavata.Iface {
                                              String userId,
                                              String gatewayID,
                                              UserResourceProfile userResourceProfile) throws TException {
+        requireCredentialAccess(authzToken, userResourceProfile);
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             boolean result = regClient.updateUserResourceProfile(userId, gatewayID, userResourceProfile);
@@ -4932,6 +4990,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     public boolean addUserComputeResourcePreference(AuthzToken authzToken, String userId, String gatewayID, String userComputeResourceId,
                                                     UserComputeResourcePreference userComputeResourcePreference) throws InvalidRequestException,
             AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        requireCredentialAccess(authzToken, userComputeResourcePreference.getResourceSpecificCredentialStoreToken());
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             boolean result = regClient.addUserComputeResourcePreference(userId, gatewayID, userComputeResourceId, userComputeResourcePreference);
@@ -4951,6 +5010,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     @SecurityCheck
     public boolean addUserStoragePreference(AuthzToken authzToken, String userId, String gatewayID, String userStorageResourceId, UserStoragePreference dataStoragePreference)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        requireCredentialAccess(authzToken, dataStoragePreference.getResourceSpecificCredentialStoreToken());
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             boolean result = regClient.addUserStoragePreference(userId, gatewayID, userStorageResourceId, dataStoragePreference);
@@ -5065,6 +5125,9 @@ public class AiravataServerHandler implements Airavata.Iface {
         try {
             List<UserResourceProfile> result = regClient.getAllUserResourceProfiles();
             registryClientPool.returnResource(regClient);
+            if (!IdentityContext.mayManageAllGateways()) {
+                result.removeIf(profile -> !profile.getGatewayID().equals(IdentityContext.get().getGatewayId()));
+            }
             return result;
         } catch (Exception e) {
             AiravataSystemException exception = new AiravataSystemException();
@@ -5090,6 +5153,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     public boolean updateUserComputeResourcePreference(AuthzToken authzToken, String userId, String gatewayID, String userComputeResourceId,
                                                        UserComputeResourcePreference userComputeResourcePreference)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        requireCredentialAccess(authzToken, userComputeResourcePreference.getResourceSpecificCredentialStoreToken());
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             boolean result = regClient.updateUserComputeResourcePreference(userId, gatewayID, userComputeResourceId, userComputeResourcePreference);
@@ -5108,6 +5172,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     @Override
     @SecurityCheck
     public boolean updateUserStoragePreference(AuthzToken authzToken, String userId, String gatewayID, String userStorageId, UserStoragePreference dataStoragePreference) throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        requireCredentialAccess(authzToken, dataStoragePreference.getResourceSpecificCredentialStoreToken());
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             boolean result = regClient.updateUserStoragePreference(userId, gatewayID, userStorageId, dataStoragePreference);
@@ -5194,9 +5259,25 @@ public class AiravataServerHandler implements Airavata.Iface {
      * @throws ApplicationSettingsException
      */
     @Override
-    @SecurityCheck
+    @SecurityCheck(allow = {AllowedCaller.USER, AllowedCaller.GATEWAY_SERVICE_ACCOUNT}, userArguments = UserArguments.ANY_USER)
     public String registerDataProduct(AuthzToken authzToken, DataProductModel dataProductModel) throws InvalidRequestException,
             AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        // People register files of their own; the portal's service account registers those of others
+        VerifiedCaller caller = IdentityContext.get();
+        if (caller != null && !caller.isServiceAccount() && !caller.getUsername().equals(dataProductModel.getOwnerName())) {
+            throw accessDenied();
+        }
+        DataProductModel storedProduct = null;
+        if (dataProductModel.isSetProductUri()) {
+            storedProduct = callRegistry("Error in retreiving the data product " + dataProductModel.getProductUri(),
+                    regClient -> regClient.getDataProduct(dataProductModel.getProductUri()));
+            requireDataProductOwner(storedProduct);
+        }
+        if (dataProductModel.isSetReplicaLocations()) {
+            for (DataReplicaLocationModel replicaLocation : dataProductModel.getReplicaLocations()) {
+                forgetForeignReplicaId(replicaLocation, storedProduct);
+            }
+        }
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             String result = regClient.registerDataProduct(dataProductModel);
@@ -5216,25 +5297,20 @@ public class AiravataServerHandler implements Airavata.Iface {
     @SecurityCheck
     public DataProductModel getDataProduct(AuthzToken authzToken, String productUri) throws InvalidRequestException,
             AiravataClientException, AiravataSystemException, AuthorizationException, TException {
-        RegistryService.Client regClient = registryClientPool.getResource();
-        try {
-            DataProductModel result = regClient.getDataProduct(productUri);
-            registryClientPool.returnResource(regClient);
-            return result;
-        } catch (Exception e) {
-            String msg = "Error in retreiving the data product "+productUri+".";
-            logger.error(msg, e);
-            AiravataSystemException exception = new AiravataSystemException(AiravataErrorType.INTERNAL_ERROR);
-            exception.setMessage(msg+" More info : " + e.getMessage());
-            registryClientPool.returnBrokenResource(regClient);
-            throw exception;
-        }
+        DataProductModel dataProduct = callRegistry("Error in retreiving the data product " + productUri,
+                regClient -> regClient.getDataProduct(productUri));
+        requireOwnGateway(dataProduct.getGatewayId());
+        return dataProduct;
     }
 
     @Override
     @SecurityCheck
     public String registerReplicaLocation(AuthzToken authzToken, DataReplicaLocationModel replicaLocationModel) throws InvalidRequestException,
             AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        DataProductModel dataProduct = callRegistry("Error in retreiving the data product " + replicaLocationModel.getProductUri(),
+                regClient -> regClient.getDataProduct(replicaLocationModel.getProductUri()));
+        requireDataProductOwner(dataProduct);
+        forgetForeignReplicaId(replicaLocationModel, dataProduct);
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             String result = regClient.registerReplicaLocation(replicaLocationModel);
@@ -5254,38 +5330,19 @@ public class AiravataServerHandler implements Airavata.Iface {
     @SecurityCheck
     public DataProductModel getParentDataProduct(AuthzToken authzToken, String productUri) throws InvalidRequestException,
             AiravataClientException, AiravataSystemException, AuthorizationException, TException {
-        RegistryService.Client regClient = registryClientPool.getResource();
-        try {
-            DataProductModel result = regClient.getParentDataProduct(productUri);
-            registryClientPool.returnResource(regClient);
-            return result;
-        } catch (Exception e) {
-            String msg = "Error in retreiving the parent data product for "+ productUri+".";
-            logger.error(msg, e);
-            AiravataSystemException exception = new AiravataSystemException(AiravataErrorType.INTERNAL_ERROR);
-            exception.setMessage(msg+" More info : " + e.getMessage());
-            registryClientPool.returnBrokenResource(regClient);
-            throw exception;
-        }
+        DataProductModel dataProduct = callRegistry("Error in retreiving the parent data product for " + productUri,
+                regClient -> regClient.getParentDataProduct(productUri));
+        requireOwnGateway(dataProduct.getGatewayId());
+        return dataProduct;
     }
 
     @Override
     @SecurityCheck
     public List<DataProductModel> getChildDataProducts(AuthzToken authzToken, String productUri) throws InvalidRequestException,
             AiravataClientException, AiravataSystemException, AuthorizationException, TException {
-        RegistryService.Client regClient = registryClientPool.getResource();
-        try {
-            List<DataProductModel> result = regClient.getChildDataProducts(productUri);
-            registryClientPool.returnResource(regClient);
-            return result;
-        } catch (Exception e) {
-            String msg = "Error in retreiving the child products for "+productUri+".";
-            logger.error(msg, e);
-            AiravataSystemException exception = new AiravataSystemException(AiravataErrorType.INTERNAL_ERROR);
-            exception.setMessage(msg+" More info : " + e.getMessage());
-            registryClientPool.returnBrokenResource(regClient);
-            throw exception;
-        }
+        getDataProduct(authzToken, productUri); // refuses those of other gateways
+        return callRegistry("Error in retreiving the child products for " + productUri,
+                regClient -> regClient.getChildDataProducts(productUri));
     }
 
     /**
@@ -5512,6 +5569,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     public List<String> getAllAccessibleUsers(AuthzToken authzToken, String resourceId,
             ResourcePermissionType permissionType) throws InvalidRequestException, AiravataClientException,
             AiravataSystemException, AuthorizationException, TException {
+        requireSharingVisible(authzToken, resourceId);
         String gatewayId = authzToken.getClaimsMap().get(Constants.GATEWAY_ID);
         return getAllAccessibleUsersInternal(authzToken, resourceId, permissionType, (c, t) -> {
             try {
@@ -5527,6 +5585,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     public List<String> getAllDirectlyAccessibleUsers(AuthzToken authzToken, String resourceId,
             ResourcePermissionType permissionType) throws InvalidRequestException, AiravataClientException,
             AiravataSystemException, AuthorizationException, TException {
+        requireSharingVisible(authzToken, resourceId);
         String gatewayId = authzToken.getClaimsMap().get(Constants.GATEWAY_ID);
         return getAllAccessibleUsersInternal(authzToken, resourceId, permissionType, (c, t) -> {
             try {
@@ -5571,6 +5630,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     @Override
     @SecurityCheck
     public List<String> getAllAccessibleGroups(AuthzToken authzToken, String resourceId, ResourcePermissionType permissionType) throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        requireSharingVisible(authzToken, resourceId);
         String gatewayId = authzToken.getClaimsMap().get(Constants.GATEWAY_ID);
         return getAllAccessibleGroupsInternal(authzToken, resourceId, permissionType, (c, t) -> {
             try {
@@ -5586,6 +5646,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     public List<String> getAllDirectlyAccessibleGroups(AuthzToken authzToken, String resourceId,
             ResourcePermissionType permissionType) throws InvalidRequestException, AiravataClientException,
             AiravataSystemException, AuthorizationException, TException {
+        requireSharingVisible(authzToken, resourceId);
         String gatewayId = authzToken.getClaimsMap().get(Constants.GATEWAY_ID);
         return getAllAccessibleGroupsInternal(authzToken, resourceId, permissionType, (c, t) -> {
             try {
@@ -5652,12 +5713,12 @@ public class AiravataServerHandler implements Airavata.Iface {
     @Override
     @SecurityCheck
     public String createGroupResourceProfile(AuthzToken authzToken, GroupResourceProfile groupResourceProfile) throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
-        // TODO: verify that gatewayId in groupResourceProfile matches authzToken gatewayId
         RegistryService.Client regClient = registryClientPool.getResource();
         SharingRegistryService.Client sharingClient = sharingClientPool.getResource();
         String userName = authzToken.getClaimsMap().get(Constants.USER_NAME);
         try {
             validateGroupResourceProfile(sharingClient, authzToken, groupResourceProfile);
+            keepOnlyStoredIds(groupResourceProfile, new GroupResourceProfile());
             String groupResourceProfileId = regClient.createGroupResourceProfile(groupResourceProfile);
             if (ServerSettings.isEnableSharing()) {
                 try {
@@ -5695,6 +5756,7 @@ public class AiravataServerHandler implements Airavata.Iface {
             AiravataSystemException exception = new AiravataSystemException(AiravataErrorType.INTERNAL_ERROR);
             exception.setMessage(msg+" More info : " + e.getMessage());
             registryClientPool.returnBrokenResource(regClient);
+            sharingClientPool.returnBrokenResource(sharingClient);
             throw exception;
         }
     }
@@ -5728,6 +5790,7 @@ public class AiravataServerHandler implements Airavata.Iface {
             if (!userHasAccessInternal(sharingClient, authzToken, groupResourceProfile.getGroupResourceProfileId(), ResourcePermissionType.WRITE)){
                 throw new AuthorizationException("User does not have permission to update group resource profile");
             }
+            keepOnlyStoredIds(groupResourceProfile, regClient.getGroupResourceProfile(groupResourceProfile.getGroupResourceProfileId()));
             regClient.updateGroupResourceProfile(groupResourceProfile);
             registryClientPool.returnResource(regClient);
             sharingClientPool.returnResource(sharingClient);
@@ -5743,6 +5806,7 @@ public class AiravataServerHandler implements Airavata.Iface {
             AiravataSystemException exception = new AiravataSystemException(AiravataErrorType.INTERNAL_ERROR);
             exception.setMessage(msg+" More info : " + e.getMessage());
             registryClientPool.returnBrokenResource(regClient);
+            sharingClientPool.returnBrokenResource(sharingClient);
             throw exception;
         }
     }
@@ -6168,19 +6232,10 @@ public class AiravataServerHandler implements Airavata.Iface {
     @Override
     @SecurityCheck
     public Parser getParser(AuthzToken authzToken, String parserId, String gatewayId) throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
-        RegistryService.Client regClient = registryClientPool.getResource();
-        try {
-            Parser parser = regClient.getParser(parserId, gatewayId);
-            registryClientPool.returnResource(regClient);
-            return parser;
-        } catch (Exception e) {
-            String msg = "Error retrieving parser with id: " + parserId;
-            logger.error(msg, e);
-            AiravataSystemException exception = new AiravataSystemException(AiravataErrorType.INTERNAL_ERROR);
-            exception.setMessage(msg + " More info : " + e.getMessage());
-            registryClientPool.returnBrokenResource(regClient);
-            throw exception;
-        }
+        Parser parser = callRegistry("Error retrieving parser with id: " + parserId,
+                regClient -> regClient.getParser(parserId, gatewayId));
+        requireOwnGateway(parser.getGatewayId());
+        return parser;
     }
 
     @Override
@@ -6188,6 +6243,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     public String saveParser(AuthzToken authzToken, Parser parser) throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
+            requireNotInOtherGateway(regClient, client -> client.getParser(parser.getId(), parser.getGatewayId()).getGatewayId());
             String parserId = regClient.saveParser(parser);
             registryClientPool.returnResource(regClient);
             return parserId;
@@ -6222,6 +6278,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     @Override
     @SecurityCheck
     public boolean removeParser(AuthzToken authzToken, String parserId, String gatewayId) throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        getParser(authzToken, parserId, gatewayId); // refuses those of other gateways
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             regClient.removeParser(parserId, gatewayId);
@@ -6241,24 +6298,16 @@ public class AiravataServerHandler implements Airavata.Iface {
     @SecurityCheck
     public ParsingTemplate getParsingTemplate(AuthzToken authzToken, String templateId, String gatewayId)
             throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
-        RegistryService.Client regClient = registryClientPool.getResource();
-        try {
-            ParsingTemplate parsingTemplate = regClient.getParsingTemplate(templateId, gatewayId);
-            registryClientPool.returnResource(regClient);
-            return parsingTemplate;
-        } catch (Exception e) {
-            String msg = "Error retrieving parsing template with id: " + templateId;
-            logger.error(msg, e);
-            AiravataSystemException exception = new AiravataSystemException(AiravataErrorType.INTERNAL_ERROR);
-            exception.setMessage(msg+" More info : " + e.getMessage());
-            registryClientPool.returnBrokenResource(regClient);
-            throw exception;
-        }
+        ParsingTemplate parsingTemplate = callRegistry("Error retrieving parsing template with id: " + templateId,
+                regClient -> regClient.getParsingTemplate(templateId, gatewayId));
+        requireOwnGateway(parsingTemplate.getGatewayId());
+        return parsingTemplate;
     }
 
     @Override
     @SecurityCheck
     public List<ParsingTemplate> getParsingTemplatesForExperiment(AuthzToken authzToken, String experimentId, String gatewayId) throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        requireExperimentAccess(authzToken, experimentId, ResourcePermissionType.READ);
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             List<ParsingTemplate> parsingTemplates = regClient.getParsingTemplatesForExperiment(experimentId, gatewayId);
@@ -6279,6 +6328,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     public String saveParsingTemplate(AuthzToken authzToken, ParsingTemplate parsingTemplate) throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
+            requireNotInOtherGateway(regClient, client -> client.getParsingTemplate(parsingTemplate.getId(), parsingTemplate.getGatewayId()).getGatewayId());
             String templateId =  regClient.saveParsingTemplate(parsingTemplate);
             registryClientPool.returnResource(regClient);
             return templateId;
@@ -6295,6 +6345,7 @@ public class AiravataServerHandler implements Airavata.Iface {
     @Override
     @SecurityCheck
     public boolean removeParsingTemplate(AuthzToken authzToken, String templateId, String gatewayId) throws InvalidRequestException, AiravataClientException, AiravataSystemException, AuthorizationException, TException {
+        getParsingTemplate(authzToken, templateId, gatewayId); // refuses those of other gateways
         RegistryService.Client regClient = registryClientPool.getResource();
         try {
             regClient.removeParsingTemplate(templateId, gatewayId);
@@ -6360,6 +6411,246 @@ public class AiravataServerHandler implements Airavata.Iface {
         sharingClient.shareEntityWithGroups(domainId, entity.getEntityId(), Arrays.asList(gatewayGroups.getAdminsGroupId()), domainId + ":MANAGE_SHARING", true);
         sharingClient.shareEntityWithGroups(domainId, entity.getEntityId(), Arrays.asList(gatewayGroups.getAdminsGroupId()), domainId + ":WRITE", true);
         sharingClient.shareEntityWithGroups(domainId, entity.getEntityId(), Arrays.asList(gatewayGroups.getAdminsGroupId(), gatewayGroups.getReadOnlyAdminsGroupId()), domainId + ":READ", true);
+    }
+
+    private interface RegistryCall<T> {
+        T on(RegistryService.Client regClient) throws TException;
+    }
+
+    private <T> T callRegistry(String failureMessage, RegistryCall<T> call) throws AiravataSystemException {
+        RegistryService.Client regClient = registryClientPool.getResource();
+        try {
+            T result = call.on(regClient);
+            registryClientPool.returnResource(regClient);
+            return result;
+        } catch (Exception e) {
+            logger.error(failureMessage, e);
+            registryClientPool.returnBrokenResource(regClient);
+            AiravataSystemException exception = new AiravataSystemException(AiravataErrorType.INTERNAL_ERROR);
+            exception.setMessage(failureMessage + ". More info : " + e.getMessage());
+            throw exception;
+        }
+    }
+
+    // Access checks of the API methods; they apply when api.secured is on, which is when there is a verified caller.
+
+    private static AuthorizationException accessDenied() {
+        return new AuthorizationException("User does not have permission to access this resource");
+    }
+
+    private void requireOwnGateway(String gatewayId) throws AuthorizationException {
+        VerifiedCaller caller = IdentityContext.get();
+        if (caller != null && !caller.mayUseGateway(gatewayId)) {
+            throw accessDenied();
+        }
+    }
+
+    private void requireNotInOtherGateway(RegistryService.Client regClient, RegistryCall<String> storedGateway) throws TException {
+        String gatewayId;
+        try {
+            gatewayId = storedGateway.on(regClient);
+        } catch (RegistryServiceException e) {
+            if (e.getMessage() != null && NO_SUCH_ENTRY.matcher(e.getMessage()).matches()) {
+                return;
+            }
+            throw e;
+        }
+        requireOwnGateway(gatewayId);
+    }
+
+    private void requireSharedAccess(AuthzToken authzToken, String entityId, ResourcePermissionType permissionType) throws TException {
+        if (IdentityContext.get() != null && !hasSharedAccess(authzToken, entityId, permissionType)) {
+            throw accessDenied();
+        }
+    }
+
+    private boolean hasSharedAccess(AuthzToken authzToken, String entityId, ResourcePermissionType permissionType) throws AiravataSystemException {
+        SharingRegistryService.Client sharingClient = sharingClientPool.getResource();
+        try {
+            boolean hasAccess = userHasAccessInternal(sharingClient, authzToken, entityId, permissionType);
+            sharingClientPool.returnResource(sharingClient);
+            return hasAccess;
+        } catch (RuntimeException e) {
+            logger.error("Error while checking access to " + entityId, e);
+            sharingClientPool.returnBrokenResource(sharingClient);
+            AiravataSystemException exception = new AiravataSystemException(AiravataErrorType.INTERNAL_ERROR);
+            exception.setMessage("Error while checking access. More info : " + e.getMessage());
+            throw exception;
+        }
+    }
+
+    private void requireProjectAccess(AuthzToken authzToken, String projectId) throws TException {
+        if (IdentityContext.get() == null || projectId == null
+                || hasSharedAccess(authzToken, projectId, ResourcePermissionType.WRITE)) {
+            return;
+        }
+        Project project = callRegistry("Error while retrieving the project", regClient -> regClient.getProject(projectId));
+        requireOwnerOrAdmin(project.getGatewayId(), project.getOwner(), ResourcePermissionType.WRITE);
+    }
+
+    private void requireExperimentAccess(AuthzToken authzToken, String experimentId, ResourcePermissionType permissionType) throws TException {
+        if (IdentityContext.get() == null || hasSharedAccess(authzToken, experimentId, permissionType)) {
+            return;
+        }
+        ExperimentModel experiment = callRegistry("Error while retrieving the experiment", regClient -> regClient.getExperiment(experimentId));
+        requireOwnerOrAdmin(experiment.getGatewayId(), experiment.getUserName(), permissionType);
+    }
+
+    private void requireDataProductOwner(DataProductModel dataProduct) throws AuthorizationException {
+        requireOwnerOrAdmin(dataProduct.getGatewayId(), dataProduct.getOwnerName(), ResourcePermissionType.WRITE);
+    }
+
+    private void requireOwnerOrAdmin(String gatewayId, String owner, ResourcePermissionType permissionType) throws AuthorizationException {
+        requireOwnGateway(gatewayId);
+        VerifiedCaller caller = IdentityContext.get();
+        if (caller != null && !caller.getUsername().equals(owner) && !caller.isGatewayAdmin()
+                && !(caller.isReadOnlyGatewayAdmin() && permissionType == ResourcePermissionType.READ)) {
+            throw accessDenied();
+        }
+    }
+
+    /**
+     * Only the owner of an experiment chooses its data directory.
+     */
+    private static void keepDataDirUnlessOwner(UserConfigurationDataModel configuration, ExperimentModel storedExperiment)
+            throws AuthorizationException {
+        if (configuration == null || isCallerOwnerOf(storedExperiment)) {
+            return;
+        }
+        if (!isEmpty(configuration.getExperimentDataDir())) {
+            requireOwnerForFirstLaunch(storedExperiment);
+        }
+        configuration.setExperimentDataDir(dataDirOf(storedExperiment));
+    }
+
+    /**
+     * The first launch creates the data directory in the storage of the user who launches.
+     */
+    private static void requireOwnerForFirstLaunch(ExperimentModel storedExperiment) throws AuthorizationException {
+        if (isEmpty(dataDirOf(storedExperiment)) && !isCallerOwnerOf(storedExperiment)) {
+            throw new AuthorizationException("Only the owner of an experiment can launch it for the first time. Clone it to run your own copy.");
+        }
+    }
+
+    private static boolean isCallerOwnerOf(ExperimentModel storedExperiment) {
+        VerifiedCaller caller = IdentityContext.get();
+        return caller == null || caller.getUsername().equals(storedExperiment.getUserName())
+                && caller.getGatewayId().equals(storedExperiment.getGatewayId());
+    }
+
+    private static String dataDirOf(ExperimentModel storedExperiment) {
+        UserConfigurationDataModel configuration = storedExperiment.getUserConfigurationData();
+        return configuration == null ? null : configuration.getExperimentDataDir();
+    }
+
+    private static boolean isEmpty(String value) {
+        return value == null || value.isEmpty();
+    }
+
+    /**
+     * Policies and reservations that are not in the stored profile are new, and the server assigns their ids.
+     */
+    private static void keepOnlyStoredIds(GroupResourceProfile profile, GroupResourceProfile storedProfile) {
+        Set<String> policyIds = streamOf(storedProfile.getComputeResourcePolicies())
+                .map(ComputeResourcePolicy::getResourcePolicyId).collect(Collectors.toSet());
+        streamOf(profile.getComputeResourcePolicies())
+                .filter(policy -> !policyIds.contains(policy.getResourcePolicyId()))
+                .forEach(policy -> policy.setResourcePolicyId(airavata_commonsConstants.DEFAULT_ID));
+
+        Set<String> queuePolicyIds = streamOf(storedProfile.getBatchQueueResourcePolicies())
+                .map(BatchQueueResourcePolicy::getResourcePolicyId).collect(Collectors.toSet());
+        streamOf(profile.getBatchQueueResourcePolicies())
+                .filter(policy -> !queuePolicyIds.contains(policy.getResourcePolicyId()))
+                .forEach(policy -> policy.setResourcePolicyId(airavata_commonsConstants.DEFAULT_ID));
+
+        Set<String> reservationIds = reservationsOf(storedProfile)
+                .map(ComputeResourceReservation::getReservationId).collect(Collectors.toSet());
+        reservationsOf(profile)
+                .filter(reservation -> !reservationIds.contains(reservation.getReservationId()))
+                .forEach(reservation -> reservation.setReservationId(airavata_commonsConstants.DEFAULT_ID));
+    }
+
+    private static Stream<ComputeResourceReservation> reservationsOf(GroupResourceProfile profile) {
+        return streamOf(profile.getComputePreferences()).flatMap(preference -> streamOf(preference.getReservations()));
+    }
+
+    private static <T> Stream<T> streamOf(List<T> list) {
+        return list == null ? Stream.empty() : list.stream();
+    }
+
+    private void requireSharingVisible(AuthzToken authzToken, String resourceId) throws TException {
+        VerifiedCaller caller = IdentityContext.get();
+        if (caller != null && !caller.isGatewayAdmin() && !caller.isReadOnlyGatewayAdmin()
+                && !hasSharedAccess(authzToken, resourceId, ResourcePermissionType.READ)
+                && !hasSharedAccess(authzToken, resourceId, ResourcePermissionType.MANAGE_SHARING)) {
+            throw accessDenied();
+        }
+    }
+
+    private void requireCredentialAccess(AuthzToken authzToken, String credentialToken) throws TException {
+        if (credentialToken != null && !credentialToken.isEmpty()) {
+            requireSharedAccess(authzToken, credentialToken, ResourcePermissionType.READ);
+        }
+    }
+
+    private void requireCredentialAccess(AuthzToken authzToken, UserResourceProfile profile) throws TException {
+        requireCredentialAccess(authzToken, profile.getCredentialStoreToken());
+        requireCredentialAccess(authzToken, profile.getIdentityServerPwdCredToken());
+        if (profile.isSetUserComputeResourcePreferences()) {
+            for (UserComputeResourcePreference preference : profile.getUserComputeResourcePreferences()) {
+                requireCredentialAccess(authzToken, preference.getResourceSpecificCredentialStoreToken());
+            }
+        }
+        if (profile.isSetUserStoragePreferences()) {
+            for (UserStoragePreference preference : profile.getUserStoragePreferences()) {
+                requireCredentialAccess(authzToken, preference.getResourceSpecificCredentialStoreToken());
+            }
+        }
+    }
+
+    /**
+     * A host has one deployment of a module, so taking its place needs WRITE access to it.
+     */
+    private void requireDeployableModuleAndHost(AuthzToken authzToken, ApplicationDeploymentDescription deployment) throws TException {
+        requireOwnApplicationModule(deployment.getAppModuleId());
+        List<ApplicationDeploymentDescription> moduleDeployments = callRegistry("Error while retrieving application deployments",
+                regClient -> regClient.getApplicationDeployments(deployment.getAppModuleId()));
+        for (ApplicationDeploymentDescription existing : moduleDeployments) {
+            if (existing.getComputeHostId().equals(deployment.getComputeHostId())
+                    && !existing.getAppDeploymentId().equals(deployment.getAppDeploymentId())) {
+                requireSharedAccess(authzToken, existing.getAppDeploymentId(), ResourcePermissionType.WRITE);
+            }
+        }
+    }
+
+    private void requireOwnApplicationModule(String appModuleId) throws TException {
+        if (!IdentityContext.mayManageAllGateways()
+                && callRegistry("Error while retrieving application modules",
+                        regClient -> regClient.getAllAppModules(IdentityContext.get().getGatewayId()))
+                    .stream().noneMatch(module -> module.getAppModuleId().equals(appModuleId))) {
+            throw accessDenied();
+        }
+    }
+
+    private void requireOwnApplicationInterface(String appInterfaceId) throws TException {
+        if (!IdentityContext.mayManageAllGateways()
+                && !callRegistry("Error while retrieving application interfaces",
+                        regClient -> regClient.getAllApplicationInterfaceNames(IdentityContext.get().getGatewayId()))
+                    .containsKey(appInterfaceId)) {
+            throw accessDenied();
+        }
+    }
+
+    /**
+     * Keeps the id of a replica only if the stored product has that replica.
+     */
+    private static void forgetForeignReplicaId(DataReplicaLocationModel replicaLocation, DataProductModel dataProduct) {
+        boolean belongsToProduct = dataProduct != null && dataProduct.isSetReplicaLocations()
+                && dataProduct.getReplicaLocations().stream()
+                    .anyMatch(replica -> replica.getReplicaId().equals(replicaLocation.getReplicaId()));
+        if (!belongsToProduct) {
+            replicaLocation.unsetReplicaId();
+        }
     }
 
     private boolean userHasAccessInternal(SharingRegistryService.Client sharingClient, AuthzToken authzToken, String entityId, ResourcePermissionType permissionType) {

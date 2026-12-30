@@ -27,10 +27,18 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * This is just the definition of the annotation used to mark the API methods to be intercepted.
+ * Marks the API methods to be intercepted, and states who may call them and on whose data.
  */
 @Retention(RetentionPolicy.RUNTIME)
 @Target({ElementType.METHOD})
 @BindingAnnotation
 public @interface SecurityCheck {
+
+    /** Who may call the method. Empty: the security manager's role permissions decide. */
+    AllowedCaller[] allow() default {};
+
+    UserArguments userArguments() default UserArguments.OWN_USERNAME;
+
+    /** The method may name a gateway other than the caller's, because it checks that itself. */
+    boolean anyGateway() default false;
 }

@@ -31,11 +31,12 @@ import org.apache.airavata.security.AiravataSecurityException;
 import org.apache.airavata.service.security.AiravataSecurityManager;
 import org.apache.airavata.service.security.IdentityContext;
 import org.apache.airavata.service.security.SecurityManagerFactory;
+import org.apache.airavata.service.security.VerifiedCaller;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.HashMap;
-import java.util.Map;
+import java.lang.reflect.Method;
+import java.util.Arrays;
 
 /**
  * Interceptor of Airavata API calls for the purpose of applying security.
@@ -46,41 +47,50 @@ public class SecurityInterceptor implements MethodInterceptor {
 
     @Override
     public Object invoke(MethodInvocation invocation) throws Throwable {
+        Method method = invocation.getMethod();
+        Object[] arguments = invocation.getArguments();
+        apiRequestCounter.inc(method.getName());
 
-        //obtain the authz token from the input parameters
-        AuthzToken authzToken = (AuthzToken) invocation.getArguments()[0];
-        //authorize the API call
-        HashMap<String, String> metaDataMap = new HashMap();
-        metaDataMap.put(Constants.API_METHOD_NAME, invocation.getMethod().getName());
-        apiRequestCounter.inc(invocation.getMethod().getName());
-        authorize(authzToken, metaDataMap);
-        //set the user identity info in a thread local to be used in downstream execution.
-        IdentityContext.set(authzToken);
-        //let the method call procees upon successful authorization
-        Object returnObj = invocation.proceed();
-        //clean the identity context before the method call returns
-        IdentityContext.unset();
-        return returnObj;
+        // One API method may call another on the same thread
+        VerifiedCaller outerCaller = IdentityContext.get();
+        IdentityContext.set(authorize(method, arguments));
+        try {
+            return invocation.proceed();
+        } finally {
+            if (outerCaller == null) {
+                IdentityContext.unset();
+            } else {
+                IdentityContext.set(outerCaller);
+            }
+        }
     }
 
-    private void authorize(AuthzToken authzToken, Map<String, String> metaData) throws AuthorizationException {
+    private VerifiedCaller authorize(Method method, Object[] arguments) throws AuthorizationException {
         try {
-            boolean isAPISecured = ServerSettings.isAPISecured();
-            if (isAPISecured) {
-                AiravataSecurityManager securityManager = SecurityManagerFactory.getSecurityManager();
-                boolean isAuthz = securityManager.isUserAuthorized(authzToken, metaData);
-                if (!isAuthz) {
-                    throw new AuthorizationException("User is not authenticated or authorized.");
-                }
+            if (!ServerSettings.isAPISecured()) {
+                return null;
             }
+            AuthzToken authzToken = (AuthzToken) arguments[0];
+            AiravataSecurityManager securityManager = SecurityManagerFactory.getSecurityManager();
+            VerifiedCaller caller = securityManager.verifyCaller(authzToken);
+            SecurityCheck rule = method.getAnnotation(SecurityCheck.class);
+            boolean allowed = rule.allow().length == 0
+                    ? securityManager.isUserAuthorized(caller, method.getName())
+                    : Arrays.stream(rule.allow()).anyMatch(allowedCaller -> allowedCaller.includes(caller));
+            if (!allowed) {
+                throw new AuthorizationException("User is not authorized to call " + method.getName() + ".");
+            }
+            new CallerArgumentCheck(caller, method, rule).check(arguments);
+            // Handlers read the caller from the claims: leave only verified values there
+            authzToken.putToClaimsMap(Constants.USER_NAME, caller.getUsername());
+            authzToken.putToClaimsMap(Constants.GATEWAY_ID, caller.getGatewayId());
+            return caller;
         } catch (AiravataSecurityException e) {
-            logger.error(e.getMessage(), e);
-            throw new AuthorizationException("Error in authenticating or authorizing user.");
+            logger.warn("Refused call to {}: {}", method.getName(), e.getMessage(), e.getCause());
+            throw new AuthorizationException(e.getMessage());
         } catch (ApplicationSettingsException e) {
             logger.error(e.getMessage(), e);
             throw new AuthorizationException("Internal error in authenticating or authorizing user.");
         }
     }
 }
-
-

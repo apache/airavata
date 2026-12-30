@@ -24,82 +24,43 @@ import org.apache.airavata.security.AiravataSecurityException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Map;
+
 public class DefaultAuthzCacheManager implements AuthzCacheManager {
 
     private final static Logger logger = LoggerFactory.getLogger(DefaultAuthzCacheManager.class);
 
     @Override
-    public AuthzCachedStatus getAuthzCachedStatus(AuthzCacheIndex authzCacheIndex) throws AiravataSecurityException {
-        if (isAuthzDecisionCached(authzCacheIndex)) {
-            AuthzCacheEntry cacheEntry = getAuthzCacheEntry(authzCacheIndex);
-            long expiryTime = cacheEntry.getExpiryTime();
-            long currentTime = System.currentTimeMillis();
-            long timePassed = (currentTime - cacheEntry.getEntryTimestamp()) / 1000;
-            if (expiryTime > timePassed) {
-                //access token is still valid. Hence, return the cached decision
-                if (cacheEntry.getDecision()) {
-                    return AuthzCachedStatus.AUTHORIZED;
-                } else {
-                    return AuthzCachedStatus.NOT_AUTHORIZED;
-                }
-            } else {
-                //access token has been expired. Hence, remove the entry and return.
-                removeAuthzCacheEntry(authzCacheIndex);
-                return AuthzCachedStatus.NOT_CACHED;
-            }
-        } else {
-            return AuthzCachedStatus.NOT_CACHED;
-        }
-    }
-
-    @Override
     public void addToAuthzCache(AuthzCacheIndex authzCacheIndex, AuthzCacheEntry authzCacheEntry) throws AiravataSecurityException {
-        try {
-            AuthzCache.getInstance().put(authzCacheIndex, authzCacheEntry);
-        } catch (ApplicationSettingsException e) {
-            logger.error(e.getMessage(), e);
-            throw new AiravataSecurityException("Error in obtaining the authorization cache instance.");
-        }
-    }
-
-    @Override
-    public boolean isAuthzDecisionCached(AuthzCacheIndex authzCacheIndex) throws AiravataSecurityException {
-        try {
-            return AuthzCache.getInstance().containsKey(authzCacheIndex);
-        } catch (ApplicationSettingsException e) {
-            logger.error(e.getMessage(), e);
-            throw new AiravataSecurityException("Error in obtaining the authorization cache instance.");
-        }
+        getCache().put(authzCacheIndex, authzCacheEntry);
     }
 
     @Override
     public AuthzCacheEntry getAuthzCacheEntry(AuthzCacheIndex authzCacheIndex) throws AiravataSecurityException {
-        try {
-            return AuthzCache.getInstance().get(authzCacheIndex);
-        } catch (ApplicationSettingsException e) {
-            logger.error(e.getMessage(), e);
-            throw new AiravataSecurityException("Error in obtaining the authorization cache instance.");
+        AuthzCacheEntry cacheEntry = getCache().get(authzCacheIndex);
+        if (cacheEntry != null && cacheEntry.isExpired()) {
+            removeAuthzCacheEntry(authzCacheIndex);
+            return null;
         }
+        return cacheEntry;
     }
 
     @Override
     public void removeAuthzCacheEntry(AuthzCacheIndex authzCacheIndex) throws AiravataSecurityException {
-        try {
-            AuthzCache.getInstance().remove(authzCacheIndex);
-        } catch (ApplicationSettingsException e) {
-            logger.error(e.getMessage(), e);
-            throw new AiravataSecurityException("Error in obtaining the authorization cache instance.");
-        }
+        getCache().remove(authzCacheIndex);
     }
 
     @Override
     public void clearCache() throws AiravataSecurityException {
+        getCache().clear();
+    }
+
+    private Map<AuthzCacheIndex, AuthzCacheEntry> getCache() throws AiravataSecurityException {
         try {
-            AuthzCache.getInstance().clear();
+            return AuthzCache.getInstance();
         } catch (ApplicationSettingsException e) {
             logger.error(e.getMessage(), e);
             throw new AiravataSecurityException("Error in obtaining the authorization cache instance.");
-
         }
     }
 }

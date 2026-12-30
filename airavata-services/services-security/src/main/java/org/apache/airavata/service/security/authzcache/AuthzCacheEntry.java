@@ -19,44 +19,25 @@
  */
 package org.apache.airavata.service.security.authzcache;
 
+import org.apache.airavata.service.security.VerifiedCaller;
+
 /**
- * Cache entry in the default authorization cache.
+ * A verified caller, and until when the verification may be relied on.
  */
 public class AuthzCacheEntry {
-    //authorization decision for the authorization request associated with this cache entry.
-    private boolean decision;
-    //time to live value for the access token in seconds.
-    private long expiryTime;
-    //time stamp in milli seconds at the time this entry is put into the cache
-    private long entryTimestamp;
+    private final VerifiedCaller caller;
+    private final long expiryTimeMillis;
 
-    public AuthzCacheEntry(boolean decision, long expiryTime, long entryTimestamp) {
-        this.decision = decision;
-        this.expiryTime = expiryTime;
-        this.entryTimestamp = entryTimestamp;
+    public AuthzCacheEntry(VerifiedCaller caller, long expiryTimeMillis) {
+        this.caller = caller;
+        this.expiryTimeMillis = expiryTimeMillis;
     }
 
-    public long getEntryTimestamp() {
-        return entryTimestamp;
+    public VerifiedCaller getCaller() {
+        return caller;
     }
 
-    public void setEntryTimestamp(long entryTimestamp) {
-        this.entryTimestamp = entryTimestamp;
-    }
-
-    public long getExpiryTime() {
-        return expiryTime;
-    }
-
-    public void setExpiryTime(long timestamp) {
-        this.expiryTime = timestamp;
-    }
-
-    public boolean getDecision() {
-        return decision;
-    }
-
-    public void setDecision(boolean decision) {
-        this.decision = decision;
+    public boolean isExpired() {
+        return System.currentTimeMillis() >= expiryTimeMillis;
     }
 }

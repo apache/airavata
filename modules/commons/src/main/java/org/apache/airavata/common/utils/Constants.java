@@ -41,8 +41,6 @@ public final class Constants {
 
     public static final String IS_SHARING_TLS_ENABLED = "sharing.tls.enabled";
 
-    public static final String API_METHOD_NAME = "api.method.name";
-
     //constants in XACML authorization response.
     public static final String NOT_APPLICABLE = "NotApplicable";
     public static final String INDETERMINATE = "Indeterminate";

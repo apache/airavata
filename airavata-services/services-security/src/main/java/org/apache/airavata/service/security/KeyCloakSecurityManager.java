@@ -23,12 +23,8 @@ import org.apache.airavata.common.exception.ApplicationSettingsException;
 import org.apache.airavata.common.utils.Constants;
 import org.apache.airavata.common.utils.ServerSettings;
 import org.apache.airavata.common.utils.ThriftUtils;
-import org.apache.airavata.credential.store.client.CredentialStoreClientFactory;
-import org.apache.airavata.credential.store.cpi.CredentialStoreService;
-import org.apache.airavata.credential.store.exception.CredentialStoreException;
 import org.apache.airavata.model.appcatalog.gatewaygroups.GatewayGroups;
 import org.apache.airavata.model.appcatalog.gatewayprofile.GatewayResourceProfile;
-import org.apache.airavata.model.credential.store.PasswordCredential;
 import org.apache.airavata.model.security.AuthzToken;
 import org.apache.airavata.model.workspace.Gateway;
 import org.apache.airavata.registry.api.RegistryService;
@@ -40,7 +36,6 @@ import org.apache.airavata.service.security.authzcache.AuthzCacheEntry;
 import org.apache.airavata.service.security.authzcache.AuthzCacheIndex;
 import org.apache.airavata.service.security.authzcache.AuthzCacheManager;
 import org.apache.airavata.service.security.authzcache.AuthzCacheManagerFactory;
-import org.apache.airavata.service.security.authzcache.AuthzCachedStatus;
 import org.apache.airavata.sharing.registry.client.SharingRegistryServiceClientFactory;
 import org.apache.airavata.sharing.registry.models.SharingRegistryException;
 import org.apache.airavata.sharing.registry.models.UserGroup;
@@ -56,7 +51,6 @@ import org.apache.http.impl.client.HttpClients;
 import org.apache.http.message.BasicNameValuePair;
 import org.apache.http.util.EntityUtils;
 import org.apache.thrift.TException;
-import org.json.JSONArray;
 import org.json.JSONObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -69,10 +63,10 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -119,33 +113,13 @@ public class KeyCloakSecurityManager implements AiravataSecurityManager {
     private final static String GROUP_BASED_AUTH_METHODS = "/airavata/getGatewayGroups";
     private final static String INTERMEDIATE_OUTPUTS_METHODS = "/airavata/fetchIntermediateOutputs|/airavata/getIntermediateOutputProcessStatus";
 
+    private final static long MAX_CACHE_MILLIS = 5 * 60 * 1000;
+    private final static int HTTP_TIMEOUT_MILLIS = 10 * 1000;
+
     private RegistryService.Client registryServiceClient = null;
     private SharingRegistryService.Client sharingRegistryServiceClient = null;
 
-    private static class GatewayGroupMembership {
-        private boolean inAdminsGroup = false;
-        private boolean inReadOnlyAdminsGroup = false;
-
-        public boolean isInAdminsGroup() {
-            return inAdminsGroup;
-        }
-
-        public void setInAdminsGroup(boolean inAdminsGroup) {
-            this.inAdminsGroup = inAdminsGroup;
-        }
-
-        public boolean isInReadOnlyAdminsGroup() {
-            return inReadOnlyAdminsGroup;
-        }
-
-        public void setInReadOnlyAdminsGroup(boolean inReadOnlyAdminsGroup) {
-            this.inReadOnlyAdminsGroup = inReadOnlyAdminsGroup;
-        }
-    }
-
     public KeyCloakSecurityManager() throws AiravataSecurityException {
-        rolePermissionConfig.put("admin", "/airavata/.*");
-        rolePermissionConfig.put("gateway-provider", "/airavata/.*");
         rolePermissionConfig.put("admin-read-only", "/airavata/getSSHPubKey|/airavata/getAllGatewaySSHPubKeys" +
                 "|/airavata/getAllGatewayPWDCredentials|/airavata/getApplicationModule|/airavata/getAllAppModules" +
                 "|/airavata/getApplicationDeployment|/airavata/getAllApplicationDeployments|/airavata/getAppModuleDeployedResources" +
@@ -216,69 +190,88 @@ public class KeyCloakSecurityManager implements AiravataSecurityManager {
 
     }
 
-    /**
-     * Implement this method with the user authentication/authorization logic in your SecurityManager.
-     *
-     * @param authzToken : this includes OAuth token and user's claims
-     * @param metaData   : this includes other meta data needed for security enforcements.
-     * @return
-     * @throws AiravataSecurityException
-     */
     @Override
-    public boolean isUserAuthorized(AuthzToken authzToken, Map<String, String> metaData) throws AiravataSecurityException {
-        String subject = authzToken.getClaimsMap().get(Constants.USER_NAME);
-        String accessToken = authzToken.getAccessToken();
-        String gatewayId = authzToken.getClaimsMap().get(Constants.GATEWAY_ID);
-        String action = "/airavata/" + metaData.get(Constants.API_METHOD_NAME);
+    public VerifiedCaller verifyCaller(AuthzToken authzToken) throws AiravataSecurityException {
+        String accessToken = authzToken == null ? null : authzToken.getAccessToken();
+        if (isBlank(accessToken)) {
+            throw new AiravataSecurityException("The access token is missing.");
+        }
+        Map<String, String> claims = authzToken.isSetClaimsMap() ? authzToken.getClaimsMap() : Collections.emptyMap();
+        String gatewayId = claims.get(Constants.GATEWAY_ID);
+        if (isBlank(gatewayId)) {
+            throw new AiravataSecurityException("The claim " + Constants.GATEWAY_ID + " is missing.");
+        }
+
+        VerifiedCaller caller = getVerifiedCaller(gatewayId, accessToken);
+        // Portals name the client, or nobody, when they call with a service account token
+        if (!caller.isServiceAccount() && !caller.getUsername().equals(claims.get(Constants.USER_NAME))) {
+            throw new AiravataSecurityException("The claim " + Constants.USER_NAME + " does not match the access token.");
+        }
+        return caller;
+    }
+
+    private VerifiedCaller getVerifiedCaller(String gatewayId, String accessToken) throws AiravataSecurityException {
         try {
-            if (!ServerSettings.isAPISecured()) {
-                return true;
+            if (!ServerSettings.isAuthzCacheEnabled()) {
+                return loadVerifiedCaller(gatewayId, accessToken);
             }
-            initServiceClients();
-
-            if (ServerSettings.isAuthzCacheEnabled()) {
-                //obtain an instance of AuthzCacheManager implementation.
-                AuthzCacheManager authzCacheManager = AuthzCacheManagerFactory.getAuthzCacheManager();
-
-                //check in the cache
-                AuthzCachedStatus authzCachedStatus = authzCacheManager.getAuthzCachedStatus(
-                        new AuthzCacheIndex(subject, gatewayId, accessToken, action));
-
-                if (AuthzCachedStatus.AUTHORIZED.equals(authzCachedStatus)) {
-                    logger.debug("Authz decision for: (" + subject + ", " + accessToken + ", " + action + ") is retrieved from cache.");
-                    return true;
-                } else if (AuthzCachedStatus.NOT_AUTHORIZED.equals(authzCachedStatus)) {
-                    logger.debug("Authz decision for: (" + subject + ", " + accessToken + ", " + action + ") is retrieved from cache.");
-                    return false;
-                } else if (AuthzCachedStatus.NOT_CACHED.equals(authzCachedStatus)) {
-                    logger.debug("Authz decision for: (" + subject + ", " + accessToken + ", " + action + ") is not in the cache. " +
-                            "Generating decision based on group membership.");
-                    GatewayGroupMembership gatewayGroupMembership = getGatewayGroupMembership(subject, accessToken, gatewayId);
-                    boolean authorizationDecision = hasPermission(gatewayGroupMembership, action);
-                    //cache the authorization decision
-                    long currentTime = System.currentTimeMillis();
-                    //TODO get the actual token expiration time
-                    authzCacheManager.addToAuthzCache(new AuthzCacheIndex(subject, gatewayId, accessToken, action),
-                            new AuthzCacheEntry(authorizationDecision, currentTime + 1000 * 60 * 60, currentTime));
-                    return authorizationDecision;
-                } else {
-                    //undefined status returned from the authz cache manager
-                    throw new AiravataSecurityException("Error in reading from the authorization cache.");
-                }
-            } else {
-                GatewayGroupMembership gatewayGroupMembership = getGatewayGroupMembership(subject, accessToken, gatewayId);
-                return hasPermission(gatewayGroupMembership, action);
+            AuthzCacheManager authzCacheManager = AuthzCacheManagerFactory.getAuthzCacheManager();
+            AuthzCacheIndex cacheIndex = new AuthzCacheIndex(gatewayId, accessToken);
+            AuthzCacheEntry cacheEntry = authzCacheManager.getAuthzCacheEntry(cacheIndex);
+            if (cacheEntry != null) {
+                return cacheEntry.getCaller();
             }
-
+            VerifiedCaller caller = loadVerifiedCaller(gatewayId, accessToken);
+            authzCacheManager.addToAuthzCache(cacheIndex, new AuthzCacheEntry(caller, getCacheExpiryMillis(accessToken)));
+            return caller;
         } catch (ApplicationSettingsException e) {
-            logger.error("Missing or invalid application setting.", e);
-            throw new AiravataSecurityException(e.getMessage(), e);
+            throw new AiravataSecurityException("Internal error in authenticating user.", e);
+        }
+    }
+
+    private VerifiedCaller loadVerifiedCaller(String gatewayId, String accessToken) throws AiravataSecurityException {
+        try {
+            initServiceClients();
+            String username = getUserInfoClaims(gatewayId, accessToken).optString("preferred_username");
+            if (isBlank(username)) {
+                throw new AiravataSecurityException("The access token does not name a user.");
+            }
+            // Other clients' service accounts submit jobs as users of the gateway
+            if (VerifiedCaller.isServiceAccountName(username) && username.equalsIgnoreCase(
+                    VerifiedCaller.SERVICE_ACCOUNT_PREFIX + registryServiceClient.getGateway(gatewayId).getOauthClientId())) {
+                return VerifiedCaller.gatewayServiceAccount(username, gatewayId);
+            }
+            GatewayGroups gatewayGroups = getGatewayGroups(gatewayId);
+            List<String> userGroupIds = sharingRegistryServiceClient.getAllMemberGroupsForUser(gatewayId, username + "@" + gatewayId)
+                    .stream().map(UserGroup::getGroupId).collect(Collectors.toList());
+            return VerifiedCaller.person(username, gatewayId,
+                    userGroupIds.contains(gatewayGroups.getAdminsGroupId()),
+                    userGroupIds.contains(gatewayGroups.getReadOnlyAdminsGroupId()));
+        } catch (AiravataSecurityException e) {
+            throw e;
         } catch (Exception e) {
-            logger.error("Error occurred while checking if user: " + subject + " is authorized for action: " + action + " in gateway: " + gatewayId, e);
-            throw new AiravataSecurityException(e.getMessage(), e);
+            throw new AiravataSecurityException("The access token could not be verified for gateway " + gatewayId + ".", e);
         } finally {
             closeServiceClients();
         }
+    }
+
+    /**
+     * The token's own expiry, but no later than the fixed limit, so that revoked access ends soon.
+     */
+    static long getCacheExpiryMillis(String accessToken) {
+        long latestExpiry = System.currentTimeMillis() + MAX_CACHE_MILLIS;
+        try {
+            String payload = new String(Base64.getUrlDecoder().decode(accessToken.split("\\.")[1]), StandardCharsets.UTF_8);
+            return Math.min(latestExpiry, new JSONObject(payload).getLong("exp") * 1000);
+        } catch (RuntimeException e) {
+            // An opaque token does not show its expiry
+            return latestExpiry;
+        }
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.trim().isEmpty();
     }
 
     @Override
@@ -314,13 +307,18 @@ public class KeyCloakSecurityManager implements AiravataSecurityManager {
         }
     }
 
-    private UserInfo getUserInfo(String gatewayId, String token) throws Exception {
+    private JSONObject getUserInfoClaims(String gatewayId, String token) throws Exception {
         GatewayResourceProfile gwrp = registryServiceClient.getGatewayResourceProfile(gatewayId);
-        String identityServerRealm = gwrp.getIdentityServerTenant();
-        String openIdConnectUrl = getOpenIDConfigurationUrl(identityServerRealm);
-        JSONObject openIdConnectConfig = new JSONObject(getFromUrl(openIdConnectUrl, null));
-        String userInfoEndPoint = openIdConnectConfig.getString("userinfo_endpoint");
-        JSONObject userInfo = new JSONObject(getFromUrl(userInfoEndPoint, token));
+        String identityServerRealm = gwrp == null ? null : gwrp.getIdentityServerTenant();
+        if (isBlank(identityServerRealm)) {
+            throw new AiravataSecurityException("Gateway " + gatewayId + " has no identity server configured.");
+        }
+        JSONObject openIdConnectConfig = new JSONObject(getFromUrl(getOpenIDConfigurationUrl(identityServerRealm), null));
+        return new JSONObject(getFromUrl(openIdConnectConfig.getString("userinfo_endpoint"), token));
+    }
+
+    private UserInfo getUserInfo(String gatewayId, String token) throws Exception {
+        JSONObject userInfo = getUserInfoClaims(gatewayId, token);
         return new UserInfo()
                 .setSub(userInfo.getString("sub"))
                 .setFullName(userInfo.getString("name"))
@@ -330,54 +328,12 @@ public class KeyCloakSecurityManager implements AiravataSecurityManager {
                 .setUsername(userInfo.getString("preferred_username"));
     }
 
-    private GatewayGroupMembership getGatewayGroupMembership(String username, String token, String gatewayId) throws Exception {
-        validateToken(username, token, gatewayId);
-        GatewayGroups gatewayGroups = getGatewayGroups(gatewayId);
-        List<UserGroup> userGroups = sharingRegistryServiceClient.getAllMemberGroupsForUser(gatewayId, username + "@" + gatewayId);
-        List<String> userGroupIds = userGroups.stream().map(g -> g.getGroupId()).collect(Collectors.toList());
-        GatewayGroupMembership gatewayGroupMembership = new GatewayGroupMembership();
-        gatewayGroupMembership.setInAdminsGroup(userGroupIds.contains(gatewayGroups.getAdminsGroupId()));
-        gatewayGroupMembership.setInReadOnlyAdminsGroup(userGroupIds.contains(gatewayGroups.getReadOnlyAdminsGroupId()));
-        return gatewayGroupMembership;
-    }
-
     private GatewayGroups getGatewayGroups(String gatewayId) throws Exception {
         if (registryServiceClient.isGatewayGroupsExists(gatewayId)) {
             return registryServiceClient.getGatewayGroups(gatewayId);
         } else {
             return GatewayGroupsInitializer.initializeGatewayGroups(gatewayId);
         }
-    }
-
-    private void validateToken(String username, String token, String gatewayId) throws Exception {
-        UserInfo userInfo = getUserInfo(gatewayId, token);
-        if (!username.equals(userInfo.getUsername())) {
-            throw new AiravataSecurityException("Subject name and username for the token doesn't match");
-        }
-    }
-
-    private String[] getUserRolesFromOAuthToken(String username, String token, String gatewayId) throws Exception {
-        GatewayResourceProfile gwrp = getRegistryServiceClient().getGatewayResourceProfile(gatewayId);
-        String identityServerRealm = gwrp.getIdentityServerTenant();
-        String openIdConnectUrl = getOpenIDConfigurationUrl(identityServerRealm);
-        JSONObject openIdConnectConfig = new JSONObject(getFromUrl(openIdConnectUrl, token));
-        String userInfoEndPoint = openIdConnectConfig.getString("userinfo_endpoint");
-        JSONObject userInfo = new JSONObject(getFromUrl(userInfoEndPoint, token));
-        if (!username.equals(userInfo.get("preferred_username"))) {
-            throw new AiravataSecurityException("Subject name and username for the token doesn't match");
-        }
-        String userId = userInfo.getString("sub");
-
-        String userRoleMappingUrl = ServerSettings.getRemoteIDPServiceUrl() + "/admin/realms/"
-                + identityServerRealm + "/users/"
-                + userId + "/role-mappings/realm";
-        JSONArray roleMappings = new JSONArray(getFromUrl(userRoleMappingUrl, getAdminAccessToken(gatewayId)));
-        String[] roles = new String[roleMappings.length()];
-        for (int i = 0; i < roleMappings.length(); i++) {
-            roles[i] = (new JSONObject(roleMappings.get(i).toString())).get("name").toString();
-        }
-
-        return roles;
     }
 
     private String getOpenIDConfigurationUrl(String realm) throws ApplicationSettingsException {
@@ -389,6 +345,8 @@ public class KeyCloakSecurityManager implements AiravataSecurityManager {
         URL url = new URL(urlToRead);
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         conn.setRequestMethod("GET");
+        conn.setConnectTimeout(HTTP_TIMEOUT_MILLIS);
+        conn.setReadTimeout(HTTP_TIMEOUT_MILLIS);
         conn.setDoInput(true);
         if (token != null) {
             String bearerAuth = "Bearer " + token;
@@ -401,33 +359,6 @@ public class KeyCloakSecurityManager implements AiravataSecurityManager {
         }
         rd.close();
         return result.toString();
-    }
-
-    private String getAdminAccessToken(String gatewayId) throws Exception {
-        CredentialStoreService.Client csClient = getCredentialStoreServiceClient();
-        GatewayResourceProfile gwrp = getRegistryServiceClient().getGatewayResourceProfile(gatewayId);
-        String identityServerRealm = gwrp.getIdentityServerTenant();
-        String openIdConnectUrl = getOpenIDConfigurationUrl(identityServerRealm);
-        JSONObject openIdConnectConfig = new JSONObject(getFromUrl(openIdConnectUrl, null));
-        PasswordCredential credential = csClient.getPasswordCredential(gwrp.getIdentityServerPwdCredToken(), gwrp.getGatewayID());
-        String username = credential.getLoginUserName();
-        String password = credential.getPassword();
-        String urlString = openIdConnectConfig.getString("token_endpoint");
-        StringBuilder result = new StringBuilder();
-        URL url = new URL(urlString);
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-        conn.setRequestMethod("POST");
-        conn.setDoOutput(true);
-        String postFields = "client_id=admin-cli&username=" + username + "&password=" + password + "&grant_type=password";
-        conn.getOutputStream().write(postFields.getBytes());
-        BufferedReader rd = new BufferedReader(new InputStreamReader(conn.getInputStream()));
-        String line;
-        while ((line = rd.readLine()) != null) {
-            result.append(line);
-        }
-        rd.close();
-        JSONObject tokenInfo = new JSONObject(result.toString());
-        return tokenInfo.get("access_token").toString();
     }
 
     private String getTokenEndpoint(String gatewayId) throws Exception {
@@ -445,6 +376,8 @@ public class KeyCloakSecurityManager implements AiravataSecurityManager {
         httpPost.setHeader(HttpHeaders.AUTHORIZATION, "Basic " + encoded);
         List<NameValuePair> formParams = new ArrayList<>();
         formParams.add(new BasicNameValuePair("grant_type", "client_credentials"));
+        // Without it Keycloak's userinfo endpoint refuses the token
+        formParams.add(new BasicNameValuePair("scope", "openid"));
         UrlEncodedFormEntity entity = new UrlEncodedFormEntity(formParams, Consts.UTF_8);
         httpPost.setEntity(entity);
         try {
@@ -467,35 +400,23 @@ public class KeyCloakSecurityManager implements AiravataSecurityManager {
         }
     }
 
-    private boolean hasPermission(GatewayGroupMembership gatewayGroupMembership, String apiMethod) {
+    @Override
+    public boolean isUserAuthorized(VerifiedCaller caller, String apiMethodName) {
 
         // Note: as a stopgap solution, until all resources are secured with group-based authorization, map the Admins
         // and Read Only Admins groups to the corresponding roles
         final String role;
-        if (gatewayGroupMembership.isInAdminsGroup()) {
+        if (caller.isServiceAccount()) {
+            return false;
+        } else if (caller.isGatewayAdmin()) {
             return true;
-        } else if (gatewayGroupMembership.isInReadOnlyAdminsGroup()) {
+        } else if (caller.isReadOnlyGatewayAdmin()) {
             role = "admin-read-only";
         } else {
             // If not in Admins or Read Only Admins groups, treat as a gateway-user
             role = "gateway-user";
         }
-        Pattern pattern = Pattern.compile(this.rolePermissionConfig.get(role));
-        Matcher matcher = pattern.matcher(apiMethod);
-        return matcher.matches();
-    }
-
-    private boolean hasPermission(String[] roles, String apiMethod) {
-        for (int i = 0; i < roles.length; i++) {
-            String role = roles[i];
-            if (this.rolePermissionConfig.keySet().contains(role)) {
-                Pattern pattern = Pattern.compile(this.rolePermissionConfig.get(role));
-                Matcher matcher = pattern.matcher(apiMethod);
-                if (matcher.matches())
-                    return true;
-            }
-        }
-        return false;
+        return Pattern.matches(this.rolePermissionConfig.get(role), "/airavata/" + apiMethodName);
     }
 
     private void initServiceClients() throws TException, ApplicationSettingsException {
@@ -519,16 +440,6 @@ public class KeyCloakSecurityManager implements AiravataSecurityManager {
             return RegistryServiceClientFactory.createRegistryClient(serverHost, serverPort);
         } catch (RegistryServiceException e) {
             throw new TException("Unable to create registry client...", e);
-        }
-    }
-
-    private CredentialStoreService.Client getCredentialStoreServiceClient() throws TException, ApplicationSettingsException {
-        final int serverPort = Integer.parseInt(ServerSettings.getCredentialStoreServerPort());
-        final String serverHost = ServerSettings.getCredentialStoreServerHost();
-        try {
-            return CredentialStoreClientFactory.createAiravataCSClient(serverHost, serverPort);
-        } catch (CredentialStoreException e) {
-            throw new TException("Unable to create credential store client...", e);
         }
     }
 

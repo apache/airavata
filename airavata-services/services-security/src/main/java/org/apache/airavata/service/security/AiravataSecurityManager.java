@@ -22,8 +22,6 @@ package org.apache.airavata.service.security;
 import org.apache.airavata.model.security.AuthzToken;
 import org.apache.airavata.security.AiravataSecurityException;
 
-import java.util.Map;
-
 public interface AiravataSecurityManager {
     /**
      * Implement this method in your SecurityManager to perform necessary initializations at the server startup.
@@ -32,14 +30,16 @@ public interface AiravataSecurityManager {
     public void initializeSecurityInfra() throws AiravataSecurityException;
 
     /**
-     * Implement this method with the user authentication/authorization logic in your SecurityManager.
-     * @param authzToken : this includes OAuth token and user's claims
-     * @param metaData : this includes other meta data needed for security enforcements.
-     * @return
-     * @throws AiravataSecurityException
+     * Establish who is calling from the access token alone, and refuse claims that contradict it.
+     * @param authzToken the access token, with the claim gatewayID naming the gateway it was issued for
+     * @throws AiravataSecurityException with a message fit for the client, if the caller cannot be verified
      */
-    public boolean isUserAuthorized(AuthzToken authzToken, Map<String, String> metaData) throws AiravataSecurityException;
+    public VerifiedCaller verifyCaller(AuthzToken authzToken) throws AiravataSecurityException;
 
+    /**
+     * Whether the role of the caller permits the Airavata API method.
+     */
+    public boolean isUserAuthorized(VerifiedCaller caller, String apiMethodName);
 
     /**
      * Return an AuthzToken that has the appropriate access to manage user's in the IAM service.
