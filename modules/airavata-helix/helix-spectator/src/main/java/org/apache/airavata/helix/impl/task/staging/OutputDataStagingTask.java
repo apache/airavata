@@ -143,19 +143,13 @@ public class OutputDataStagingTask extends DataStagingTask {
                         continue;
                     }
                     sourceFileName = subFilePath;
-                    if (destParentPath.endsWith(File.separator)) {
-                        destinationURI = new URI(destParentPath + subFilePath);
-                    } else {
-                        destinationURI = new URI(destParentPath + File.separator + subFilePath);
-                    }
-
-                    URI newSourceURI = new URI((sourceParentPath.endsWith(File.separator) ?
-                            sourceParentPath : sourceParentPath + File.separator) + sourceFileName);
+                    destinationURI = toUri(destParentPath, subFilePath);
+                    String sourcePath = toUri(sourceParentPath, subFilePath).getPath();
 
                     //Wildcard support is only enabled for output data staging
                     assert processOutput != null;
                     logger.info("Transferring file " + sourceFileName);
-                    boolean transferred = transferFileToStorage(newSourceURI.getPath(), destinationURI.getPath(), sourceFileName, adaptor, storageResourceAdaptor);
+                    boolean transferred = transferFileToStorage(sourcePath, destinationURI.getPath(), sourceFileName, adaptor, storageResourceAdaptor);
                     if (transferred) {
                         destinationURIs.add(destinationURI);
                     } else {
@@ -171,11 +165,10 @@ public class OutputDataStagingTask extends DataStagingTask {
                 }
                 if (!destinationURIs.isEmpty()) {
                     if (processOutput.getType() == DataType.URI) {
-                        saveExperimentOutput(processOutput.getName(), escapeSpecialCharacters(destinationURIs.get(0).toString()));
+                        saveExperimentOutput(processOutput.getName(), destinationURIs.get(0).toString());
                     } else if (processOutput.getType() == DataType.URI_COLLECTION) {
                         saveExperimentOutputCollection(processOutput.getName(), destinationURIs.stream()
-                                .map(URI::toString)
-                                .map(this::escapeSpecialCharacters).collect(Collectors.toList()));
+                                .map(URI::toString).collect(Collectors.toList()));
                     }
                 }
                 return onSuccess("Output data staging task " + getTaskId() + " successfully completed");
@@ -186,7 +179,7 @@ public class OutputDataStagingTask extends DataStagingTask {
                 boolean transferred = transferFileToStorage(sourceURI.getPath(), destinationURI.getPath(),
                         sourceFileName, adaptor, storageResourceAdaptor);
                 if (transferred) {
-                    saveExperimentOutput(processOutput.getName(), escapeSpecialCharacters(destinationURI.toString()));
+                    saveExperimentOutput(processOutput.getName(), destinationURI.toString());
                 } else {
                     logger.warn("File " + sourceFileName + " did not transfer");
                 }
@@ -205,6 +198,12 @@ public class OutputDataStagingTask extends DataStagingTask {
             logger.error("Unknown error while executing output data staging task " + getTaskId(), e);
             return onFail("Unknown error while executing output data staging task " + getTaskId(), false,  e);
         }
+    }
+
+    /** File names can hold characters that a URI has to encode. The portal reads an unencoded ';' as the end of the path. */
+    static URI toUri(String parentPath, String fileName) throws URISyntaxException {
+        URI uri = new URI(null, null, new File(parentPath, fileName).getPath(), null);
+        return new URI(uri.toString().replace(";", "%3B"));
     }
 
     @Override

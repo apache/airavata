@@ -169,8 +169,8 @@ public class PostWorkflowManager extends WorkflowManager {
                 } else {
 
                     if (jobStatusResult.getState() == JobState.COMPLETE || jobStatusResult.getState() == JobState.FAILED) {
-                        // if the job is FAILED, still run output staging tasks to debug the reason for failure. And update
-                        // the experiment status as COMPLETED as this job failure is not related to Airavata scope.
+                        // if the job is FAILED, still run output staging tasks to debug the reason for failure. The
+                        // CompletingTask then marks the process as FAILED.
                         logger.info("Starting the post workflow for job id : " + jobStatusResult.getJobId() + " with process id "
                                 + processId + ", gateway " + gateway + " and status " + jobStatusResult.getState().name());
 

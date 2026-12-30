@@ -384,7 +384,7 @@ public abstract class AiravataTask extends AbstractTask {
     }
 
     @SuppressWarnings("WeakerAccess")
-    private void saveExperimentError(ErrorModel errorModel) {
+    protected void saveExperimentError(ErrorModel errorModel) {
         try {
             errorModel.setErrorId(AiravataUtils.getId("EXP_ERROR"));
             getRegistryServiceClient().addErrors("EXPERIMENT_ERROR", errorModel, experimentId);
@@ -395,7 +395,7 @@ public abstract class AiravataTask extends AbstractTask {
     }
 
     @SuppressWarnings("WeakerAccess")
-    private void saveProcessError(ErrorModel errorModel) {
+    protected void saveProcessError(ErrorModel errorModel) {
         try {
             errorModel.setErrorId(AiravataUtils.getId("PROCESS_ERROR"));
             getRegistryServiceClient().addErrors("PROCESS_ERROR", errorModel, getProcessId());
