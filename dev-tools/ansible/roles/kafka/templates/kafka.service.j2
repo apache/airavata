@@ -1,6 +1,7 @@
 [Unit]
 Description=Kafka
-After=network.target
+Wants=network-online.target
+After=network-online.target
 RequiresMountsFor={{ data_dir }}
 StartLimitIntervalSec=0
 

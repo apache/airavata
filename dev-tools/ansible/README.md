@@ -27,7 +27,8 @@ after a crash and can be stopped without touching the others.
 | --- | --- | --- |
 | prod-scigap-db | MariaDB | `database.yml` |
 | prod-scigap-keycloak | MariaDB, Keycloak, nginx | `keycloak.yml` |
-| prod-scigap-airavata | ZooKeeper, Kafka, Kafka REST proxy, RabbitMQ, HAProxy, Airavata | `airavata.yml` |
+| prod-scigap-messaging | ZooKeeper, Kafka, RabbitMQ | `messaging.yml` |
+| prod-scigap-airavata | Kafka REST proxy, HAProxy, Airavata | `airavata.yml` |
 | prod-scigap-portal | Apache, tusd, one service per Django portal | `django.yml` |
 | prod-scigap-portal | PHP-FPM with scigap.org | `pga-scigap-prod.yml` |
 | prod-smiles-portal | Apache, PostgreSQL, Redis, data catalog, SMILES portal and its upload worker | `django.yml` |
@@ -44,7 +45,7 @@ orchestrator, registry, credential store, profile and sharing services, and
 each command.
 
     ansible-playbook -i inventories/scigap/production site.yml
-    ansible-playbook -i inventories/scigap/production airavata.yml --tags kafka
+    ansible-playbook -i inventories/scigap/production messaging.yml --tags kafka
     ansible-playbook -i inventories/scigap/production django.yml --limit seagrid
 
 The tags have the names of the services. A changed setting restarts its service.

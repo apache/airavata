@@ -30,6 +30,6 @@
     service_files: >-
       {{ service_units | map('regex_replace', '^', '/etc/systemd/system/')
          + ['/etc/systemd/system/airavata-weekly-restart.service',
-            '/etc/cron.daily/airavata-log-cap', '/etc/needrestart/conf.d/50-airavata.conf',
+            '/etc/cron.daily/airavata-log-cap',
             deployment_dir + '/api-orchestrator', deployment_dir + '/airavata-helix', deployment_dir + '/releases',
             keystores_location] }}

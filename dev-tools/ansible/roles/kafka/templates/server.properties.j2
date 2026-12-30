@@ -1,7 +1,7 @@
 # {{ ansible_managed }}
 process.roles=broker,controller
 node.id=1
-listeners=PLAINTEXT://localhost:9092,CONTROLLER://localhost:29093
+listeners=PLAINTEXT://{{ messaging_server_address }}:9092,CONTROLLER://localhost:29093
 controller.listener.names=CONTROLLER
 listener.security.protocol.map=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
 controller.quorum.voters=1@localhost:29093

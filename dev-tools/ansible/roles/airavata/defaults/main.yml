@@ -29,7 +29,10 @@ airavata_helix_programs:
   - { name: email-monitor, main_class: org.apache.airavata.monitor.email.EmailBasedMonitor }
   - { name: realtime-monitor, main_class: org.apache.airavata.monitor.realtime.RealtimeMonitor }
 # A program starts only once these answer: database, ZooKeeper, Kafka, RabbitMQ
-airavata_dependencies: ["{{ db_server }} {{ db_server_port }}", 127.0.0.1 2181, 127.0.0.1 9092, 127.0.0.1 5672]
+airavata_dependencies: ["{{ db_server }} {{ db_server_port }}", "{{ messaging_server_address }} 2181", "{{ messaging_server_address }} 9092", "{{ messaging_server_address }} 5672"]
+# Most memory for the objects of one program, from the peaks of three days in December 2026
+airavata_api_server_heap: 1g
+airavata_helix_heap: 512m
 # The running log and its monthly archives, both kept on the data disk
 airavata_log_dirs: [logs, bin/logs]
 # Every program with the directories it is installed in and reads settings from
@@ -40,7 +43,7 @@ airavata_log_cap_gb: 5
 keystores_location: "{{ deployment_dir }}/keystores"
 local_data_location: "{{ data_dir }}/temp-storage"
 
-# How the programs reach each other. All of them run on one server.
+# How the programs reach each other. All but the message services run on one server.
 api_server_name: "apiserver-node0"
 orchestrator_name: "orchestrator-node0"
 orchestrator_port: 8940
@@ -49,10 +52,10 @@ registry_host: "localhost"
 registry_port: 8970
 cred_store_server_host: "localhost"
 cred_store_port: 8960
-zookeeper_connection_url: "localhost:2181"
-job_monitor_broker_url: "localhost:9092"
-realtime_monitor_broker_url: "localhost:9092"
-parser_broker_url: "localhost:9092"
+zookeeper_connection_url: "{{ messaging_server_address }}:2181"
+job_monitor_broker_url: "{{ messaging_server_address }}:9092"
+realtime_monitor_broker_url: "{{ messaging_server_address }}:9092"
+parser_broker_url: "{{ messaging_server_address }}:9092"
 
 default_registry_user: "admin"
 default_registry_password: "admin"

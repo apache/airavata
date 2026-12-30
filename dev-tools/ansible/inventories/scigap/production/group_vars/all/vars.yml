@@ -3,6 +3,7 @@ ansible_user: exouser
 user: exouser
 group: exouser
 user_home: "/home/{{ user }}"
+services_dir: "{{ user_home }}/services"
 debian_arch: amd64
 java_home: "/usr/lib/jvm/java-{{ java_version }}-openjdk-{{ debian_arch }}"
 letsencrypt_email: "circ-iu-group@iu.edu"
@@ -10,6 +11,7 @@ build_dir: "{{ playbook_dir }}/.build"
 
 airavata_server_address: "{{ hostvars[groups['airavata'][0]].ansible_host }}"
 database_server_address: "{{ hostvars[groups['database'][0]].ansible_host }}"
+messaging_server_address: "{{ hostvars[groups['messaging'][0]].ansible_host }}"
 
 # Database of Airavata and the portals
 db_server: "{{ database_server_address }}"
@@ -23,6 +25,12 @@ sharing_catalog: "sharing_catalog"
 workflow_catalog: "workflow_catalog"
 credential_store: "credential_store"
 profile_service: "profile_service"
+
+# Message services of Airavata
+rabbitmq_vhost: "develop"
+rabbitmq_user: "airavata"
+rabbitmq_password: "{{ vault_rabbitmq_password }}"
+rabbitmq_broker_url: "amqp://{{ rabbitmq_user }}:{{ rabbitmq_password }}@{{ messaging_server_address }}:5672/{{ rabbitmq_vhost }}"
 
 # Keycloak, with a database of its own on the same server
 keycloak_hostname: "auth.scigap.org"

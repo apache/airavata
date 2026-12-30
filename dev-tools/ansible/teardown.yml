@@ -42,9 +42,9 @@
       haproxy: [airavata]
       airavata: [airavata]
       kafka_rest_proxy: [airavata]
-      kafka: [airavata]
-      zookeeper: [airavata]
-      rabbitmq: [airavata]
+      kafka: [messaging]
+      zookeeper: [messaging]
+      rabbitmq: [messaging]
       mariadb: [database, keycloak]
   vars_prompt:
     - name: server

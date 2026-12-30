@@ -61,7 +61,7 @@
     group: "{{ group }}"
     mode: "0644"
     content: |
-      bootstrap.servers=PLAINTEXT://localhost:9092
+      bootstrap.servers=PLAINTEXT://{{ messaging_server_address }}:9092
       listeners=http://127.0.0.1:8083
   notify: restart kafka-rest-proxy
 

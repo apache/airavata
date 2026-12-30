@@ -7,6 +7,9 @@ prod-scigap-db ansible_host=149.165.151.108
 [keycloak]
 prod-scigap-keycloak ansible_host=149.165.173.96
 
+[messaging]
+prod-scigap-messaging ansible_host=10.1.216.80
+
 [airavata]
 prod-scigap-airavata ansible_host=149.165.171.64
 

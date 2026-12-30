@@ -21,15 +21,12 @@
 ---
 # Each service has a tag, for example --tags kafka
 - hosts: airavata
-  name: Deploy Airavata and the services it runs on
+  name: Deploy Airavata and its public entry points
   become: yes
   roles:
     - {role: env_setup, tags: always}
     - {role: java, tags: always}
-    - {role: zookeeper, tags: zookeeper}
-    - {role: kafka, tags: kafka}
     - {role: kafka_rest_proxy, tags: kafka_rest_proxy}
-    - {role: rabbitmq, tags: rabbitmq}
     - {role: airavata, tags: airavata}
     - {role: letsencrypt, tags: haproxy}
     - {role: haproxy, tags: haproxy}

@@ -23,12 +23,6 @@ data_dir: /media/volume/prod-scigap-airavata-data
 data_volume_uuid: edbaa74e-71a1-41d6-978e-3d6c99e355dc
 
 deployment_dir: "{{ user_home }}/master-deployment"
-services_dir: "{{ user_home }}/services"
-
-rabbitmq_vhost: "develop"
-rabbitmq_user: "guest"
-rabbitmq_password: "{{ vault_rabbitmq_password }}"
-rabbitmq_broker_url: "amqp://{{ rabbitmq_user }}:{{ rabbitmq_password }}@localhost:5672/{{ rabbitmq_vhost }}"
 
 keystore_src_path: "{{ inventory_dir }}/files/airavata.jks"
 keystore_passwd: "{{ vault_keystore_passwd }}"

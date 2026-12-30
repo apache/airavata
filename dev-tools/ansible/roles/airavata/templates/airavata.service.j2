@@ -4,7 +4,7 @@ Description=Airavata (all programs)
 Wants=network-online.target
 Wants=airavata-api-server.service{% for program in airavata_helix_programs %} airavata-helix@{{ program.name }}.service{% endfor %}
 
-After=network-online.target kafka.service zookeeper.service rabbitmq-server.service
+After=network-online.target
 RequiresMountsFor={{ data_dir }}
 
 [Service]

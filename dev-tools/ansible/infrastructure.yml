@@ -43,8 +43,8 @@
         tcp_rules: >-
           [{% for port in item.value.open_ports %}
           {'protocol': 'tcp', 'port_range_min': {{ port }}, 'port_range_max': {{ port }}, 'remote_ip_prefix': '{{ everyone }}'},
-          {% endfor %}{% for client in item.value.restricted_port_clients | default([]) %}
-          {'protocol': 'tcp', 'port_range_min': {{ item.value.restricted_port }}, 'port_range_max': {{ item.value.restricted_port }}, 'remote_ip_prefix': '{{ client }}/32'},
+          {% endfor %}{% for port, client in item.value.restricted_ports | default([]) | product(item.value.restricted_port_clients | default([])) %}
+          {'protocol': 'tcp', 'port_range_min': {{ port }}, 'port_range_max': {{ port }}, 'remote_ip_prefix': '{{ client }}/32'},
           {% endfor %}]
       loop: "{{ servers | dict2items | selectattr('value.open_ports', 'defined') }}"
       loop_control:
@@ -69,7 +69,13 @@
         volume_size: "{{ item.item.value.boot_disk_gb }}"
         terminate_volume: no
         key_name: "{{ server_key_name }}"
-        network: auto_allocated_network
+        # The image's own login is ubuntu
+        userdata: |
+          #cloud-config
+          user: {name: {{ user }}}
+        nics:
+          - net-name: auto_allocated_network
+            v4-fixed-ip: "{{ item.item.value.private_address | default(omit) }}"
         security_groups: ["{{ item.item.value.security_group | default(item.item.key) }}"]
         auto_ip: no
       loop: "{{ found_servers.results | selectattr('servers', 'equalto', []) }}"
@@ -109,11 +115,11 @@
         server: "{{ item.key }}"
         network: public
         floating_ip_address: "{{ hostvars[item.key].ansible_host }}"
-      loop: "{{ servers | dict2items }}"
+      loop: "{{ servers | dict2items | rejectattr('value.private_only', 'defined') }}"
       loop_control:
         label: "{{ item.key }}"
 
-- hosts: database:keycloak:airavata:portal_servers
+- hosts: database:keycloak:messaging:airavata:portal_servers
   name: Wait for the servers
   gather_facts: no
   tasks:

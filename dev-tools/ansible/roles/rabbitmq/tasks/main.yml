@@ -28,6 +28,7 @@
     tasks_from: restart_policy
   vars:
     service_name: rabbitmq-server
+    service_data_dir: /var/lib/rabbitmq
 
 - name: Start RabbitMQ
   systemd_service:

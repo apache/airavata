@@ -215,19 +215,6 @@
     dest: /etc/cron.daily/airavata-log-cap
     mode: "0755"
 
-- name: Create the settings directory of needrestart
-  file:
-    path: /etc/needrestart/conf.d
-    state: directory
-    mode: "0755"
-
-- name: Keep automatic security updates from restarting Airavata
-  copy:
-    dest: /etc/needrestart/conf.d/50-airavata.conf
-    mode: "0644"
-    content: |
-      $nrconf{override_rc}->{qr(^(airavata|zookeeper|kafka|rabbitmq-server))} = 0;
-
 - name: Start Airavata and its weekly restart
   systemd_service:
     name: "{{ item }}"
