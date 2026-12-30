@@ -61,7 +61,7 @@ servers:
   prod-scigap-airavata:
     project: cis250568
     description: "SciGaP production: only the ports prod-scigap-airavata needs"
-    flavor: m3.quad
+    flavor: m3.small
     boot_disk_gb: 200
     data_disk: prod-scigap-airavata-data
     data_disk_gb: 5000
@@ -73,7 +73,7 @@ servers:
   prod-scigap-portal:
     project: cis250568
     description: "SciGaP production: only the ports prod-scigap-portal needs"
-    flavor: m3.quad
+    flavor: m3.small
     boot_disk_gb: 240
     data_disk: prod-scigap-portal-data
     data_disk_gb: 5000

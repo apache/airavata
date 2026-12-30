@@ -30,7 +30,7 @@ airavata_helix_programs:
   - { name: realtime-monitor, main_class: org.apache.airavata.monitor.realtime.RealtimeMonitor }
 # A program starts only once these answer: database, ZooKeeper, Kafka, RabbitMQ
 airavata_dependencies: ["{{ db_server }} {{ db_server_port }}", "{{ messaging_server_address }} 2181", "{{ messaging_server_address }} 9092", "{{ messaging_server_address }} 5672"]
-# Most memory for the objects of one program, from the peaks of three days in December 2026
+# Java heap limit of each program
 airavata_api_server_heap: 1g
 airavata_helix_heap: 512m
 # The running log and its monthly archives, both kept on the data disk
