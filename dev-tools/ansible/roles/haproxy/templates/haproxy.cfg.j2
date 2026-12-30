@@ -1,5 +1,6 @@
 # {{ ansible_managed }}
-# Adds TLS to Airavata's API, for the portals and other clients
+# Adds TLS to Airavata's API, for the portals and other clients, and lets jobs
+# on the clusters report their status, but nothing else, to Kafka
 global
     log /dev/log local0
     user haproxy
@@ -20,3 +21,15 @@ frontend main
 
 backend api-server
     server api-server 127.0.0.1:{{ api_server_port }} check
+
+frontend job-reports
+    mode http
+    option httplog
+    bind *:8082
+    http-request deny unless { method POST } { path {{ job_status_publish_endpoint | urlsplit('path') }} }
+    http-request del-header Upgrade # an upgraded connection would pass unfiltered
+    default_backend kafka-rest-proxy
+
+backend kafka-rest-proxy
+    mode http
+    server kafka-rest-proxy 127.0.0.1:8083 check
