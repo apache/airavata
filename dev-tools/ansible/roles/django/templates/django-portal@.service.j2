@@ -10,8 +10,10 @@ User={{ user }}
 Group={{ group }}
 UMask=0022
 Environment=LANG=en_US.UTF-8
+# One worker process, unless timeout.conf of the portal says otherwise
+Environment=WEB_CONCURRENCY=1 REQUEST_TIMEOUT=300
 WorkingDirectory=/var/www/portals/django-%i-next/airavata-django-portal
-ExecStart=/var/www/portals/django-%i-next/venv/bin/gunicorn --workers 2 --threads 8 --timeout 300 --umask 0022 --access-logfile - --error-logfile - django_airavata.wsgi
+ExecStart=/var/www/portals/django-%i-next/venv/bin/gunicorn --threads 8 --timeout ${REQUEST_TIMEOUT} --umask 0022 --access-logfile - --error-logfile - django_airavata.wsgi
 Restart=always
 RestartSec=5
 

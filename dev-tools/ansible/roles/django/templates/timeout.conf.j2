@@ -1,3 +1,7 @@
 [Service]
-ExecStart=
-ExecStart={{ doc_root_dir }}/venv/bin/gunicorn --workers 2 --threads 8 --timeout {{ django_request_timeout }} --umask 0022 --access-logfile - --error-logfile - django_airavata.wsgi
+{% if django_workers is defined %}
+Environment=WEB_CONCURRENCY={{ django_workers }}
+{% endif %}
+{% if django_request_timeout is defined %}
+Environment=REQUEST_TIMEOUT={{ django_request_timeout }}
+{% endif %}

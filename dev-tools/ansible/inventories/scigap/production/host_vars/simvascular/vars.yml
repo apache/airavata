@@ -40,3 +40,4 @@ django_file_upload_max_file_size_mb: 2000
 django_tus_uploads: true
 django_user_data_archive_max_age_days: 75
 django_google_analytics_tracking_id: "UA-111528347-7"
+django_workers: 2

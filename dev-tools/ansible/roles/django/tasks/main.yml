@@ -176,19 +176,19 @@
     user: "{{ user }}"
     key: "{{ gateway_data_store_ssh_public_key }}"
 
-- name: Create the directory for the time limit
+- name: Create the directory for the portal's own limits
   file:
     path: "/etc/systemd/system/django-portal@{{ gateway_id }}.service.d"
     state: directory
     mode: "0755"
-  when: django_request_timeout is defined
+  when: django_workers is defined or django_request_timeout is defined
 
-- name: Set the time limit of requests
+- name: Set the worker processes and the time limit of requests
   template:
     src: timeout.conf.j2
     dest: "/etc/systemd/system/django-portal@{{ gateway_id }}.service.d/timeout.conf"
     mode: "0644"
-  when: django_request_timeout is defined
+  when: django_workers is defined or django_request_timeout is defined
   notify: restart portal
 
 - name: Start the portal

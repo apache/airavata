@@ -45,6 +45,10 @@
     daemon_reload: yes
   when: portal_units is changed
 
+- name: Restart the running portals with their new unit
+  command: systemctl try-restart django-portal@*.service
+  when: portal_units is changed
+
 - name: Create the portals' directory
   file:
     path: /var/www/portals

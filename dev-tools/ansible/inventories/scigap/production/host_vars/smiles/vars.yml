@@ -53,3 +53,4 @@ django_apps:
     repo: "https://github.com/yasithdev/smiles-django-portal.git"
     version: "{{ release_branch }}"
     frontend_dir: frontend
+django_workers: 2

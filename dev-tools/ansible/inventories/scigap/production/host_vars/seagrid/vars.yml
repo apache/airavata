@@ -49,3 +49,4 @@ django_extra_settings:
   GATEWAY_DATA_SHARED_DIRECTORIES:
     Shared:
       path: "{{ user_data_dir }}/seagrid/Shared"
+django_workers: 2
