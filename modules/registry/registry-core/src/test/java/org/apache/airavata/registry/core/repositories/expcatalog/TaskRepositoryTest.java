@@ -92,6 +92,7 @@ public class TaskRepositoryTest extends TestBase {
         taskModel.setTaskType(TaskTypes.JOB_SUBMISSION);
         taskModel.setParentProcessId(processId);
         taskModel.setSubTaskModel("subtask model".getBytes(StandardCharsets.UTF_8));
+        taskModel.setMaxRetry(2);
 
         TaskStatus taskStatus = new TaskStatus(TaskState.CREATED);
         taskStatus.setTimeOfStateChange(AiravataUtils.getCurrentTimestamp().getTime());
@@ -106,6 +107,7 @@ public class TaskRepositoryTest extends TestBase {
         TaskModel retrievedTask = taskRepository.getTask(taskId);
         assertEquals(TaskTypes.MONITORING, retrievedTask.getTaskType());
         assertArrayEquals("subtask model".getBytes(StandardCharsets.UTF_8), retrievedTask.getSubTaskModel());
+        assertEquals(2, retrievedTask.getMaxRetry());
         assertEquals(1, retrievedTask.getTaskStatusesSize());
         assertEquals(TaskState.CREATED, retrievedTask.getTaskStatuses().get(0).getState());
 

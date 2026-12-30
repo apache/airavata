@@ -60,6 +60,9 @@ public class TaskEntity implements Serializable {
     @Column(name = "SUB_TASK_MODEL")
     private byte[] subTaskModel;
 
+    @Column(name = "MAX_RETRY")
+    private int maxRetry;
+
     @OneToMany(targetEntity = TaskStatusEntity.class, cascade = CascadeType.ALL,
             mappedBy = "task", fetch = FetchType.EAGER)
     @OrderBy("timeOfStateChange ASC")
@@ -134,6 +137,14 @@ public class TaskEntity implements Serializable {
 
     public void setSubTaskModel(byte[] subTaskModel) {
         this.subTaskModel = subTaskModel;
+    }
+
+    public int getMaxRetry() {
+        return maxRetry;
+    }
+
+    public void setMaxRetry(int maxRetry) {
+        this.maxRetry = maxRetry;
     }
 
     public List<TaskStatusEntity> getTaskStatuses() {

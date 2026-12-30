@@ -322,7 +322,9 @@ public class PostWorkflowManager extends WorkflowManager {
                     logger.info("Received job records {}", partitionRecords.size());
 
                     for (ConsumerRecord<String, JobStatusResult> record : partitionRecords) {
-                        resultsByJob.computeIfAbsent(record.value().getJobId(), id -> new ArrayList<>()).add(record.value());
+                        if (record.value() != null) {
+                            resultsByJob.computeIfAbsent(record.value().getJobId(), id -> new ArrayList<>()).add(record.value());
+                        }
 
                         // This avoids kafka read thread to wait until processing is completed before committing
                         // There is a risk of missing 20 messages in case of a restart but this improves the robustness

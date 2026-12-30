@@ -33,6 +33,7 @@ import org.slf4j.LoggerFactory;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * TODO: Class level comments please
@@ -100,7 +101,9 @@ public class WorkflowOperator {
                     .setExpiry(WORKFLOW_EXPIRY_TIME)
                     .setTimeoutPerTask(TASK_EXPIRY_TIME)
                     .setNumConcurrentTasksPerInstance(20)
-                    .setMaxAttemptsPerTask(data.getRetryCount());
+                    .setMaxAttemptsPerTask(data.getRetryCount())
+                    // Clusters drop connections when many runs finish at once, so spread the retries
+                    .setTaskRetryDelay(ThreadLocalRandom.current().nextLong(10_000, 60_000));
 
 
             if (!globalParticipant) {

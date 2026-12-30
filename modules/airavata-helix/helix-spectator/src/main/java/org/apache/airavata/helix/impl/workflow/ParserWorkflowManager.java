@@ -403,6 +403,9 @@ public class ParserWorkflowManager extends WorkflowManager {
             for (TopicPartition partition : consumerRecords.partitions()) {
                 List<ConsumerRecord<String, ProcessCompletionMessage>> partitionRecords = consumerRecords.records(partition);
                 for (ConsumerRecord<String, ProcessCompletionMessage> record : partitionRecords) {
+                    if (record.value() == null) {
+                        continue;
+                    }
                     boolean success = process(record.value());
                     logger.info("Status of processing parser for experiment : " + record.value().getExperimentId() + " : " + success);
                     if (success) {

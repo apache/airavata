@@ -22,10 +22,16 @@ package org.apache.airavata.monitor.kafka;
 import org.apache.airavata.monitor.JobStatusResult;
 import org.apache.airavata.model.status.JobState;
 import org.apache.kafka.common.serialization.Deserializer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.Map;
 
+/** Reads "jobId,jobName,state,publisher". Returns null for anything else, as an exception would stop the consumer. */
 public class JobStatusResultDeserializer implements Deserializer<JobStatusResult> {
+
+    private static final Logger logger = LoggerFactory.getLogger(JobStatusResultDeserializer.class);
+
     @Override
     public void configure(Map<String, ?> map, boolean b) {
 
@@ -35,12 +41,17 @@ public class JobStatusResultDeserializer implements Deserializer<JobStatusResult
     public JobStatusResult deserialize(String s, byte[] bytes) {
         String deserializedData = new String(bytes);
         String[] parts = deserializedData.split(",");
-        JobStatusResult jobStatusResult = new JobStatusResult();
-        jobStatusResult.setJobId(parts[0]);
-        jobStatusResult.setJobName(parts[1]);
-        jobStatusResult.setState(JobState.valueOf(parts[2]));
-        jobStatusResult.setPublisherName(parts[3]);
-        return jobStatusResult;
+        try {
+            JobStatusResult jobStatusResult = new JobStatusResult();
+            jobStatusResult.setJobId(parts[0]);
+            jobStatusResult.setJobName(parts[1]);
+            jobStatusResult.setState(JobState.valueOf(parts[2]));
+            jobStatusResult.setPublisherName(parts[3]);
+            return jobStatusResult;
+        } catch (IllegalArgumentException | ArrayIndexOutOfBoundsException e) {
+            logger.warn("Ignoring an unreadable job status of {} bytes in {}", bytes.length, s);
+            return null;
+        }
     }
 
     @Override
