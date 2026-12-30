@@ -60,6 +60,9 @@ type SignIn struct {
 	ClientSecret string
 	HTTPClient   *http.Client
 
+	deviceStarts *addrLimiter
+	devicePolls  *addrLimiter
+
 	mu        sync.Mutex
 	endpoints *signInEndpoints
 }
@@ -67,6 +70,7 @@ type SignIn struct {
 type signInEndpoints struct {
 	Authorization string `json:"authorization_endpoint"`
 	Token         string `json:"token_endpoint"`
+	Device        string `json:"device_authorization_endpoint"`
 }
 
 // NewSignIn returns the sign-in routes for a CILogon client.
@@ -76,6 +80,10 @@ func NewSignIn(issuer, clientID, clientSecret string) *SignIn {
 		ClientID:     clientID,
 		ClientSecret: clientSecret,
 		HTTPClient:   &http.Client{Timeout: 15 * time.Second},
+		// Generous, since users behind one proxy share them: a start is one sign-in, and
+		// each sign-in then polls about every five seconds.
+		deviceStarts: newAddrLimiter(0.5, 30),
+		devicePolls:  newAddrLimiter(10, 60),
 	}
 }
 
@@ -89,6 +97,8 @@ func (s *SignIn) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/auth/cilogon", s.config)
 	mux.HandleFunc("POST /api/v1/auth/cilogon/token", s.exchange)
 	mux.HandleFunc("POST /api/v1/auth/cilogon/refresh", s.refresh)
+	mux.HandleFunc("POST /api/v1/auth/cilogon/device", s.startDevice)
+	mux.HandleFunc("POST /api/v1/auth/cilogon/device/token", s.pollDevice)
 }
 
 // SignInConfig is what the browser needs to send a user to CILogon.
@@ -216,7 +226,7 @@ func (s *SignIn) oauth(ctx context.Context, redirectURI string) (*oauth2.Config,
 	return &oauth2.Config{
 		ClientID:     s.ClientID,
 		ClientSecret: s.ClientSecret,
-		Endpoint:     oauth2.Endpoint{AuthURL: endpoints.Authorization, TokenURL: endpoints.Token},
+		Endpoint:     oauth2.Endpoint{AuthURL: endpoints.Authorization, TokenURL: endpoints.Token, DeviceAuthURL: endpoints.Device},
 		RedirectURL:  redirectURI,
 		Scopes:       SignInScopes,
 	}, nil

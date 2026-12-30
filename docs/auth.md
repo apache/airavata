@@ -153,7 +153,7 @@ Register a client at <https://cilogon.org/oauth2/register>:
 
 CILogon approves new clients manually. Once your client is approved, you will have a **client id** (`cilogon:/client_id/…`) and a **client secret**.
 
-The server can only introspect tokens that its client is allowed to see. The simplest arrangement is for users' tokens to be issued by the same client registration. If you use a separate public client, for example the one registered for `airavata-mcp`, confirm with CILogon that the server's client can introspect its tokens.
+The server can only introspect tokens that its client is allowed to see. The simplest arrangement is for users' tokens to be issued by the same client registration. If you use a separate public client, for example one registered for `airavata-mcp`, confirm with CILogon that the server's client can introspect its tokens.
 
 ### 2. Set the server's environment
 
@@ -248,6 +248,10 @@ The server's sign-in routes take no bearer token:
 | `GET /api/v1/auth/cilogon` | `{enabled, authorizationEndpoint, clientId, scope}`. `enabled` is `false` unless both `CILOGON_CLIENT_ID` and `CILOGON_CLIENT_SECRET` are set. |
 | `POST /api/v1/auth/cilogon/token` | `{code, codeVerifier, redirectUri}` → `{accessToken, refreshToken, expiresIn}`. `redirectUri` must be a `/dashboard/login/callback/` URL. |
 | `POST /api/v1/auth/cilogon/refresh` | `{refreshToken}` → new tokens |
+| `POST /api/v1/auth/cilogon/device` | Starts a device sign-in → `{deviceCode, userCode, verificationUri, verificationUriComplete, expiresIn, interval}` |
+| `POST /api/v1/auth/cilogon/device/token` | `{deviceCode}` → `200` with tokens once the user approves. Until then `202` with `{status}`: `authorization_pending`, or `slow_down` to add 5 seconds to the interval. `400` when the sign-in was denied or the code expired. |
+
+The device routes are limited per client address and answer `429` beyond that. Clients behind one reverse proxy share the allowance.
 
 A user's first sign-in creates their account, suspended. The dashboard shows a new user that they are waiting for approval until an administrator activates them (see [Activate users](#4-activate-users)).
 
@@ -288,10 +292,11 @@ For WebSocket routes, such as the [interactive auth](interactive-auth.md) subscr
 The MCP client handles sign-in for you and keeps the token refreshed:
 
 ```bash
-export AIRAVATA_MCP_OAUTH_CLIENT_ID=<the CILogon client id registered for airavata-mcp>
-airavata-mcp login            # opens a browser
-airavata-mcp login --device   # prints a code to enter on another device (for SSH sessions and HPC login nodes)
+export AIRAVATA_MCP_API_URL=https://airavata.example.edu
+airavata-mcp login --device   # prints a link and a code to approve in any browser
 ```
+
+It signs in through the server's device routes above, so it needs no client id or secret of its own. The server's CILogon client must be allowed to use the device flow.
 
 Tokens are stored in the OS keychain. `airavata-mcp logout` removes them. See [mcp.md](mcp.md#install-and-sign-in).
 

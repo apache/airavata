@@ -39,7 +39,17 @@ func fakeCILogon(t *testing.T) *httptest.Server {
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{
 			"issuer": srv.URL, "authorization_endpoint": srv.URL + "/authorize", "token_endpoint": srv.URL + "/oauth2/token",
+			"device_authorization_endpoint": srv.URL + "/oauth2/device_authorization",
 		})
+	})
+	mux.HandleFunc("POST /oauth2/device_authorization", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.PostFormValue("client_id") != "client-1" || r.PostFormValue("client_secret") != "secret-1" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"unauthorized_client","error_description":"incorrect password"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"device_code":"device-1","user_code":"ABC-DEF","expires_in":900,"interval":5,"verification_uri":"https://idp.example.org/device/"}`))
 	})
 	mux.HandleFunc("POST /oauth2/token", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
@@ -55,6 +65,12 @@ func fakeCILogon(t *testing.T) *httptest.Server {
 				r.PostForm.Get("redirect_uri") == "https://airavata.example.org/dashboard/login/callback/"
 		case "refresh_token":
 			ok = ok && r.PostForm.Get("refresh_token") == "refresh-1"
+		case "urn:ietf:params:oauth:grant-type:device_code":
+			if code := r.PostForm.Get("device_code"); ok && code != "device-1" {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": code})
+				return
+			}
 		default:
 			ok = false
 		}
@@ -141,4 +157,69 @@ func TestSignInExchangesAndRefreshes(t *testing.T) {
 	if code, _ := call(t, mux, http.MethodPost, "/api/v1/auth/cilogon/refresh", map[string]string{"refreshToken": "stale"}); code != http.StatusBadRequest {
 		t.Errorf("stale refresh = %d, want 400", code)
 	}
+}
+
+func TestDeviceSignIn(t *testing.T) {
+	idp := fakeCILogon(t)
+	mux := http.NewServeMux()
+	auth.NewSignIn(idp.URL, "client-1", "secret-1").Register(mux)
+
+	code, da := call(t, mux, http.MethodPost, "/api/v1/auth/cilogon/device", nil)
+	if code != http.StatusOK || da["deviceCode"] != "device-1" || da["userCode"] != "ABC-DEF" ||
+		da["verificationUri"] != "https://idp.example.org/device/" || da["interval"] != 5.0 {
+		t.Fatalf("start = %d %v", code, da)
+	}
+
+	// The fake identity provider answers any other device code with that code as its error.
+	for _, tc := range []struct {
+		deviceCode string
+		want       int
+		status     any
+	}{
+		{"authorization_pending", http.StatusAccepted, "authorization_pending"},
+		{"slow_down", http.StatusAccepted, "slow_down"},
+		{"access_denied", http.StatusBadRequest, 400.0},
+		{"expired_token", http.StatusBadRequest, 400.0},
+		{"invalid_grant", http.StatusBadRequest, 400.0},
+		{"", http.StatusBadRequest, 400.0},
+	} {
+		code, body := call(t, mux, http.MethodPost, "/api/v1/auth/cilogon/device/token", map[string]string{"deviceCode": tc.deviceCode})
+		if code != tc.want || body["status"] != tc.status || body["accessToken"] != nil {
+			t.Errorf("poll %q = %d %v, want %d %v", tc.deviceCode, code, body, tc.want, tc.status)
+		}
+	}
+
+	code, tokens := call(t, mux, http.MethodPost, "/api/v1/auth/cilogon/device/token", map[string]string{"deviceCode": "device-1"})
+	if code != http.StatusOK || tokens["accessToken"] != "access-1" || tokens["refreshToken"] != "refresh-1" {
+		t.Fatalf("approved poll = %d %v", code, tokens)
+	}
+	if exp, _ := tokens["expiresIn"].(float64); exp < 890 || exp > 900 {
+		t.Errorf("expiresIn = %v, want about 900", tokens["expiresIn"])
+	}
+}
+
+func TestDeviceSignInFailures(t *testing.T) {
+	idp := fakeCILogon(t)
+	for _, tc := range []struct {
+		id, secret string
+		want       int
+	}{{"", "", http.StatusNotFound}, {"client-1", "wrong", http.StatusBadGateway}} {
+		mux := http.NewServeMux()
+		auth.NewSignIn(idp.URL, tc.id, tc.secret).Register(mux)
+		if code, body := call(t, mux, http.MethodPost, "/api/v1/auth/cilogon/device", nil); code != tc.want {
+			t.Errorf("start with client %q = %d %v, want %d", tc.id, code, body, tc.want)
+		}
+	}
+}
+
+func TestDeviceSignInIsRateLimited(t *testing.T) {
+	idp := fakeCILogon(t)
+	mux := http.NewServeMux()
+	auth.NewSignIn(idp.URL, "client-1", "secret-1").Register(mux)
+	for range 100 {
+		if code, _ := call(t, mux, http.MethodPost, "/api/v1/auth/cilogon/device", nil); code == http.StatusTooManyRequests {
+			return
+		}
+	}
+	t.Error("100 sign-ins from one address were never limited")
 }
