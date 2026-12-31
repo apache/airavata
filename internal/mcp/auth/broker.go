@@ -90,7 +90,11 @@ func brokerPost(ctx context.Context, cfg Config, path string, in, out any) (int,
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	resp, err := cfg.HTTPClient.Do(req)
+	client := *cfg.HTTPClient
+	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return errors.New("refusing to redirect a sign-in request")
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return 0, fmt.Errorf("calling airavata-server: %w", err)
 	}
