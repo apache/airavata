@@ -21,31 +21,18 @@
 ---
 vhost_servername: "amos-gateway.org"
 gateway_id: "amp"
-tenant_domain: "amp"
 portal_title: "Atomic, Molecular, and Optical Science Gateway"
 admin_emails: "[('Sudhakar Pamidighantam', 'spamidig@gatech.edu'), ('Barry Schneider', 'bis@nist.gov'),('Kathryn Hamilton','kathryn.r.hamilton@ucdenver.edu')]"
 django_database_name: "django_ampgateway_next"
-oauth_client_key: "{{ vault_oauth_client_key }}"
-oauth_client_secret: "{{ vault_oauth_client_secret }}"
-auth_options:
-  password:
-    name: "Atomic, Molecular, and Optical Science Gateway"
-  external:
-    - name: "existing institution credentials"
-      idp_alias: "cilogon"
-      logo: "images/cilogon-logo-24x24-b.png"
 
-experiment_data_dir: "{{ user_data_dir }}/amp"
 gateway_data_store_ssh_public_key: "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCAfFAdLrGC/om63ipx9RhuzcGnMlVQkKsuy5NtUgK7I4OdTJ1Ck1H/ARBwiWNQy08GO2HETfM7StCROwW+tlZ6n+THBkbei4G8q6xV6UXlC3BJxuDlwkxnyOFSYEt8Qd2g8IC/X0qo9/m5Ea9Z5axzTk+n2OZlV87DrLheV+OVhgf+yYGVo9egTZ7Kg/TV/Hl1xeU5JgRcPPrLrWYn8vEQo7xT5boS3X9y2o7FgNTdUf5K10ZJ37RWcLQpzZ+7zEKs/P/I/QU+BUhxRRfnEf/4e4L3OFE36SQ4DSFmu3lKU4BcQQb3A6SfQGC1PwQdD5y9MUkpit4hMCSJLjVBTN3H"
-django_tus_uploads: true
-django_user_data_archive_max_age_days: 180
 django_google_analytics_tracking_id: "UA-177950242-1"
 django_extra_settings:
   TRECX:
     TRECX_APPLICATION_ID: "tRecX-parallel_7b3b3d0a-2308-47e2-a41a-bbc815fba373"
   GATEWAY_DATA_SHARED_DIRECTORIES:
     shared:
-      path: "{{ user_data_dir }}/amp/shared"
+      path: "{{ experiment_data_dir }}/shared"
 django_apps:
   - name: trecx-django-app
     repo: "https://github.com/gt-artisan/trecx-django-app.git" # private

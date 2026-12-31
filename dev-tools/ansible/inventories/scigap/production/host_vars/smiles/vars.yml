@@ -21,22 +21,13 @@
 ---
 vhost_servername: "js2.smiles.scigap.org"
 gateway_id: "smiles"
-tenant_domain: "smiles"
 portal_title: "SMILES Gateway"
 admin_emails: "[('Sudhakar Pamidighantam', 'spamidig@gatech.edu'), ('Eroma Abeysinghe', 'eroma@gatech.edu'),('Amar Flood','aflood@indiana.edu')]"
-oauth_client_key: "{{ vault_oauth_client_key }}"
-oauth_client_secret: "{{ vault_oauth_client_secret }}"
-auth_options:
-  password:
-    name: "SMILES Gateway"
-  external:
-    - name: "Existing Institution Credentials"
-      idp_alias: "cilogon"
-      logo: "images/cilogon-logo-24x24-b.png"
 
-experiment_data_dir: "{{ user_data_dir }}/smiles"
 gateway_data_store_ssh_public_key: "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCBya+UFROosd6bakQ9u44egbNI0n0aDgjNviif7c7HnUVT1NzmvTy4tqzWJOj5XFsZ0cvM8Csn/BazI93g9YvVxovPnH/gyu3gUZgV/XbV4ZRRmEFXV43K0CzSqRaAHMf7pLPsH4fyuWjKTuJDV3bUXdd75b0TetjzfKwT43moEmLG/G2Je3eMWZ37aHYaDcyCSPgOihZTiQebiqp4draZHvA/+DC4T7KUqRyty8XSW9Vdp8pW09NhY+J7fXg0jbN6W/mCD9OqG/jcPcPc7GpxnNNeUeCQ2yelzJ3UEgIIkO8vnTjotXGThPezRxGh537qCZRuOLpcwZBve+VrtVsT"
 gateway_data_store_resource_id: "scigap13.sciencegateways.iu.edu_6af5c97c-a593-443a-9ac4-fdaca1170304"
+# The server has no tusd, whose address would need a new DNS record, and a small disk
+django_tus_uploads: false
 django_file_upload_max_file_size_mb: 2000
 django_request_timeout: 600
 django_extra_settings:
@@ -47,7 +38,7 @@ django_extra_settings:
   CA_CERTS_PATH: "/etc/ssl/certs/ca-certificates.crt"
   GATEWAY_DATA_SHARED_DIRECTORIES:
     shared:
-      path: "{{ user_data_dir }}/smiles/Shared"
+      path: "{{ experiment_data_dir }}/Shared"
 django_apps:
   - name: smiles-django-portal
     repo: "https://github.com/yasithdev/smiles-django-portal.git"

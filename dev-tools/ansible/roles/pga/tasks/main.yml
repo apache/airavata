@@ -78,6 +78,13 @@
     force: no
   become: yes
 
+- name: Send the session cookie over HTTPS only
+  lineinfile:
+    path: "{{ doc_root_dir }}/.env"
+    regexp: "^SESSION_SECURE_COOKIE="
+    line: "SESSION_SECURE_COOKIE={{ vhost_ssl | lower }}"
+  become: yes
+
 - name: Hide the files with secrets from other users
   file: path="{{ doc_root_dir }}/{{ item }}" owner="{{user}}" group="www-data" mode="0640"
   loop:

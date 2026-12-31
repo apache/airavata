@@ -6,6 +6,7 @@ StartLimitIntervalSec=0
 
 [Service]
 User={{ user }}
+NoNewPrivileges=yes
 WorkingDirectory={{ deployment_dir }}/airavata-helix/apache-airavata-{{ item.name }}-{{ airavata_version }}/bin
 {% for address in airavata_dependencies %}
 ExecStartPre=/usr/bin/nc -z -w 3 {{ address }}

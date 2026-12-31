@@ -42,6 +42,19 @@
     update_cache: yes
     cache_valid_time: 3600
 
+- name: Let nobody sign in with a password
+  copy:
+    dest: /etc/ssh/sshd_config.d/10-keys-only.conf # the first file that sets it wins
+    mode: "0644"
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+  notify: reload ssh
+
+- name: Leave the firewall to the rules of Jetstream2
+  community.general.ufw:
+    state: disabled
+
 - name: Create the settings directory of the system log
   file:
     path: /etc/systemd/journald.conf.d

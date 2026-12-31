@@ -4,7 +4,7 @@
 
     SSLCertificateFile /etc/letsencrypt/live/{{ tusd_vhost_servername }}/fullchain.pem
     SSLCertificateKeyFile /etc/letsencrypt/live/{{ tusd_vhost_servername }}/privkey.pem
-    Include /etc/letsencrypt/options-ssl-apache.conf
+    Include /etc/apache2/https.conf
 
     RequestHeader set X-Forwarded-Proto "https"
     ProxyPreserveHost on

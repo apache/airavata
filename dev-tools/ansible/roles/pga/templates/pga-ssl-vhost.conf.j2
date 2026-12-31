@@ -37,5 +37,5 @@
     CustomLog {{ httpd_log_dir[ansible_os_family] }}/{{ gateway_id }}.requests.log combined
     SSLCertificateFile /etc/letsencrypt/live/{{ vhost_servername }}/fullchain.pem
     SSLCertificateKeyFile /etc/letsencrypt/live/{{ vhost_servername }}/privkey.pem
-    Include /etc/letsencrypt/options-ssl-apache.conf
+    Include /etc/apache2/https.conf
 </VirtualHost>

@@ -29,6 +29,21 @@
   loop: [deflate, headers, proxy, proxy_http, rewrite, ssl]
   notify: restart httpd
 
+- name: Copy what all HTTPS sites share
+  template:
+    src: https.conf.j2
+    dest: /etc/apache2/https.conf
+    mode: "0644"
+  notify: restart httpd
+
+- name: Hide the version of Apache
+  lineinfile:
+    path: /etc/apache2/conf-available/security.conf
+    regexp: "^{{ item.key }} "
+    line: "{{ item.key }} {{ item.value }}"
+  loop: "{{ {'ServerTokens': 'Prod', 'ServerSignature': 'Off'} | dict2items }}"
+  notify: restart httpd
+
 - import_role:
     name: service
     tasks_from: restart_policy

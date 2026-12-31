@@ -51,11 +51,11 @@ DATABASES = {
         }
     }
 }
-{% if django_secure_cookies %}
 
+SECRET_KEY = '{{ django_secret_key }}'
 CSRF_COOKIE_SECURE = True
+SESSION_COOKIE_SECURE = True
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
-{% endif %}
 
 # Django - Email settings
 # Uncomment and specify the following for sending emails (default email backend
@@ -84,40 +84,21 @@ KEYCLOAK_LOGOUT_URL = '{{ oauth_service_url }}/realms/{{ tenant_domain }}/protoc
 KEYCLOAK_VERIFY_SSL = True
 
 AUTHENTICATION_OPTIONS = {
-
-    {% if auth_options.password is defined %}
     'password': {
-        'name': '{{ auth_options.password.name }}',
-        {% if auth_options.password.logo is defined %}
-        'logo': '{{ auth_options.password.logo }}',
-        {% endif %}
-        {% if auth_options.password.hidden is defined %}
-        'hidden': {{ auth_options.password.hidden | ternary('True', 'False') }},
-        {% endif %}
+        'name': '{{ portal_title }}',
+        'hidden': {{ django_hide_password_login | ternary('True', 'False') }},
     },
-    {% endif %}
-    {% if auth_options.external is defined and auth_options.external %}
     'external': [
-        {% for external in auth_options.external %}
         {
-            'idp_alias': '{{ external.idp_alias }}',
-            'name': '{{ external.name }}',
-            {% if external.logo is defined %}
-            'logo': '{{ external.logo }}',
-            {% endif %}
-            {% if external.idp_token_url is defined %}
-            'idp_token_url': '{{ external.idp_token_url }}',
-            {% endif %}
-            {% if external.userinfo_url is defined %}
-            'userinfo_url': '{{ external.userinfo_url }}',
-            {% endif %}
+            'idp_alias': 'cilogon',
+            'name': 'Existing Institution Credentials',
+            'logo': 'images/cilogon-logo-24x24-b.png',
+            'idp_token_url': '{{ oauth_service_url }}/realms/{{ tenant_domain }}/broker/cilogon/token',
+            'userinfo_url': 'https://cilogon.org/oauth2/userinfo',
         },
-        {% endfor %}
-    ]
-    {% endif %}
+    ],
 }
 
-# Airavata API Configuration
 GATEWAY_ID = '{{ gateway_id }}'
 AIRAVATA_API_HOST = '{{ api_server_host }}'
 AIRAVATA_API_PORT = {{ api_server_tls_port }}
@@ -163,9 +144,7 @@ FILE_UPLOAD_MAX_FILE_SIZE = {{ django_file_upload_max_file_size_mb }} * 1024 * 1
 GOOGLE_ANALYTICS_TRACKING_ID = "{{ django_google_analytics_tracking_id }}"
 {% endif %}
 
-{% if django_user_data_archive_max_age_days and django_user_data_archive_max_age_days|int > 0 %}
-GATEWAY_USER_DATA_ARCHIVE_MAX_AGE_DAYS = {{ django_user_data_archive_max_age_days }}
-{% endif %}
+GATEWAY_USER_DATA_ARCHIVE_MAX_AGE_DAYS = {{ cleanup_max_age_days }}
 GATEWAY_USER_DATA_ARCHIVE_DIRECTORY = "{{ django_user_data_archive_directory }}"
 GATEWAY_USER_DATA_ARCHIVE_MINIMUM_ARCHIVE_SIZE_GB = {{ django_user_data_archive_minimum_archive_size_gb }}
 

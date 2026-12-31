@@ -27,7 +27,10 @@ group: "pga"
 doc_root_dir: "/var/www/portals/django-{{ gateway_id }}-next"
 django_database_name: "django_{{ gateway_id }}_next"
 gateway_data_store_resource_id: "gf4.ucs.indiana.edu_61552681-96f0-462a-a36c-a62a010bffc6"
-cilogon_userinfo_url: "https://cilogon.org/oauth2/userinfo"
+tenant_domain: "{{ gateway_id }}"
+oauth_client_key: "{{ vault_oauth_client_key }}"
+oauth_client_secret: "{{ vault_oauth_client_secret }}"
+django_secret_key: "{{ vault_django_secret_key }}"
 
 # Default email settings
 portal_email_host: "smtp.gmail.com"

@@ -1,10 +1,13 @@
 [Unit]
 Description=Airavata data catalog API
-After=network.target postgresql@16-main.service
+Wants=network-online.target
+After=network-online.target postgresql@16-main.service
+RequiresMountsFor={{ data_dir }}
 StartLimitIntervalSec=0
 
 [Service]
 User={{ user }}
+NoNewPrivileges=yes
 WorkingDirectory={{ data_catalog_dir }}
 ExecStart={{ java_home }}/bin/java -jar data-catalog-api-service.jar --spring.config.location=file:./application.properties
 StandardOutput=append:{{ data_catalog_dir }}/app.log

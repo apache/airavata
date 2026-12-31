@@ -23,3 +23,8 @@
   systemd_service:
     name: systemd-journald
     state: restarted
+
+- name: reload ssh
+  systemd_service:
+    name: ssh
+    state: reloaded

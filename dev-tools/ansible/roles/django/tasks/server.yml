@@ -49,6 +49,25 @@
   command: systemctl try-restart django-portal@*.service
   when: portal_units is changed
 
+- name: Keep the portals' user from becoming root
+  user:
+    name: "{{ user }}"
+    groups: []
+
+- name: Remove its permission to become root without a password
+  file:
+    path: /etc/sudoers.d/90-pga-nopasswd
+    state: absent
+
+# Of all accounts, only the portals' user and the web server open it
+- name: Create the directory of the users' files
+  file:
+    path: "{{ user_data_dir }}"
+    state: directory
+    owner: "{{ user }}"
+    group: www-data
+    mode: "0750"
+
 - name: Create the portals' directory
   file:
     path: /var/www/portals

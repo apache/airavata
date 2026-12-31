@@ -19,7 +19,7 @@
 #
 ---
 - name: Create user data dir {{ real_user_data_dir }}
-  file: path="{{ real_user_data_dir }}" state=directory owner="{{user}}" group="{{group}}" mode=0777
+  file: path="{{ real_user_data_dir }}" state=directory owner="{{user}}" group="www-data" mode="0750"
   become: yes
 
 - name: Symlink user data dir {{ user_data_dir }} to {{ real_user_data_dir }}
@@ -28,7 +28,7 @@
   when: user_data_dir != real_user_data_dir
 
 - name: Create experiment data dir {{ experiment_data_dir }}
-  file: path="{{ experiment_data_dir }}" state=directory owner="{{user}}" group="{{group}}" mode=0777
+  file: path="{{ experiment_data_dir }}" state=directory owner="{{user}}" group="www-data" mode="0770"
   become: yes
 
 - name: Copy pga config file

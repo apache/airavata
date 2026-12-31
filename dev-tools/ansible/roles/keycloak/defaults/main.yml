@@ -22,3 +22,9 @@
 keycloak_dir: "/opt/keycloak-{{ keycloak_version }}"
 keycloak_url: "https://github.com/keycloak/keycloak/releases/download/{{ keycloak_version }}/keycloak-{{ keycloak_version }}.tar.gz"
 keycloak_heap: "-Xms256m -Xmx1536m"
+keycloak_local_url: "http://127.0.0.1:{{ keycloak_port }}/auth"
+keycloak_realm_rules:
+  accessTokenLifespan: 1800
+  ssoSessionIdleTimeout: 3600
+  bruteForceProtected: true
+  adminEventsEnabled: true

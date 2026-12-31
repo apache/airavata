@@ -1,11 +1,13 @@
 [Unit]
 Description=tusd upload server
-After=network.target
+Wants=network-online.target
+After=network-online.target
 RequiresMountsFor={{ user_data_mount }}
 StartLimitIntervalSec=0
 
 [Service]
 User={{ user }}
+NoNewPrivileges=yes
 WorkingDirectory={{ tusd_log_dir }}
 ExecStart={{ tusd_dir }}/tusd -upload-dir {{ tusd_upload_dir }} -host 127.0.0.1 -port 10080 -behind-proxy -disable-download
 StandardOutput=append:{{ tusd_log_dir }}/tusd.log

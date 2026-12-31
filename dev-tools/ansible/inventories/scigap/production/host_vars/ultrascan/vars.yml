@@ -21,20 +21,7 @@
 ---
 vhost_servername: "django.ultrascan.scigap.org"
 gateway_id: "ultrascan"
-tenant_domain: "ultrascan"
 portal_title: "Ultrascan Portal"
 admin_emails: "[('Eroma Abeysinghe', 'eroma@gatech.edu')]"
-oauth_client_key: "{{ vault_oauth_client_key }}"
-oauth_client_secret: "{{ vault_oauth_client_secret }}"
-auth_options:
-  password:
-    name: "Ultrascan Gateway"
-  external:
-    - name: "Existing Institution Credentials"
-      idp_alias: "cilogon"
-      logo: "images/cilogon-logo-24x24-b.png"
 
-experiment_data_dir: "{{ user_data_dir }}/ultrascan"
 gateway_data_store_ssh_public_key: "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCloIIv+f8p/YbCyn0i1tOdwGW0mi/KdZCO8X0e7pPLhL7UZmrjKPCBWqlH92EKr6RnCENx5YCmmRm7DOqm1RuuER//2bxd5w+VmURAmuM1MdVpMocT6z9a51F9YEbfQfTLzES6fXyeRqq7aMljqYWovdM6uSFuIahvaTOwU0G/VrW0NBc411K0Kl1fWxpbPVy+ZCJJzCyP7JBV6sZMFFhT1/VQwsp1/0bBZwTPvaVwPcfibp65t99k4oxhGFVBhxBQ9KCki1uMr0sXJqB3udbBW26CFL9NHFttEuPjXRU+wQBkdsTfGzpbpjQZ7isCDDLWMMKiHXqwqU+6tH1biGUX"
-django_tus_uploads: true
-django_user_data_archive_max_age_days: 180

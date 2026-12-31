@@ -1,7 +1,8 @@
 [Unit]
 Description=Keycloak {{ keycloak_version }} ({{ keycloak_hostname }})
-Wants=mariadb.service
-After=network.target mariadb.service
+Wants=network-online.target mariadb.service
+After=network-online.target mariadb.service
+RequiresMountsFor={{ data_dir }}
 StartLimitIntervalSec=0
 
 [Service]

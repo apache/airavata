@@ -25,7 +25,8 @@ scigap.org ansible_host=149.165.151.145
 
 # One entry per gateway
 [django]
-ampgateway ansible_host=149.165.151.145
+amp ansible_host=149.165.151.145
+default ansible_host=149.165.151.145
 enveomics ansible_host=149.165.151.145
 geo ansible_host=149.165.151.145
 interactwel ansible_host=149.165.151.145
@@ -34,7 +35,6 @@ seagrid ansible_host=149.165.151.145
 simvascular ansible_host=149.165.151.145
 smiles ansible_host=149.165.159.125
 snowvision ansible_host=149.165.151.145
-testdrive ansible_host=149.165.151.145
 ultrascan ansible_host=149.165.151.145
 
 # The dREG team's own server

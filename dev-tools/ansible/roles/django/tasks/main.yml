@@ -26,6 +26,7 @@
     state: directory
     owner: "{{ user }}"
     group: "{{ group }}"
+    mode: "{{ '0755' if item == doc_root_dir else '0750' }}"
   loop:
     - "{{ doc_root_dir }}"
     - "{{ experiment_data_dir }}"

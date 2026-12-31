@@ -21,26 +21,12 @@
 ---
 vhost_servername: "portal.scigap.org"
 gateway_id: "default"
-tenant_domain: "default"
 portal_title: "SciGaP Testing Portal"
 admin_emails: "[('Eroma Abeysinghe', 'eroma@gatech.edu'),('Dimuthu Wannipurage', 'dimuthuw@gatech.edu'),('Lahiru Jayathilake', 'lahiruj@gatech.edu')]"
-oauth_client_key: "{{ vault_oauth_client_key }}"
-oauth_client_secret: "{{ vault_oauth_client_secret }}"
-auth_options:
-  password:
-    name: "SciGap"
-  external:
-    - name: "CILogon"
-      idp_alias: "cilogon"
-      idp_token_url: "{{ oauth_service_url }}/realms/{{ tenant_domain }}/broker/cilogon/token"
-      userinfo_url: "{{ cilogon_userinfo_url }}"
 
-experiment_data_dir: "{{ user_data_dir }}/testdrive"
+experiment_data_dir: "{{ user_data_dir }}/testdrive" # the name of the gateway when its experiments ran
 gateway_data_store_ssh_public_key: "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCSIv2FnJw4HhlEJRM1hX8aScc26xqSfiUaQh3LszZP4U5Uy3mGq5lSaXCm/X6bSuwcgGcd8V6YkHsT7b7LfdwY6ntfgA7h/Mrtj7/4gG+kYjLPkrSMOgwfPVivxPdQuqmvyrCCo5cWKmVs6PZI07AYENgbj8/r4cYPADtsKyro3ov1jT/QdWJWiCk3YWOespOxDAMIyefG5ZhExBF1giP6heRbTI2BJpY5zrJqk7EOzPK44yBMnhFl+jeskcvlNVMifY54onK+OGni4y9AoKJhfeMnyaqSReL11LlDkMmSy1gtASWv77IhUivRGY3Y51O6vJ43AQu0NlSaK3O/yBbL"
-django_user_data_archive_directory: "{{ experiment_data_dir }}/user-data-archives/default"
-portal_email_username: "noreply.cybershuttle@gmail.com"
-portal_email_password: "{{ vault_cybershuttle_email_password }}"
 django_extra_settings:
   GATEWAY_DATA_SHARED_DIRECTORIES:
     Shared:
-      path: "{{ user_data_dir }}/testdrive/Shared"
+      path: "{{ experiment_data_dir }}/Shared"

@@ -26,9 +26,8 @@ data_links:
   - path: "{{ user_data_dir }}"
     src: "{{ data_dir }}/gateway-user-data"
 
-# The hourly cleanup deletes experiments of these gateways after so many days
+# The hourly cleanup deletes experiments of these gateways after cleanup_max_age_days
 cleanup_gateways: [simvascular, microbial-genomes]
-cleanup_max_age_days: 365
 
 # Old addresses that lead to a portal's current one
 httpd_redirects:

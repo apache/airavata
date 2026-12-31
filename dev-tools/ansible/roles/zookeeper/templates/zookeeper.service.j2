@@ -1,16 +1,19 @@
 [Unit]
 Description=ZooKeeper
+Wants=network-online.target
+After=network-online.target
 RequiresMountsFor={{ data_dir }}
 StartLimitIntervalSec=0
 
 [Service]
 Type=forking
 User={{ user }}
+NoNewPrivileges=yes
 ExecStart={{ zookeeper_dir }}/bin/zkServer.sh start
 ExecStop={{ zookeeper_dir }}/bin/zkServer.sh stop
 SuccessExitStatus=143
 Restart=always
-RestartSec=5
+RestartSec=10
 TimeoutSec=300
 
 [Install]

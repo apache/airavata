@@ -88,3 +88,14 @@
     state: started
     enabled: yes
     daemon_reload: yes
+
+- name: Wait until Keycloak answers
+  uri:
+    url: "{{ keycloak_local_url }}/realms/master"
+  register: keycloak_answer
+  until: keycloak_answer is success
+  retries: 30
+  delay: 5
+  check_mode: no
+
+- import_tasks: realms.yml

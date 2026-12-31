@@ -6,6 +6,7 @@ StartLimitIntervalSec=0
 
 [Service]
 User={{ user }}
+NoNewPrivileges=yes
 WorkingDirectory={{ deployment_dir }}/api-orchestrator/apache-airavata-api-server-{{ airavata_version }}/bin
 Environment=AIRAVATA_HOME={{ deployment_dir }}/api-orchestrator/apache-airavata-api-server-{{ airavata_version }}
 {% for address in airavata_dependencies %}

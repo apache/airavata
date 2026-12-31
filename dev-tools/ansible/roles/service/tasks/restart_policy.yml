@@ -38,7 +38,7 @@
 
       [Service]
       Restart=always
-      RestartSec=5
+      RestartSec=10
   register: restart_policy
 
 - name: Reload systemd
