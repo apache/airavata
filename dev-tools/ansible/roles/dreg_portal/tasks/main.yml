@@ -1,0 +1,134 @@
+#
+#
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+
+---
+- import_role:
+    name: build
+  vars:
+    build_name: airavata-django-portal-dreg
+    build_repo: "{{ django_portal_repo }}"
+    build_version: "{{ django_portal_git_version }}"
+    build_dockerfile: "{{ build_dir }}/airavata-django-portal-dreg/Dockerfile"
+    build_options: "--target static --build-arg PORTAL_STATIC_PREFIX=/django/static"
+    build_output: "{{ build_dir }}/airavata-django-portal-dreg"
+
+- import_role:
+    name: build
+  vars:
+    build_name: dreg-djangoapp
+    build_repo: "{{ dreg_app_repo }}"
+    build_version: "{{ dreg_app_git_version }}"
+
+- name: Create the directory
+  file:
+    path: "{{ dreg_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Copy the portal and dREG's app
+  ansible.posix.synchronize:
+    src: "{{ build_dir }}/{{ item.from }}/"
+    dest: "{{ dreg_dir }}/{{ item.to }}/"
+    delete: yes
+    owner: no
+    group: no
+    use_ssh_args: yes
+    rsync_opts:
+      - "--omit-dir-times"
+      - "--exclude=.git"
+      - "--exclude=__pycache__"
+      - "--exclude=*.egg-info"
+      - "--exclude=/logs"
+      - "--exclude=/django_airavata/settings_local.py"
+  loop:
+    - {from: airavata-django-portal-dreg, to: airavata-django-portal}
+    - {from: dreg-djangoapp, to: dreg-djangoapp}
+  register: dreg_code
+  notify: restart dreg portal
+
+# The server's own Python is too old
+- name: Download uv, which installs Python
+  get_url:
+    url: "https://github.com/astral-sh/uv/releases/download/{{ uv_version }}/uv-x86_64-unknown-linux-gnu.tar.gz"
+    checksum: "{{ uv_checksum }}"
+    dest: "{{ dreg_dir }}/uv-{{ uv_version }}.tar.gz"
+    mode: "0644"
+
+- name: Install uv
+  unarchive:
+    src: "{{ dreg_dir }}/uv-{{ uv_version }}.tar.gz"
+    dest: "{{ dreg_dir }}"
+    remote_src: yes
+    extra_opts: [--one-top-level=bin, --strip-components=1]
+    creates: "{{ dreg_dir }}/bin/uv"
+
+- name: Create the virtual environment
+  command: "{{ dreg_dir }}/bin/uv venv --seed --managed-python -p 3.12 {{ dreg_dir }}/venv"
+  args:
+    creates: "{{ dreg_dir }}/venv/bin/pip"
+  environment:
+    UV_PYTHON_INSTALL_DIR: "{{ dreg_dir }}/python"
+  register: dreg_venv
+
+- name: Install the portal and its libraries
+  command: "{{ dreg_dir }}/venv/bin/pip install {{ item }}"
+  args:
+    chdir: "{{ dreg_dir }}/airavata-django-portal"
+  loop:
+    - -r requirements.txt -r requirements-mysql.txt gunicorn=={{ gunicorn_version }}
+    - --no-deps -e ../dreg-djangoapp -e ../dreg-djangoapp/plugin-local-accounts
+  changed_when: dreg_code is changed or dreg_venv is changed # pip always says so
+  notify: restart dreg portal
+
+- name: Copy the settings
+  template:
+    src: settings_local.py.j2
+    dest: "{{ dreg_dir }}/airavata-django-portal/django_airavata/settings_local.py"
+    mode: "0600"
+  notify: restart dreg portal
+
+- name: Bring the portal's database and files up to date
+  command: "{{ dreg_dir }}/venv/bin/python manage.py {{ item }}"
+  args:
+    chdir: "{{ dreg_dir }}/airavata-django-portal"
+  loop:
+    - migrate --noinput
+    - collectstatic --noinput --ignore node_modules
+  register: portal_command
+  changed_when: "'Applying ' in portal_command.stdout"
+  notify: restart dreg portal
+
+# Apache's Python is older than the portal's, so it only hands the requests on
+- name: Connect Apache to the portal
+  copy:
+    src: "{{ dreg_dir }}/dreg-djangoapp/server/relay_wsgi.py"
+    remote_src: yes
+    dest: "{{ dreg_wsgi_file }}"
+    mode: "0644"
+
+- name: Keep the portal and its jobs running
+  cron:
+    name: "{{ item.name }}"
+    job: "{{ item.job }}"
+  loop:
+    - name: dreg portal
+      job: "/bin/bash {{ dreg_dir }}/dreg-djangoapp/server/start.sh"
+    - name: dreg jobs
+      job: "cd {{ dreg_dir }}/airavata-django-portal && ../venv/bin/python -W ignore manage.py process_jobs > ../process_jobs.log 2>&1"

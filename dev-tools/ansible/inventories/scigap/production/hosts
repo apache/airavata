@@ -36,3 +36,7 @@ smiles ansible_host=149.165.159.125
 snowvision ansible_host=149.165.151.145
 testdrive ansible_host=149.165.151.145
 ultrascan ansible_host=149.165.151.145
+
+# The dREG team's own server
+[dreg_server]
+dreg ansible_host=149.165.171.97

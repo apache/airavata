@@ -32,6 +32,7 @@ after a crash and can be stopped without touching the others.
 | prod-scigap-portal | Apache, tusd, one service per Django portal | `django.yml` |
 | prod-scigap-portal | PHP-FPM with scigap.org | `pga-scigap-prod.yml` |
 | prod-smiles-portal | Apache, PostgreSQL, Redis, data catalog, SMILES portal and its upload worker | `django.yml` |
+| dreg, the dREG team's own | dREG portal, started by cron | `dreg.yml`, not in `site.yml` |
 
 Airavata's own programs are `airavata-api-server`, which holds the
 orchestrator, registry, credential store, profile and sharing services, and

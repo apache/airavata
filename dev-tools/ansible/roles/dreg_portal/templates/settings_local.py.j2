@@ -1,0 +1,104 @@
+{#
+#
+#
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+#}
+"""dREG's settings. Accounts, runs and jobs come from plugins, not from Airavata or Keycloak."""
+from django.db.backends.mysql.base import DatabaseWrapper
+from django.db.backends.mysql.features import DatabaseFeatures
+
+# This server's MariaDB 10.3 is older than Django 5.2 supports (10.5): skip its check and
+# RETURNING. Remove these three lines once MariaDB is upgraded.
+DatabaseWrapper.check_database_version_supported = lambda self: None
+DatabaseFeatures.can_return_columns_from_insert = False
+DatabaseFeatures.can_return_rows_from_bulk_insert = False
+
+SECRET_KEY = '{{ vault_django_secret_key }}'
+DEBUG = False
+ALLOWED_HOSTS = ['dreg.js2.scigap.org', 'dreg.dnasequence.org']
+DATABASES = {
+    'default': {
+        'ENGINE': 'django.db.backends.mysql',
+        'NAME': 'django_dreg',
+        'HOST': '127.0.0.1',
+        'PORT': '3306',
+        'USER': 'airavata',
+        'PASSWORD': '{{ vault_db_password }}',
+        'OPTIONS': {'charset': 'utf8mb4'},
+    }
+}
+SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = True
+
+EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
+EMAIL_HOST = 'smtp.gmail.com'
+EMAIL_PORT = 587
+EMAIL_USE_TLS = True
+EMAIL_HOST_USER = SERVER_EMAIL = DEFAULT_FROM_EMAIL = SYSTEM_ADMIN_EMAIL = 'dreg.gateway@gmail.com'
+EMAIL_HOST_PASSWORD = '{{ vault_portal_email_password }}'
+ADMINS = [('SciGaP Errors', 'bugs@scigap.org')]
+PORTAL_ADMINS = [
+    ('Rob Quick', 'rquick@iu.edu'),
+    ('Jun Wang', 'wang208@iu.edu'),
+    ('Eroma Abeysinghe', 'eroma@gatech.edu'),
+]
+
+GATEWAY_ID = 'cornelldna'
+PORTAL_TITLE = 'dREG Portal'
+PORTAL_BASE_URL = 'https://dreg.dnasequence.org/django'
+LOGIN_URL = '/django/auth/login'
+KEYCLOAK_LOGOUT_URL = '/django/'
+STATIC_URL = '/django/static/'
+STATIC_ROOT = '{{ dreg_static_dir }}'
+MEDIA_URL = '/django/media/'
+MEDIA_ROOT = '{{ dreg_media_dir }}'
+AUTHENTICATION_OPTIONS = {'password': {'name': 'dREG'}}
+HIDDEN_AIRAVATA_APPS = ['django_airavata_dataparsers']
+GOOGLE_ANALYTICS_TRACKING_ID = 'UA-111528347-3'
+
+GATEWAY_DATA_STORE_DIR = GATEWAY_DATA_DIR = '{{ user_data_dir }}/cornelldna'
+GATEWAY_DATA_STORE_RESOURCE_ID = 'local'
+FILE_UPLOAD_TEMP_DIR = '{{ user_data_dir }}/cornell-dnasequence/tmp/'
+FILE_UPLOAD_MAX_FILE_SIZE = 1024 * 1024 * 1024
+
+PORTAL_PLUGINS = [
+    'plugin_local_accounts',
+    'airavata_django_portal_sdk.plugin_local_records',
+    'airavata_django_portal_sdk.plugin_local_jobsub',
+]
+PORTAL_SERVICES = {
+    'accounts': 'plugin_local_accounts.clients.Accounts',
+    'groups': 'plugin_local_accounts.clients.Groups',
+    'profiles': 'plugin_local_accounts.clients.Profiles',
+    'records': 'airavata_django_portal_sdk.plugin_local_records.records.Records',
+    'jobsub': 'airavata_django_portal_sdk.plugin_local_jobsub.jobs.Jobsub',
+}
+AUTHENTICATION_BACKENDS = ['plugin_local_accounts.auth.ProfileBackend']
+SSH_JOB_SUBMISSION = {'SSH_KEY_PATH': '/home/{{ ansible_user }}/.ssh/id_ed25519'}
+GATEWAY_GROUPS = {
+    'adminsGroupId': 'Admin_Users_1b4e2c8d-e272-483a-9111-d05e5a72623d',
+    'readOnlyAdminsGroupId': 'Read_Only_Admin_Users_95009de9-5e54-4bb2-8623-b0c738983ab9',
+    'defaultGatewayUsersGroupId': 'Gateway_Users_aa862971-2d4a-4bcf-91c9-b998ece81559',
+}
+
+# unused, but the portal's settings expect them
+KEYCLOAK_CLIENT_ID = KEYCLOAK_CLIENT_SECRET = KEYCLOAK_AUTHORIZE_URL = KEYCLOAK_TOKEN_URL = KEYCLOAK_USERINFO_URL = ''
+KEYCLOAK_VERIFY_SSL = True
+AIRAVATA_API_HOST = PROFILE_SERVICE_HOST = 'none.invalid'
+AIRAVATA_API_PORT, PROFILE_SERVICE_PORT = 9930, 8962
+AIRAVATA_API_SECURE = PROFILE_SERVICE_SECURE = False
