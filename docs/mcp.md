@@ -13,10 +13,17 @@ It speaks MCP 2026-07-28 and stays compatible with 2025-11-25 clients. This is P
 ```bash
 go build -o bin/airavata-mcp ./cmd/airavata-mcp
 export AIRAVATA_MCP_API_URL=https://airavata.example.edu
-export AIRAVATA_MCP_OAUTH_CLIENT_ID=<the public CILogon client id registered for airavata-mcp>
-bin/airavata-mcp login            # browser sign-in (PKCE + loopback redirect)
-bin/airavata-mcp login --device   # on an SSH session or HPC login node
+bin/airavata-mcp login --device   # prints a link and a code to approve in any browser
 ```
+
+Sign-in goes through `airavata-server`, which holds the CILogon client secret, so you need only the server's URL.
+The server must have `CILOGON_CLIENT_ID` and `CILOGON_CLIENT_SECRET` set, and its CILogon client must be allowed to
+use the device flow. The URL must be `https` unless the server is on your own machine.
+
+To sign in with CILogon directly instead, set `AIRAVATA_MCP_OAUTH_CLIENT_ID` to a **public** client registered for
+`airavata-mcp`. `login` then opens a browser (PKCE and a loopback redirect), and `login --device` uses the device
+flow. Do not set it to the server's own client id: that client needs a secret, and CILogon answers
+`unauthorized_client`. Set the same value when you sign in and when you run the server.
 
 The access and refresh tokens are stored in the OS keychain and refreshed automatically. `airavata-mcp logout`
 removes them. For CI, automated runs, or background agents you can set `AIRAVATA_MCP_TOKEN` instead (supporting both
@@ -43,7 +50,7 @@ Every flag has an environment variable; a flag wins over its variable.
 | `--api-url` | `AIRAVATA_MCP_API_URL` | `http://localhost:9095` | `airavata-server` base URL |
 | (none) | `AIRAVATA_MCP_TOKEN` | | Overrides the keychain token (supports CILogon and service account tokens) |
 | `--oauth-issuer` | `AIRAVATA_MCP_OAUTH_ISSUER` | `https://cilogon.org` | OpenID Connect issuer used by `login` |
-| `--oauth-client-id` | `AIRAVATA_MCP_OAUTH_CLIENT_ID` | | Public client id used by `login` |
+| `--oauth-client-id` | `AIRAVATA_MCP_OAUTH_CLIENT_ID` | | Public client id for signing in with CILogon directly. Empty signs in through `airavata-server` |
 | `--allow-write` / `--read-only` | `AIRAVATA_MCP_ALLOW_WRITE` | read-only | Write tools are not even listed without it |
 | `--toolsets` | `AIRAVATA_MCP_TOOLSETS` | `compute,applications,data,processes` | `sharing` is opt-in |
 | `--lockdown` | `AIRAVATA_MCP_LOCKDOWN` | off | Hide descriptions written by anyone outside you and your groups |
