@@ -70,6 +70,7 @@ servers:
     open_ports: [22, 80, 8082, 8930, 9930]
     restricted_ports: [7878, 8962]
     restricted_port_clients: [149.165.151.145, 10.1.216.233, 149.165.159.125, 149.165.171.64]
+    port_client_pairs: [[8962, 149.165.171.97]] # the dREG portal, on its team's own server
   prod-scigap-portal:
     project: cis250568
     description: "SciGaP production: only the ports prod-scigap-portal needs"

@@ -45,6 +45,8 @@
           {'protocol': 'tcp', 'port_range_min': {{ port }}, 'port_range_max': {{ port }}, 'remote_ip_prefix': '{{ everyone }}'},
           {% endfor %}{% for port, client in item.value.restricted_ports | default([]) | product(item.value.restricted_port_clients | default([])) %}
           {'protocol': 'tcp', 'port_range_min': {{ port }}, 'port_range_max': {{ port }}, 'remote_ip_prefix': '{{ client }}/32'},
+          {% endfor %}{% for port, client in item.value.port_client_pairs | default([]) %}
+          {'protocol': 'tcp', 'port_range_min': {{ port }}, 'port_range_max': {{ port }}, 'remote_ip_prefix': '{{ client }}/32'},
           {% endfor %}]
       loop: "{{ servers | dict2items | selectattr('value.open_ports', 'defined') }}"
       loop_control:
