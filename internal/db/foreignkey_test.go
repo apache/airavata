@@ -61,8 +61,10 @@ func TestForeignKeyDirections(t *testing.T) {
 		// carries no foreign key at all: a column cannot reference four resource
 		// tables, nor users and groups at once. The services delete a record's shares
 		// with the record, and a group's shares with the group.
+		{"application_templates", "user_id", "users", "user_id"},
 		{"application_template_inputs", "template_id", "application_templates", "template_id"},
 		{"application_template_outputs", "template_id", "application_templates", "template_id"},
+		{"batch_application_deployments", "user_id", "users", "user_id"},
 		{"batch_application_deployments", "cluster_id", "slurm_clusters", "slurm_cluster_id"},
 		{"batch_application_deployments", "template_id", "application_templates", "template_id"},
 		{"batch_application_deployments", "default_batch_job_config_id", "batch_job_configs", "batch_job_config_id"},

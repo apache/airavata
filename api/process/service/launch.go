@@ -218,7 +218,7 @@ func (s *LaunchService) launchBatchProcess(ctx context.Context, process *dto.Res
 
 	batchDeployment, err := s.batchDeploymentService.Get(ctx, *batchProcess.DeploymentID)
 	if err != nil {
-		return fmt.Errorf("Failed to get batch deployment %s: %v", *batchProcess.DeploymentID, err)
+		return fmt.Errorf("Failed to get batch deployment %s: %w", *batchProcess.DeploymentID, err)
 	}
 
 	if batchDeployment == nil {
@@ -232,7 +232,7 @@ func (s *LaunchService) launchBatchProcess(ctx context.Context, process *dto.Res
 	template, err := s.templateService.Get(ctx, *batchDeployment.TemplateID)
 
 	if err != nil {
-		return fmt.Errorf("Failed to get template %s: %v", *batchDeployment.TemplateID, err)
+		return fmt.Errorf("Failed to get template %s: %w", *batchDeployment.TemplateID, err)
 	}
 
 	if template == nil {

@@ -31,8 +31,6 @@ import (
 
 	"github.com/apache/airavata/internal/mcp/client"
 	"github.com/apache/airavata/internal/mcp/confirm"
-	"github.com/apache/airavata/internal/mcp/estimate"
-	"github.com/apache/airavata/internal/mcp/tools/applications"
 	tk "github.com/apache/airavata/internal/mcp/tools/toolkit"
 )
 
@@ -44,12 +42,9 @@ func Register(s *mcp.Server, d *tk.Deps) {
 	tk.Write(s, d, tk.Def{Name: "update_partition", Title: "Update a partition",
 		Description: "Change a cluster partition's limits or description (admins only). Only the fields given change. Asks the user to confirm."},
 		preparePartition(d))
-	tk.Write(s, d, tk.Def{Name: "register_application", Title: "Register an application",
-		Description: "Create an application template and its deployments from a proposal_handle returned by draft_application or convert_sbatch_script (admins only). Asks the user to confirm. Each handle registers at most once."},
-		prepareApplication(d))
-	tk.Write(s, d, tk.Def{Name: "update_deployment", Title: "Update a deployment",
-		Description: "Change a deployment's run section or default resources (admins only). Only the fields given change. Asks the user to confirm, showing old and new values."},
-		prepareDeployment(d))
+	tk.Write(s, d, tk.Def{Name: "set_application_visibility", Title: "Make an application public or private",
+		Description: "Make an application, or one deployment of it, public to every Airavata user or private to its owner (admins only). A deployment can be public only if its application is. Review its run section first: it runs under the cluster login of whoever launches it. Asks the user to confirm, showing the run section."},
+		prepareVisibility(d))
 }
 
 type partitionIn struct {
@@ -237,120 +232,45 @@ func preparePartition(d *tk.Deps) tk.Prepare[updatePartitionIn, createdOut] {
 	}
 }
 
-type registerIn struct {
-	ProposalHandle string `json:"proposal_handle" jsonschema:"handle from draft_application or convert_sbatch_script"`
+type visibilityIn struct {
+	ApplicationID string `json:"application_id,omitempty" jsonschema:"the application to change; give this or deployment_id"`
+	DeploymentID  string `json:"deployment_id,omitempty" jsonschema:"the deployment to change; give this or application_id"`
+	Public        bool   `json:"public" jsonschema:"true for every user, false for the owner and admins only"`
 }
 
-func prepareApplication(d *tk.Deps) tk.Prepare[registerIn, createdOut] {
-	return func(ctx context.Context, principal string, in registerIn) (*tk.Proposal[createdOut], error) {
-		payload, err := d.Store.Get(principal, applications.AppKind, in.ProposalHandle)
-		if err != nil {
-			return nil, err
+func prepareVisibility(d *tk.Deps) tk.Prepare[visibilityIn, createdOut] {
+	return func(ctx context.Context, _ string, in visibilityIn) (*tk.Proposal[createdOut], error) {
+		if (in.ApplicationID == "") == (in.DeploymentID == "") {
+			return nil, errors.New("give either application_id or deployment_id")
 		}
-		p := payload.(*applications.AppProposal)
-		return &tk.Proposal[createdOut]{Message: p.Describe(), Run: func(ctx context.Context, _ confirm.Values) (createdOut, []string, error) {
-			return registerApplication(ctx, d, principal, in.ProposalHandle)
-		}}, nil
-	}
-}
-
-func registerApplication(ctx context.Context, d *tk.Deps, principal, handle string) (createdOut, []string, error) {
-	claim, err := d.Store.Claim(principal, applications.AppKind, handle)
-	if err != nil {
-		return createdOut{}, nil, err
-	}
-	p := claim.Payload.(*applications.AppProposal)
-	var created []string
-	templateID := claim.Progress["template_id"]
-	if templateID == "" {
-		t, err := client.JSON[client.TemplateResponse](d.API.CreateApplicationTemplateWithResponse(ctx, p.TemplateRequest()))
-		if err != nil {
-			claim.Release()
-			return createdOut{}, nil, err
+		word := "private: only its owner and admins will see it"
+		if in.Public {
+			word = "public: every Airavata user will be able to use it"
 		}
-		templateID = t.TemplateId.String()
-		claim.Record("template_id", templateID)
-	}
-	created = append(created, templateID)
-	tid, _ := client.ParseUUID("template_id", templateID)
-	for i, dep := range p.Deployments {
-		key := fmt.Sprintf("deployment_%d", i)
-		if id := claim.Progress[key]; id != "" {
-			created = append(created, id)
-			continue
+		body := client.VisibilityRequest{Public: in.Public}
+		if in.ApplicationID != "" {
+			t, err := d.Template(ctx, in.ApplicationID)
+			if err != nil {
+				return nil, tk.NotFound(err, "application", in.ApplicationID)
+			}
+			msg := fmt.Sprintf("Make application %q (owner %s) %s. Its deployments keep their own visibility.", tk.Str(t.TemplateName), str(t.OwnerId), word)
+			return &tk.Proposal[createdOut]{Message: msg, Run: func(ctx context.Context, _ confirm.Values) (createdOut, []string, error) {
+				if _, err := client.JSON[client.TemplateResponse](d.API.SetApplicationTemplateVisibilityWithResponse(ctx, t.TemplateId, body)); err != nil {
+					return createdOut{}, nil, err
+				}
+				return createdOut{ID: in.ApplicationID, Message: "Application visibility changed."}, []string{in.ApplicationID}, nil
+			}}, nil
 		}
-		body, err := applications.DeploymentRequest(tid, dep)
-		if err != nil {
-			claim.Release()
-			return createdOut{}, created, err
-		}
-		r, err := client.JSON[client.BatchDeploymentResponse](d.API.CreateBatchDeploymentWithResponse(ctx, body))
-		if err != nil {
-			claim.Release()
-			return createdOut{}, created, fmt.Errorf("template %s was created, but deployment %d on %s failed (calling register_application again with the same handle resumes): %w", templateID, i+1, dep.ClusterName, err)
-		}
-		claim.Record(key, r.DeploymentId.String())
-		created = append(created, r.DeploymentId.String())
-	}
-	claim.Finish()
-	return createdOut{ID: templateID, Created: created, Message: "Application registered. Researchers can now plan_run it."}, created, nil
-}
-
-type updateDeploymentIn struct {
-	DeploymentID string            `json:"deployment_id"`
-	RunSection   *string           `json:"run_section,omitempty"`
-	Resources    *estimate.Request `json:"default_resources,omitempty" jsonschema:"fields given here replace the deployment's defaults"`
-}
-
-func prepareDeployment(d *tk.Deps) tk.Prepare[updateDeploymentIn, createdOut] {
-	return func(ctx context.Context, _ string, in updateDeploymentIn) (*tk.Proposal[createdOut], error) {
-		cur, err := d.Deployment(ctx, in.DeploymentID)
+		dep, err := d.Deployment(ctx, in.DeploymentID)
 		if err != nil {
 			return nil, tk.NotFound(err, "deployment", in.DeploymentID)
 		}
-		if cur.TemplateId == nil || cur.SlurmClusterId == nil {
-			return nil, errors.New("the deployment names no template or cluster")
-		}
-		draft := applications.DeploymentDraft{ClusterID: cur.SlurmClusterId.String(),
-			RunSection: cur.SlurmRunSection, Job: estimate.FromResponse(cur.DefaultBatchJobConfig)}
-		var changes []string
-		if in.RunSection != nil && *in.RunSection != draft.RunSection {
-			changes = append(changes, "run section:\n--- old\n"+draft.RunSection+"\n+++ new\n"+*in.RunSection)
-			draft.RunSection = *in.RunSection
-		}
-		if in.Resources != nil {
-			before := draft.Job
-			draft.Job = draft.Job.Overlay(*in.Resources)
-			changes = append(changes, fmt.Sprintf("default resources: walltime %d -> %d min, cores %d -> %d, GPUs %d -> %d, allocation %s -> %s, partition %s -> %s",
-				before.WallTimeMinutes, draft.Job.WallTimeMinutes, before.Cores(), draft.Job.Cores(), before.GPUs(), draft.Job.GPUs(), before.Allocation, draft.Job.Allocation,
-				tk.Str(before.Partition), tk.Str(draft.Job.Partition)))
-		}
-		if len(changes) == 0 {
-			return nil, errors.New("no fields to change were given")
-		}
-		tmpl, err := d.Template(ctx, cur.TemplateId.String())
-		if err != nil {
-			return nil, err
-		}
-		check := &applications.AppProposal{Name: tk.Str(tmpl.TemplateName), Deployments: []applications.DeploymentDraft{draft}}
-		for _, ti := range tmpl.Inputs {
-			check.Inputs = append(check.Inputs, applications.InputDraft{Name: ti.InputName, Type: string(ti.InputType)})
-		}
-		check.Validate(ctx, d)
-		if len(check.Problems) > 0 {
-			return nil, fmt.Errorf("the updated deployment is not valid: %s", strings.Join(check.Problems, "; "))
-		}
-		body, err := applications.DeploymentRequest(*cur.TemplateId, check.Deployments[0])
-		if err != nil {
-			return nil, err
-		}
-		msg := fmt.Sprintf("Update the deployment of %s on %s (%s). Every future run of it is affected.\n%s",
-			check.Name, check.Deployments[0].ClusterName, in.DeploymentID, strings.Join(changes, "\n"))
+		msg := fmt.Sprintf("Make deployment %s (owner %s) %s.\nRun section:\n%s", in.DeploymentID, str(dep.OwnerId), word, dep.SlurmRunSection)
 		return &tk.Proposal[createdOut]{Message: msg, Run: func(ctx context.Context, _ confirm.Values) (createdOut, []string, error) {
-			if _, err := client.JSON[client.BatchDeploymentResponse](d.API.UpdateBatchDeploymentWithResponse(ctx, cur.DeploymentId, body)); err != nil {
+			if _, err := client.JSON[client.BatchDeploymentResponse](d.API.SetBatchDeploymentVisibilityWithResponse(ctx, dep.DeploymentId, body)); err != nil {
 				return createdOut{}, nil, err
 			}
-			return createdOut{ID: in.DeploymentID, Message: "Deployment updated."}, []string{in.DeploymentID}, nil
+			return createdOut{ID: in.DeploymentID, Message: "Deployment visibility changed."}, []string{in.DeploymentID}, nil
 		}}, nil
 	}
 }

@@ -149,7 +149,7 @@ func resolveTargets(ctx context.Context, d *tk.Deps, req *mcp.CallToolRequest, p
 			}
 		}
 		if len(candidates) == 0 {
-			return nil, nil, nil, fmt.Errorf("application %s has no deployment%s; an admin has to deploy it first", in.TemplateID, onCluster(in.ClusterID))
+			return nil, nil, nil, fmt.Errorf("application %s has no deployment you can use%s; deploy it first", in.TemplateID, onCluster(in.ClusterID))
 		}
 	default:
 		return nil, nil, nil, errors.New("give application_id (from list_applications) or deployment_id")

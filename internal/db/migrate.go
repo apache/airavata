@@ -149,8 +149,22 @@ func Entities() []any {
 // indexes but never drops or narrows anything. Production schema changes belong in
 // versioned migrations.
 func AutoMigrate(gdb *gorm.DB) error {
+	// Applications registered before they had owners were for everyone, so they become
+	// public, as migration 0032 makes them. Only the run that adds the columns does this:
+	// later, a private application is one its owner has not had published.
+	var publish []any
+	for _, m := range []any{&applicationmodel.Template{}, &applicationmodel.BatchDeployment{}} {
+		if gdb.Migrator().HasTable(m) && !gdb.Migrator().HasColumn(m, "is_public") {
+			publish = append(publish, m)
+		}
+	}
 	if err := gdb.AutoMigrate(Entities()...); err != nil {
 		return err
+	}
+	for _, m := range publish {
+		if err := gdb.Model(m).Where("1 = 1").Update("is_public", true).Error; err != nil {
+			return err
+		}
 	}
 	if err := seedRolePermissions(gdb); err != nil {
 		return err

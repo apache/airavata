@@ -126,6 +126,11 @@ type TemplateResponse struct {
 	TemplateDescription *string             `json:"templateDescription"`
 	Inputs              []TemplateInputDTO  `json:"inputs"`
 	Outputs             []TemplateOutputDTO `json:"outputs"`
+
+	// OwnerID is who registered it; null when it has no owner. Public says whether every
+	// user may use it, rather than only its owner and administrators.
+	OwnerID *string `json:"ownerId"`
+	Public  bool    `json:"public"`
 }
 
 func ToTemplateResponse(t *model.Template) TemplateResponse {
@@ -159,6 +164,8 @@ func ToTemplateResponse(t *model.Template) TemplateResponse {
 		TemplateDescription: t.TemplateDescription,
 		Inputs:              inputs,
 		Outputs:             outputs,
+		OwnerID:             t.OwnerID,
+		Public:              t.Public,
 	}
 }
 
@@ -192,6 +199,21 @@ func ToOutputEntities(in []TemplateOutputDTO) []model.TemplateOutput {
 		})
 	}
 	return out
+}
+
+// VisibilityRequest makes a template or a deployment public or private.
+type VisibilityRequest struct {
+	Public *bool `json:"public"`
+}
+
+// Validate implements httpx.Validator. The field is required, so an empty body cannot
+// silently make something private.
+func (r *VisibilityRequest) Validate() []httpx.FieldError {
+	var c httpx.Constraints
+	if r.Public == nil {
+		c.Add("public", "Public cannot be null")
+	}
+	return c.Fields()
 }
 
 // BatchJobConfigRequest is the resource request carried by a deployment or process.
@@ -340,6 +362,11 @@ type BatchDeploymentResponse struct {
 	SlurmClusterID        *string                 `json:"slurmClusterId"`
 	SlurmRunSection       string                  `json:"slurmRunSection"`
 	DefaultBatchJobConfig *BatchJobConfigResponse `json:"defaultBatchJobConfig"`
+
+	// OwnerID is who registered it; null when it has no owner. Public says whether every
+	// user may use it, rather than only its owner and administrators.
+	OwnerID *string `json:"ownerId"`
+	Public  bool    `json:"public"`
 }
 
 func ToBatchDeploymentResponse(d *model.BatchDeployment) BatchDeploymentResponse {
@@ -349,6 +376,8 @@ func ToBatchDeploymentResponse(d *model.BatchDeployment) BatchDeploymentResponse
 		SlurmClusterID:        d.ClusterID,
 		SlurmRunSection:       d.SlurmRunSection,
 		DefaultBatchJobConfig: ToBatchJobConfigResponse(d.DefaultBatchJobConfig),
+		OwnerID:               d.OwnerID,
+		Public:                d.Public,
 	}
 }
 

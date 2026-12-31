@@ -178,6 +178,8 @@ func (f *fakeAPI) handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/processes/{id}/jupyter-server", func(w http.ResponseWriter, _ *http.Request) {
 		j(w, 200, map[string]any{"processId": processID, "linked": f.linked, "baseUrl": "/jupyter/", "token": jupyterToken})
 	})
+	mux.HandleFunc("POST /api/v1/application-templates", func(w http.ResponseWriter, _ *http.Request) { j(w, 201, template) })
+	mux.HandleFunc("POST /api/v1/slurm-deployments", func(w http.ResponseWriter, _ *http.Request) { j(w, 201, deployment) })
 	mux.HandleFunc("GET /api/v1/slurm-deployments", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("templateId") == notebookTemplateID {
 			j(w, 200, []any{notebookDeployment})
@@ -323,14 +325,14 @@ func TestToolsets(t *testing.T) {
 		t.Errorf("read-only default toolsets list %d tools, want 18: %v", len(names), names)
 	}
 	for _, n := range names {
-		if n == "launch_process" || n == "launch_notebook" || n == "cancel_process" || n == "register_dataset" || n == "download_data_product" || n == "register_cluster_config" {
+		if n == "launch_process" || n == "launch_notebook" || n == "cancel_process" || n == "register_dataset" || n == "register_application" || n == "update_deployment" || n == "download_data_product" || n == "register_cluster_config" {
 			t.Errorf("write tool %s listed without --allow-write", n)
 		}
 	}
 
 	write := newHarness(t, writePolicy(), nil)
-	if n := len(toolNames(t, write.sess)); n != 24 {
-		t.Errorf("default toolsets with --allow-write list %d tools, want 24", n)
+	if n := len(toolNames(t, write.sess)); n != 26 {
+		t.Errorf("default toolsets with --allow-write list %d tools, want 26", n)
 	}
 
 	denied := writePolicy()
@@ -344,8 +346,8 @@ func TestToolsets(t *testing.T) {
 	admin := writePolicy()
 	admin.Admin = true
 	admin.Toolsets = append(admin.Toolsets, policy.Sharing)
-	if n := len(toolNames(t, newHarness(t, admin, nil).sess)); n != 31 {
-		t.Errorf("all toolsets list %d tools, want 31", n)
+	if n := len(toolNames(t, newHarness(t, admin, nil).sess)); n != 32 {
+		t.Errorf("all toolsets list %d tools, want 32", n)
 	}
 }
 
@@ -360,7 +362,7 @@ func TestAnnotations(t *testing.T) {
 			t.Errorf("%s has no title or annotations", tool.Name)
 			continue
 		}
-		write := strings.HasPrefix(tool.Name, "launch_") || strings.HasPrefix(tool.Name, "download_") || tool.Name == "cancel_process" || strings.HasPrefix(tool.Name, "register_")
+		write := strings.HasPrefix(tool.Name, "launch_") || strings.HasPrefix(tool.Name, "download_") || tool.Name == "cancel_process" || strings.HasPrefix(tool.Name, "register_") || tool.Name == "update_deployment"
 		if tool.Annotations.ReadOnlyHint == write {
 			t.Errorf("%s readOnlyHint = %t", tool.Name, tool.Annotations.ReadOnlyHint)
 		}
@@ -616,6 +618,28 @@ func TestConvertScriptPreview(t *testing.T) {
 	}
 	if !strings.Contains(out["run_section"].(string), "{{ inputs.tpr[0] }}") {
 		t.Errorf("run section %q does not reference the input", out["run_section"])
+	}
+}
+
+// Registering needs --allow-write but not --admin, and tells the user it will be private.
+func TestRegisterApplicationWithoutAdmin(t *testing.T) {
+	var form string
+	h := newHarness(t, writePolicy(), func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		form = req.Params.Message
+		return &mcp.ElicitResult{Action: "accept", Content: map[string]any{}}, nil
+	})
+	out := h.mustCall("convert_sbatch_script", map[string]any{"cluster_id": clusterID,
+		"script": "#!/bin/bash\n#SBATCH --job-name=md\n#SBATCH --time=60\n#SBATCH --account=abc123\n#SBATCH --partition=gpu\ngmx mdrun\n"})
+	handle, _ := out["proposal_handle"].(string)
+	if handle == "" {
+		t.Fatalf("no handle: %v", out)
+	}
+	got := h.mustCall("register_application", map[string]any{"proposal_handle": handle})
+	if got["id"] != templateID || len(got["created"].([]any)) != 2 {
+		t.Errorf("registered = %v", got)
+	}
+	if !strings.Contains(form, "private to you") {
+		t.Errorf("the form does not say the application is private:\n%s", form)
 	}
 }
 

@@ -8,7 +8,7 @@ An **application** in Airavata is a program a user can run on a compute resource
 | **Application deployment** | *How* is it run on a particular compute resource? | `slurm-deployments` (Slurm backend) |
 | **Process** | *This* run: which values, which data, which resources? | `processes` |
 
-Any authenticated user can create all three.
+Any authenticated user can create all three. Templates and deployments are private to whoever created them until an administrator makes them public for every user. See [who can see and change an application](api.md#who-can-see-and-change-an-application).
 
 ```
 Application template  ──1:N──▶  Application deployment  ──1:N──▶  Process (one run)

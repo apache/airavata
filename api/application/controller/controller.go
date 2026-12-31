@@ -45,6 +45,7 @@ func (h *TemplateController) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/application-templates/{templateId}", h.get)
 	mux.HandleFunc("PUT /api/v1/application-templates/{templateId}", h.update)
 	mux.HandleFunc("DELETE /api/v1/application-templates/{templateId}", h.delete)
+	mux.HandleFunc("PUT /api/v1/application-templates/{templateId}/visibility", h.setVisibility)
 }
 
 func (h *TemplateController) list(w http.ResponseWriter, r *http.Request) {
@@ -101,6 +102,20 @@ func (h *TemplateController) delete(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusNoContent, nil)
 }
 
+func (h *TemplateController) setVisibility(w http.ResponseWriter, r *http.Request) {
+	var req dto.VisibilityRequest
+	if err := httpx.Bind(r, &req); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	template, err := h.svc.SetPublic(r.Context(), r.PathValue("templateId"), *req.Public)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, template)
+}
+
 // BatchDeploymentController serves /api/v1/slurm-deployments.
 type BatchDeploymentController struct {
 	svc *service.BatchDeploymentService
@@ -118,6 +133,7 @@ func (h *BatchDeploymentController) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/slurm-deployments/{deploymentId}", h.get)
 	mux.HandleFunc("PUT /api/v1/slurm-deployments/{deploymentId}", h.update)
 	mux.HandleFunc("DELETE /api/v1/slurm-deployments/{deploymentId}", h.delete)
+	mux.HandleFunc("PUT /api/v1/slurm-deployments/{deploymentId}/visibility", h.setVisibility)
 }
 
 func (h *BatchDeploymentController) list(w http.ResponseWriter, r *http.Request) {
@@ -172,4 +188,18 @@ func (h *BatchDeploymentController) delete(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	httpx.WriteJSON(w, http.StatusNoContent, nil)
+}
+
+func (h *BatchDeploymentController) setVisibility(w http.ResponseWriter, r *http.Request) {
+	var req dto.VisibilityRequest
+	if err := httpx.Bind(r, &req); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	deployment, err := h.svc.SetPublic(r.Context(), r.PathValue("deploymentId"), *req.Public)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, deployment)
 }

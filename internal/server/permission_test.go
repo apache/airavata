@@ -50,7 +50,7 @@ func TestEachPermissionGatesItsAction(t *testing.T) {
 	aliceKey := h.seedSSHCredential("alices-key", tokenAlice)
 	template := h.mustDo("POST", "/api/v1/application-templates", tokenAdmin,
 		map[string]any{"templateName": "probe"}, http.StatusCreated)
-	clusterID := h.seedCluster("probe-cluster")
+	h.publish(template)
 	// A body that passes validation, so the request reaches the authorization check. The
 	// config is alice's: editing a process also checks the caller's access to the config
 	// it names, which is a separate matter from the right to edit the process.
@@ -59,6 +59,7 @@ func TestEachPermissionGatesItsAction(t *testing.T) {
 		"templateId": template["templateId"], "slurmRunSection": "run", "slurmClusterId": configClusterID,
 		"defaultBatchJobConfig": map[string]any{"wallTimeMinutes": 60, "allocation": "DEFAULT"},
 	}, http.StatusCreated)
+	h.publish(deployment)
 	processUpdate := map[string]any{
 		"processType": "BATCH_JOB",
 		"batchProcess": map[string]any{
@@ -93,11 +94,8 @@ func TestEachPermissionGatesItsAction(t *testing.T) {
 		{permission.ClusterDiscover, "POST", "/api/v1/slurm-clusters/discover-partitions", map[string]any{"headnodeHost": "127.0.0.1", "headnodePort": 1, "loginUser": "runner", "sshCredentialId": aliceKey}},
 		{permission.ClusterConfigList, "GET", "/api/v1/slurm-cluster-configs", nil},
 
-		{permission.TemplateManage, "POST", "/api/v1/application-templates", map[string]any{"templateName": "t"}},
-		{permission.DeploymentManage, "POST", "/api/v1/slurm-deployments", map[string]any{
-			"templateId": template["templateId"], "slurmRunSection": "run", "slurmClusterId": clusterID,
-			"defaultBatchJobConfig": map[string]any{"wallTimeMinutes": 60, "allocation": "DEFAULT"},
-		}},
+		{permission.TemplateManage, "PUT", "/api/v1/application-templates/" + template["templateId"].(string) + "/visibility", map[string]any{"public": true}},
+		{permission.DeploymentManage, "PUT", "/api/v1/slurm-deployments/" + deployment["deploymentId"].(string) + "/visibility", map[string]any{"public": true}},
 
 		{permission.StorageList, "GET", "/api/v1/scp-data-storages", nil},
 		{permission.DataProductList, "GET", "/api/v1/data-products", nil},

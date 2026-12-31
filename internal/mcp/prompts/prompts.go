@@ -56,7 +56,7 @@ func Register(s *mcp.Server, p *policy.Policy) {
 		})
 
 	s.AddPrompt(&mcp.Prompt{Name: "bring_my_slurm_script", Title: "Turn an sbatch script into an Airavata application",
-		Description: "Convert an existing sbatch script, review the diff, and register it (admins) or prepare it for an admin.",
+		Description: "Convert an existing sbatch script, review the diff, and register it.",
 		Arguments:   []*mcp.PromptArgument{{Name: "script", Title: "sbatch script", Description: "The full text of the script", Required: true}}},
 		func(_ context.Context, req *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
 			script := req.Params.Arguments["script"]
@@ -67,7 +67,7 @@ func Register(s *mcp.Server, p *policy.Policy) {
 				"1. Call convert_sbatch_script. Suggest which hard-coded values (input files, parameters) should become inputs, with names and types; ask me before applying them.\n" +
 				"2. Show me the round-trip diff, the unsupported options and any problems. Do not drop an option silently.\n" +
 				"3. Ask which cluster to deploy on (list_clusters), then call convert_sbatch_script again with cluster_id.\n" +
-				"4. If register_application is available, offer to register it. Otherwise, give me the proposal to hand to an Airavata admin.\n\n" +
+				"4. If register_application is available, offer to register it, private to me. Otherwise this server is read-only: tell me how to enable writes (--allow-write).\n\n" +
 				"Script:\n```bash\n" + script + "\n```"
 			return userPrompt("Bring my Slurm script", text), nil
 		})

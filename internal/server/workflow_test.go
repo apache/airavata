@@ -41,6 +41,7 @@ func (h *harness) seedWorkflowApps(token string) workflowApps {
 		"inputs":       []any{map[string]any{"inputName": "sequence", "inputType": "FILE", "required": true}},
 		"outputs":      []any{map[string]any{"outputName": "alignment", "outputType": "FILE"}},
 	}, http.StatusCreated)
+	h.publish(search)
 	fold := h.mustDo(http.MethodPost, "/api/v1/application-templates", tokenAdmin, map[string]any{
 		"templateName": "fold",
 		"inputs": []any{
@@ -49,6 +50,7 @@ func (h *harness) seedWorkflowApps(token string) workflowApps {
 		},
 		"outputs": []any{map[string]any{"outputName": "model", "outputType": "FILE"}},
 	}, http.StatusCreated)
+	h.publish(fold)
 
 	configID, clusterID := h.seedClusterConfig(token, "workflow-config")
 	deploy := func(templateID any) string {
@@ -56,6 +58,7 @@ func (h *harness) seedWorkflowApps(token string) workflowApps {
 			"templateId": templateID, "slurmRunSection": "run", "slurmClusterId": clusterID,
 			"defaultBatchJobConfig": map[string]any{"wallTimeMinutes": 60, "allocation": "DEFAULT"},
 		}, http.StatusCreated)
+		h.publish(d)
 		return d["deploymentId"].(string)
 	}
 	return workflowApps{

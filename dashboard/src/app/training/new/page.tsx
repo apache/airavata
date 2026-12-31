@@ -125,7 +125,7 @@ export default function NewTrainingRunPage() {
       <Alert>{template.error || deployments.error || configs.error}</Alert>
       {template.data && deployments.data && trainingDeployments.length === 0 && (
         <Alert kind="warn">
-          No cluster has a deployment of the Bash Runner template yet. An administrator adds one under Applications,
+          No cluster has a deployment of the Bash Runner template yet. Add one under Applications,
           with the run section <code>{"{{ inputs.run_command[0] }}"}</code>.
         </Alert>
       )}

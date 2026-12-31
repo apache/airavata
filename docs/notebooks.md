@@ -43,7 +43,7 @@ Migration `0024_notebook_template.sql` (or AutoMigrate) seeds the Jupyter Notebo
 
 The template also declares `FILE` outputs `stdout.txt` and `stderr.txt`, which migration `0031_notebook_std_streams.sql` adds. The job writes its stdout and stderr to these files in its work directory. Each session tracks both in place, so its process lists them as data products. When a session's Jupyter Server fails to start, open `stderr.txt` to see why. A replacement template that declares outputs with the same names gets them too.
 
-An administrator deploys the template on each cluster (Applications → Deployments). The run section sources `./link_config`, makes sure Linkspan is installed, writes a Linkspan workflow that starts a Jupyter Server on `CS_JUPYTER_PORT`, and runs Linkspan with the link transport:
+Deploy the template on each cluster (Applications → Deployments). An administrator makes the deployment public so that everyone can use it; a deployment you create yourself is private to you. The run section sources `./link_config`, makes sure Linkspan is installed, writes a Linkspan workflow that starts a Jupyter Server on `CS_JUPYTER_PORT`, and runs Linkspan with the link transport:
 
 ```jinja
 . ./link_config || exit 1

@@ -121,16 +121,23 @@ result and the ids created). Arguments themselves are never logged.
 | Toolset | Tools |
 |---|---|
 | compute | `list_clusters`, `get_cluster`, `list_cluster_configs`, `list_ssh_credentials`, `list_ssh_auth_prompts`, `recommend_partition`, `register_cluster_config` (write) |
-| applications | `list_applications`, `get_application`, `convert_sbatch_script`, `draft_application` |
+| applications | `list_applications`, `get_application`, `convert_sbatch_script`, `draft_application`, `register_application` (write), `update_deployment` (write) |
 | data | `list_data_storages`, `list_data_products`, `read_data_product`, `register_dataset` (write), `download_data_product` (write) |
 | processes | `plan_run`, `launch_process` (write), `get_process_status`, `diagnose_process`, `cancel_process` (write), `plan_notebook`, `launch_notebook` (write), `get_notebook_session` |
 | sharing | `list_shares`, `share_resource` (write), `revoke_share` (write) |
-| admin | `register_cluster`, `update_partition`, `register_application`, `update_deployment` (all writes) |
+| admin | `register_cluster`, `update_partition`, `set_application_visibility` (all writes) |
 
 Resources: `airavata://clusters/{clusterId}`, `airavata://applications/{templateId}`,
 `airavata://processes/{processId}` (subscribe for updates), `airavata://data-products/{dataProductId}`,
 `airavata://docs/api`, `airavata://docs/sharing`. Prompts: `onboard`, `bring_my_slurm_script`,
 `run_experiment`, `why_did_my_job_fail`.
+
+## Registering your own applications
+
+Give the assistant an sbatch script, or describe a program, and it drafts an application with `convert_sbatch_script`
+or `draft_application`. `register_application` then creates it once you confirm. You do not need an administrator:
+the application is yours, and [private](api.md#who-can-see-and-change-an-application) until an administrator makes it
+public with `set_application_visibility`. Change its run section or default resources later with `update_deployment`.
 
 ## Notebook sessions
 
@@ -173,7 +180,7 @@ It shows each pending login and reads secret answers without echo.
 
 ## Not available yet
 
-These need changes to `airavata-server` (Part B of the plan): registering applications as a non-admin, listing
+These need changes to `airavata-server` (Part B of the plan): listing
 your earlier runs, reading job logs, keeping sbatch options the
 API has no field for, workflows (predefined recipes such as sweeps and chains, which job arrays and dependency
 chains will map to, and Nextflow pipelines), searching data by metadata, and browsing a storage.

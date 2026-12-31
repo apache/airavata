@@ -668,9 +668,16 @@ type BatchDeploymentRequest struct {
 type BatchDeploymentResponse struct {
 	DefaultBatchJobConfig *BatchJobConfigResponse `json:"defaultBatchJobConfig,omitempty"`
 	DeploymentId          openapi_types.UUID      `json:"deploymentId"`
-	SlurmClusterId        *openapi_types.UUID     `json:"slurmClusterId,omitempty"`
-	SlurmRunSection       string                  `json:"slurmRunSection"`
-	TemplateId            *openapi_types.UUID     `json:"templateId,omitempty"`
+
+	// OwnerId Who registered it; null when it has no owner.
+	OwnerId *string `json:"ownerId,omitempty"`
+
+	// Public Whether every user may use it. When false, only its owner and
+	// administrators can.
+	Public          bool                `json:"public"`
+	SlurmClusterId  *openapi_types.UUID `json:"slurmClusterId,omitempty"`
+	SlurmRunSection string              `json:"slurmRunSection"`
+	TemplateId      *openapi_types.UUID `json:"templateId,omitempty"`
 }
 
 // BatchJobConfigRequest The resource request carried by a deployment or a run.
@@ -1494,8 +1501,15 @@ type TemplateRequest struct {
 
 // TemplateResponse defines model for TemplateResponse.
 type TemplateResponse struct {
-	Inputs              []TemplateInput    `json:"inputs"`
-	Outputs             []TemplateOutput   `json:"outputs"`
+	Inputs  []TemplateInput  `json:"inputs"`
+	Outputs []TemplateOutput `json:"outputs"`
+
+	// OwnerId Who registered it; null when it has no owner.
+	OwnerId *string `json:"ownerId,omitempty"`
+
+	// Public Whether every user may use it. When false, only its owner and
+	// administrators can.
+	Public              bool               `json:"public"`
 	TemplateDescription *string            `json:"templateDescription,omitempty"`
 	TemplateId          openapi_types.UUID `json:"templateId"`
 	TemplateName        *string            `json:"templateName,omitempty"`
@@ -1543,6 +1557,11 @@ type UserStatus string
 // UserStatusUpdate defines model for UserStatusUpdate.
 type UserStatusUpdate struct {
 	Status UserStatus `json:"status"`
+}
+
+// VisibilityRequest Makes an application template or a batch deployment public or private.
+type VisibilityRequest struct {
+	Public bool `json:"public"`
 }
 
 // WorkflowResponse One workflow started for a process. There is no request counterpart:
@@ -1686,6 +1705,9 @@ type CreateApplicationTemplateJSONRequestBody = TemplateRequest
 // UpdateApplicationTemplateJSONRequestBody defines body for UpdateApplicationTemplate for application/json ContentType.
 type UpdateApplicationTemplateJSONRequestBody = TemplateRequest
 
+// SetApplicationTemplateVisibilityJSONRequestBody defines body for SetApplicationTemplateVisibility for application/json ContentType.
+type SetApplicationTemplateVisibilityJSONRequestBody = VisibilityRequest
+
 // CreateDataProductJSONRequestBody defines body for CreateDataProduct for application/json ContentType.
 type CreateDataProductJSONRequestBody = DataProductRequest
 
@@ -1802,6 +1824,9 @@ type CreateBatchDeploymentJSONRequestBody = BatchDeploymentRequest
 
 // UpdateBatchDeploymentJSONRequestBody defines body for UpdateBatchDeployment for application/json ContentType.
 type UpdateBatchDeploymentJSONRequestBody = BatchDeploymentRequest
+
+// SetBatchDeploymentVisibilityJSONRequestBody defines body for SetBatchDeploymentVisibility for application/json ContentType.
+type SetBatchDeploymentVisibilityJSONRequestBody = VisibilityRequest
 
 // CreateSSHCredentialJSONRequestBody defines body for CreateSSHCredential for application/json ContentType.
 type CreateSSHCredentialJSONRequestBody = SSHCredentialRequest
@@ -1926,8 +1951,9 @@ type ClientInterface interface {
 
 	// CreateApplicationTemplateWithBody Create an application template
 	//
-	// Requires `ADMIN` or `SUPER_ADMIN` authority. Input names must be unique within
-	// a template.
+	// Any authenticated caller. The template belongs to the caller and is private
+	// until an administrator makes it public. Input names must be unique within a
+	// template.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -1936,8 +1962,9 @@ type ClientInterface interface {
 
 	// CreateApplicationTemplate Create an application template
 	//
-	// Requires `ADMIN` or `SUPER_ADMIN` authority. Input names must be unique within
-	// a template.
+	// Any authenticated caller. The template belongs to the caller and is private
+	// until an administrator makes it public. Input names must be unique within a
+	// template.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -1946,23 +1973,23 @@ type ClientInterface interface {
 
 	// DeleteApplicationTemplate Delete an application template
 	//
-	// Requires `ADMIN` or `SUPER_ADMIN` authority. A template that still has
-	// deployments cannot be deleted: `409 Conflict`.
+	// Whoever may update it. A template that still has deployments, or that a
+	// workflow template uses, cannot be deleted: `409 Conflict`.
 	//
 	// Corresponds with DELETE /api/v1/application-templates/{templateId} (the `DeleteApplicationTemplate` operationId).
 	DeleteApplicationTemplate(ctx context.Context, templateId TemplateId, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetApplicationTemplate Read an application template
 	//
-	// Catalogue read; any authenticated caller, whatever their role.
+	// A public template, the caller's own, or one they own a deployment of; any for a holder of `template:manage`. Otherwise `404`.
 	//
 	// Corresponds with GET /api/v1/application-templates/{templateId} (the `GetApplicationTemplate` operationId).
 	GetApplicationTemplate(ctx context.Context, templateId TemplateId, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// UpdateApplicationTemplateWithBody Update an application template
 	//
-	// Requires `ADMIN` or `SUPER_ADMIN` authority. Declarations are replaced
-	// wholesale: `inputId` and `outputId` in the body are ignored and child ids are
+	// The owner, while the template is private and nobody else has deployed or run
+	// it; otherwise `template:manage`. Declarations are replaced wholesale: `inputId` and `outputId` in the body are ignored and child ids are
 	// regenerated rather than matched.
 	//
 	// Takes any type of body and a specified content type.
@@ -1972,14 +1999,34 @@ type ClientInterface interface {
 
 	// UpdateApplicationTemplate Update an application template
 	//
-	// Requires `ADMIN` or `SUPER_ADMIN` authority. Declarations are replaced
-	// wholesale: `inputId` and `outputId` in the body are ignored and child ids are
+	// The owner, while the template is private and nobody else has deployed or run
+	// it; otherwise `template:manage`. Declarations are replaced wholesale: `inputId` and `outputId` in the body are ignored and child ids are
 	// regenerated rather than matched.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with PUT /api/v1/application-templates/{templateId} (the `UpdateApplicationTemplate` operationId).
 	UpdateApplicationTemplate(ctx context.Context, templateId TemplateId, body UpdateApplicationTemplateJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetApplicationTemplateVisibilityWithBody Make an application template public or private
+	//
+	// Requires `template:manage`. A template with public deployments cannot be made
+	// private: `409 Conflict`.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /api/v1/application-templates/{templateId}/visibility (the `SetApplicationTemplateVisibility` operationId).
+	SetApplicationTemplateVisibilityWithBody(ctx context.Context, templateId TemplateId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetApplicationTemplateVisibility Make an application template public or private
+	//
+	// Requires `template:manage`. A template with public deployments cannot be made
+	// private: `409 Conflict`.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /api/v1/application-templates/{templateId}/visibility (the `SetApplicationTemplateVisibility` operationId).
+	SetApplicationTemplateVisibility(ctx context.Context, templateId TemplateId, body SetApplicationTemplateVisibilityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListAuditEvents List audit events
 	//
@@ -3184,7 +3231,8 @@ type ClientInterface interface {
 
 	// ListBatchDeployments List batch deployments
 	//
-	// Any authenticated caller. Supply `templateId` to narrow the listing to one
+	// The public deployments and the caller's own; every one for a holder of
+	// `deployment:manage`. Supply `templateId` to narrow the listing to one
 	// template's deployments.
 	//
 	// Corresponds with GET /api/v1/slurm-deployments (the `ListBatchDeployments` operationId).
@@ -3192,8 +3240,9 @@ type ClientInterface interface {
 
 	// CreateBatchDeploymentWithBody Create a batch deployment
 	//
-	// Requires `ADMIN` or `SUPER_ADMIN` authority. Binds a template to a cluster,
-	// with the run script section and the resource request a run of it starts from.
+	// Any authenticated caller, for a template they can read. The deployment belongs
+	// to the caller and is private until an administrator makes it public. Binds a
+	// template to a cluster, with the run script section and the resource request a run of it starts from.
 	// Which identity a job submits under is a property of the run, so it is named on
 	// the process instead.
 	//
@@ -3204,8 +3253,9 @@ type ClientInterface interface {
 
 	// CreateBatchDeployment Create a batch deployment
 	//
-	// Requires `ADMIN` or `SUPER_ADMIN` authority. Binds a template to a cluster,
-	// with the run script section and the resource request a run of it starts from.
+	// Any authenticated caller, for a template they can read. The deployment belongs
+	// to the caller and is private until an administrator makes it public. Binds a
+	// template to a cluster, with the run script section and the resource request a run of it starts from.
 	// Which identity a job submits under is a property of the run, so it is named on
 	// the process instead.
 	//
@@ -3216,21 +3266,24 @@ type ClientInterface interface {
 
 	// DeleteBatchDeployment Delete a batch deployment
 	//
-	// Requires `ADMIN` or `SUPER_ADMIN` authority.
+	// Whoever may update it. A deployment that has been run cannot be deleted:
+	// `409 Conflict`.
 	//
 	// Corresponds with DELETE /api/v1/slurm-deployments/{deploymentId} (the `DeleteBatchDeployment` operationId).
 	DeleteBatchDeployment(ctx context.Context, deploymentId DeploymentId, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetBatchDeployment Read a batch deployment
 	//
-	// Catalogue read; any authenticated caller, whatever their role.
+	// A public deployment or the caller's own; any for a holder of `deployment:manage`. Otherwise `404`.
 	//
 	// Corresponds with GET /api/v1/slurm-deployments/{deploymentId} (the `GetBatchDeployment` operationId).
 	GetBatchDeployment(ctx context.Context, deploymentId DeploymentId, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// UpdateBatchDeploymentWithBody Update a batch deployment
 	//
-	// Requires `ADMIN` or `SUPER_ADMIN` authority.
+	// The owner, while the deployment is private and nobody else has run it;
+	// otherwise `deployment:manage`. A public deployment cannot be moved to a private
+	// template: `409 Conflict`.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -3239,12 +3292,34 @@ type ClientInterface interface {
 
 	// UpdateBatchDeployment Update a batch deployment
 	//
-	// Requires `ADMIN` or `SUPER_ADMIN` authority.
+	// The owner, while the deployment is private and nobody else has run it;
+	// otherwise `deployment:manage`. A public deployment cannot be moved to a private
+	// template: `409 Conflict`.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with PUT /api/v1/slurm-deployments/{deploymentId} (the `UpdateBatchDeployment` operationId).
 	UpdateBatchDeployment(ctx context.Context, deploymentId DeploymentId, body UpdateBatchDeploymentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetBatchDeploymentVisibilityWithBody Make a batch deployment public or private
+	//
+	// Requires `deployment:manage`. A deployment of a private template cannot be made
+	// public: `409 Conflict`.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /api/v1/slurm-deployments/{deploymentId}/visibility (the `SetBatchDeploymentVisibility` operationId).
+	SetBatchDeploymentVisibilityWithBody(ctx context.Context, deploymentId DeploymentId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetBatchDeploymentVisibility Make a batch deployment public or private
+	//
+	// Requires `deployment:manage`. A deployment of a private template cannot be made
+	// public: `409 Conflict`.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /api/v1/slurm-deployments/{deploymentId}/visibility (the `SetBatchDeploymentVisibility` operationId).
+	SetBatchDeploymentVisibility(ctx context.Context, deploymentId DeploymentId, body SetBatchDeploymentVisibilityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListSSHCredentials List the caller's SSH credentials
 	//
@@ -3554,8 +3629,9 @@ func (c *Client) ListApplicationTemplates(ctx context.Context, reqEditors ...Req
 
 // CreateApplicationTemplateWithBody Create an application template
 //
-// Requires `ADMIN` or `SUPER_ADMIN` authority. Input names must be unique within
-// a template.
+// Any authenticated caller. The template belongs to the caller and is private
+// until an administrator makes it public. Input names must be unique within a
+// template.
 //
 // Takes any type of body and a specified content type.
 //
@@ -3574,8 +3650,9 @@ func (c *Client) CreateApplicationTemplateWithBody(ctx context.Context, contentT
 
 // CreateApplicationTemplate Create an application template
 //
-// Requires `ADMIN` or `SUPER_ADMIN` authority. Input names must be unique within
-// a template.
+// Any authenticated caller. The template belongs to the caller and is private
+// until an administrator makes it public. Input names must be unique within a
+// template.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -3594,8 +3671,8 @@ func (c *Client) CreateApplicationTemplate(ctx context.Context, body CreateAppli
 
 // DeleteApplicationTemplate Delete an application template
 //
-// Requires `ADMIN` or `SUPER_ADMIN` authority. A template that still has
-// deployments cannot be deleted: `409 Conflict`.
+// Whoever may update it. A template that still has deployments, or that a
+// workflow template uses, cannot be deleted: `409 Conflict`.
 //
 // Corresponds with DELETE /api/v1/application-templates/{templateId} (the `DeleteApplicationTemplate` operationId).
 func (c *Client) DeleteApplicationTemplate(ctx context.Context, templateId TemplateId, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -3612,7 +3689,7 @@ func (c *Client) DeleteApplicationTemplate(ctx context.Context, templateId Templ
 
 // GetApplicationTemplate Read an application template
 //
-// Catalogue read; any authenticated caller, whatever their role.
+// A public template, the caller's own, or one they own a deployment of; any for a holder of `template:manage`. Otherwise `404`.
 //
 // Corresponds with GET /api/v1/application-templates/{templateId} (the `GetApplicationTemplate` operationId).
 func (c *Client) GetApplicationTemplate(ctx context.Context, templateId TemplateId, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -3629,8 +3706,8 @@ func (c *Client) GetApplicationTemplate(ctx context.Context, templateId Template
 
 // UpdateApplicationTemplateWithBody Update an application template
 //
-// Requires `ADMIN` or `SUPER_ADMIN` authority. Declarations are replaced
-// wholesale: `inputId` and `outputId` in the body are ignored and child ids are
+// The owner, while the template is private and nobody else has deployed or run
+// it; otherwise `template:manage`. Declarations are replaced wholesale: `inputId` and `outputId` in the body are ignored and child ids are
 // regenerated rather than matched.
 //
 // Takes any type of body and a specified content type.
@@ -3650,8 +3727,8 @@ func (c *Client) UpdateApplicationTemplateWithBody(ctx context.Context, template
 
 // UpdateApplicationTemplate Update an application template
 //
-// Requires `ADMIN` or `SUPER_ADMIN` authority. Declarations are replaced
-// wholesale: `inputId` and `outputId` in the body are ignored and child ids are
+// The owner, while the template is private and nobody else has deployed or run
+// it; otherwise `template:manage`. Declarations are replaced wholesale: `inputId` and `outputId` in the body are ignored and child ids are
 // regenerated rather than matched.
 //
 // Takes a body of the `application/json` content type.
@@ -3659,6 +3736,46 @@ func (c *Client) UpdateApplicationTemplateWithBody(ctx context.Context, template
 // Corresponds with PUT /api/v1/application-templates/{templateId} (the `UpdateApplicationTemplate` operationId).
 func (c *Client) UpdateApplicationTemplate(ctx context.Context, templateId TemplateId, body UpdateApplicationTemplateJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateApplicationTemplateRequest(c.Server, templateId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetApplicationTemplateVisibilityWithBody Make an application template public or private
+//
+// Requires `template:manage`. A template with public deployments cannot be made
+// private: `409 Conflict`.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /api/v1/application-templates/{templateId}/visibility (the `SetApplicationTemplateVisibility` operationId).
+func (c *Client) SetApplicationTemplateVisibilityWithBody(ctx context.Context, templateId TemplateId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetApplicationTemplateVisibilityRequestWithBody(c.Server, templateId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetApplicationTemplateVisibility Make an application template public or private
+//
+// Requires `template:manage`. A template with public deployments cannot be made
+// private: `409 Conflict`.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /api/v1/application-templates/{templateId}/visibility (the `SetApplicationTemplateVisibility` operationId).
+func (c *Client) SetApplicationTemplateVisibility(ctx context.Context, templateId TemplateId, body SetApplicationTemplateVisibilityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetApplicationTemplateVisibilityRequest(c.Server, templateId, body)
 	if err != nil {
 		return nil, err
 	}
@@ -6292,7 +6409,8 @@ func (c *Client) UpdateClusterPartition(ctx context.Context, slurmClusterId Slur
 
 // ListBatchDeployments List batch deployments
 //
-// Any authenticated caller. Supply `templateId` to narrow the listing to one
+// The public deployments and the caller's own; every one for a holder of
+// `deployment:manage`. Supply `templateId` to narrow the listing to one
 // template's deployments.
 //
 // Corresponds with GET /api/v1/slurm-deployments (the `ListBatchDeployments` operationId).
@@ -6310,8 +6428,9 @@ func (c *Client) ListBatchDeployments(ctx context.Context, params *ListBatchDepl
 
 // CreateBatchDeploymentWithBody Create a batch deployment
 //
-// Requires `ADMIN` or `SUPER_ADMIN` authority. Binds a template to a cluster,
-// with the run script section and the resource request a run of it starts from.
+// Any authenticated caller, for a template they can read. The deployment belongs
+// to the caller and is private until an administrator makes it public. Binds a
+// template to a cluster, with the run script section and the resource request a run of it starts from.
 // Which identity a job submits under is a property of the run, so it is named on
 // the process instead.
 //
@@ -6332,8 +6451,9 @@ func (c *Client) CreateBatchDeploymentWithBody(ctx context.Context, contentType 
 
 // CreateBatchDeployment Create a batch deployment
 //
-// Requires `ADMIN` or `SUPER_ADMIN` authority. Binds a template to a cluster,
-// with the run script section and the resource request a run of it starts from.
+// Any authenticated caller, for a template they can read. The deployment belongs
+// to the caller and is private until an administrator makes it public. Binds a
+// template to a cluster, with the run script section and the resource request a run of it starts from.
 // Which identity a job submits under is a property of the run, so it is named on
 // the process instead.
 //
@@ -6354,7 +6474,8 @@ func (c *Client) CreateBatchDeployment(ctx context.Context, body CreateBatchDepl
 
 // DeleteBatchDeployment Delete a batch deployment
 //
-// Requires `ADMIN` or `SUPER_ADMIN` authority.
+// Whoever may update it. A deployment that has been run cannot be deleted:
+// `409 Conflict`.
 //
 // Corresponds with DELETE /api/v1/slurm-deployments/{deploymentId} (the `DeleteBatchDeployment` operationId).
 func (c *Client) DeleteBatchDeployment(ctx context.Context, deploymentId DeploymentId, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -6371,7 +6492,7 @@ func (c *Client) DeleteBatchDeployment(ctx context.Context, deploymentId Deploym
 
 // GetBatchDeployment Read a batch deployment
 //
-// Catalogue read; any authenticated caller, whatever their role.
+// A public deployment or the caller's own; any for a holder of `deployment:manage`. Otherwise `404`.
 //
 // Corresponds with GET /api/v1/slurm-deployments/{deploymentId} (the `GetBatchDeployment` operationId).
 func (c *Client) GetBatchDeployment(ctx context.Context, deploymentId DeploymentId, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -6388,7 +6509,9 @@ func (c *Client) GetBatchDeployment(ctx context.Context, deploymentId Deployment
 
 // UpdateBatchDeploymentWithBody Update a batch deployment
 //
-// Requires `ADMIN` or `SUPER_ADMIN` authority.
+// The owner, while the deployment is private and nobody else has run it;
+// otherwise `deployment:manage`. A public deployment cannot be moved to a private
+// template: `409 Conflict`.
 //
 // Takes any type of body and a specified content type.
 //
@@ -6407,13 +6530,55 @@ func (c *Client) UpdateBatchDeploymentWithBody(ctx context.Context, deploymentId
 
 // UpdateBatchDeployment Update a batch deployment
 //
-// Requires `ADMIN` or `SUPER_ADMIN` authority.
+// The owner, while the deployment is private and nobody else has run it;
+// otherwise `deployment:manage`. A public deployment cannot be moved to a private
+// template: `409 Conflict`.
 //
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with PUT /api/v1/slurm-deployments/{deploymentId} (the `UpdateBatchDeployment` operationId).
 func (c *Client) UpdateBatchDeployment(ctx context.Context, deploymentId DeploymentId, body UpdateBatchDeploymentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateBatchDeploymentRequest(c.Server, deploymentId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetBatchDeploymentVisibilityWithBody Make a batch deployment public or private
+//
+// Requires `deployment:manage`. A deployment of a private template cannot be made
+// public: `409 Conflict`.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /api/v1/slurm-deployments/{deploymentId}/visibility (the `SetBatchDeploymentVisibility` operationId).
+func (c *Client) SetBatchDeploymentVisibilityWithBody(ctx context.Context, deploymentId DeploymentId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetBatchDeploymentVisibilityRequestWithBody(c.Server, deploymentId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetBatchDeploymentVisibility Make a batch deployment public or private
+//
+// Requires `deployment:manage`. A deployment of a private template cannot be made
+// public: `409 Conflict`.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /api/v1/slurm-deployments/{deploymentId}/visibility (the `SetBatchDeploymentVisibility` operationId).
+func (c *Client) SetBatchDeploymentVisibility(ctx context.Context, deploymentId DeploymentId, body SetBatchDeploymentVisibilityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetBatchDeploymentVisibilityRequest(c.Server, deploymentId, body)
 	if err != nil {
 		return nil, err
 	}
@@ -7173,6 +7338,53 @@ func NewUpdateApplicationTemplateRequestWithBody(server string, templateId Templ
 	}
 
 	operationPath := fmt.Sprintf("/api/v1/application-templates/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewSetApplicationTemplateVisibilityRequest calls the generic SetApplicationTemplateVisibility builder with application/json body
+func NewSetApplicationTemplateVisibilityRequest(server string, templateId TemplateId, body SetApplicationTemplateVisibilityJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetApplicationTemplateVisibilityRequestWithBody(server, templateId, "application/json", bodyReader)
+}
+
+// NewSetApplicationTemplateVisibilityRequestWithBody constructs an http.Request for the SetApplicationTemplateVisibility method, with any body, and a specified content type
+func NewSetApplicationTemplateVisibilityRequestWithBody(server string, templateId TemplateId, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "templateId", templateId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/application-templates/%s/visibility", pathParam0)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -11575,6 +11787,53 @@ func NewUpdateBatchDeploymentRequestWithBody(server string, deploymentId Deploym
 	return req, nil
 }
 
+// NewSetBatchDeploymentVisibilityRequest calls the generic SetBatchDeploymentVisibility builder with application/json body
+func NewSetBatchDeploymentVisibilityRequest(server string, deploymentId DeploymentId, body SetBatchDeploymentVisibilityJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetBatchDeploymentVisibilityRequestWithBody(server, deploymentId, "application/json", bodyReader)
+}
+
+// NewSetBatchDeploymentVisibilityRequestWithBody constructs an http.Request for the SetBatchDeploymentVisibility method, with any body, and a specified content type
+func NewSetBatchDeploymentVisibilityRequestWithBody(server string, deploymentId DeploymentId, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "deploymentId", deploymentId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/slurm-deployments/%s/visibility", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewListSSHCredentialsRequest constructs an http.Request for the ListSSHCredentials method
 func NewListSSHCredentialsRequest(server string) (*http.Request, error) {
 	var err error
@@ -12399,8 +12658,9 @@ type ClientWithResponsesInterface interface {
 
 	// CreateApplicationTemplateWithBodyWithResponse Create an application template
 	//
-	// Requires `ADMIN` or `SUPER_ADMIN` authority. Input names must be unique within
-	// a template.
+	// Any authenticated caller. The template belongs to the caller and is private
+	// until an administrator makes it public. Input names must be unique within a
+	// template.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -12409,8 +12669,9 @@ type ClientWithResponsesInterface interface {
 
 	// CreateApplicationTemplateWithResponse Create an application template
 	//
-	// Requires `ADMIN` or `SUPER_ADMIN` authority. Input names must be unique within
-	// a template.
+	// Any authenticated caller. The template belongs to the caller and is private
+	// until an administrator makes it public. Input names must be unique within a
+	// template.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -12419,8 +12680,8 @@ type ClientWithResponsesInterface interface {
 
 	// DeleteApplicationTemplateWithResponse Delete an application template
 	//
-	// Requires `ADMIN` or `SUPER_ADMIN` authority. A template that still has
-	// deployments cannot be deleted: `409 Conflict`.
+	// Whoever may update it. A template that still has deployments, or that a
+	// workflow template uses, cannot be deleted: `409 Conflict`.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -12429,7 +12690,7 @@ type ClientWithResponsesInterface interface {
 
 	// GetApplicationTemplateWithResponse Read an application template
 	//
-	// Catalogue read; any authenticated caller, whatever their role.
+	// A public template, the caller's own, or one they own a deployment of; any for a holder of `template:manage`. Otherwise `404`.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -12438,8 +12699,8 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateApplicationTemplateWithBodyWithResponse Update an application template
 	//
-	// Requires `ADMIN` or `SUPER_ADMIN` authority. Declarations are replaced
-	// wholesale: `inputId` and `outputId` in the body are ignored and child ids are
+	// The owner, while the template is private and nobody else has deployed or run
+	// it; otherwise `template:manage`. Declarations are replaced wholesale: `inputId` and `outputId` in the body are ignored and child ids are
 	// regenerated rather than matched.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -12449,14 +12710,34 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateApplicationTemplateWithResponse Update an application template
 	//
-	// Requires `ADMIN` or `SUPER_ADMIN` authority. Declarations are replaced
-	// wholesale: `inputId` and `outputId` in the body are ignored and child ids are
+	// The owner, while the template is private and nobody else has deployed or run
+	// it; otherwise `template:manage`. Declarations are replaced wholesale: `inputId` and `outputId` in the body are ignored and child ids are
 	// regenerated rather than matched.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /api/v1/application-templates/{templateId} (the `UpdateApplicationTemplate` operationId).
 	UpdateApplicationTemplateWithResponse(ctx context.Context, templateId TemplateId, body UpdateApplicationTemplateJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateApplicationTemplateResponse, error)
+
+	// SetApplicationTemplateVisibilityWithBodyWithResponse Make an application template public or private
+	//
+	// Requires `template:manage`. A template with public deployments cannot be made
+	// private: `409 Conflict`.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /api/v1/application-templates/{templateId}/visibility (the `SetApplicationTemplateVisibility` operationId).
+	SetApplicationTemplateVisibilityWithBodyWithResponse(ctx context.Context, templateId TemplateId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetApplicationTemplateVisibilityResponse, error)
+
+	// SetApplicationTemplateVisibilityWithResponse Make an application template public or private
+	//
+	// Requires `template:manage`. A template with public deployments cannot be made
+	// private: `409 Conflict`.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /api/v1/application-templates/{templateId}/visibility (the `SetApplicationTemplateVisibility` operationId).
+	SetApplicationTemplateVisibilityWithResponse(ctx context.Context, templateId TemplateId, body SetApplicationTemplateVisibilityJSONRequestBody, reqEditors ...RequestEditorFn) (*SetApplicationTemplateVisibilityResponse, error)
 
 	// ListAuditEventsWithResponse List audit events
 	//
@@ -13799,7 +14080,8 @@ type ClientWithResponsesInterface interface {
 
 	// ListBatchDeploymentsWithResponse List batch deployments
 	//
-	// Any authenticated caller. Supply `templateId` to narrow the listing to one
+	// The public deployments and the caller's own; every one for a holder of
+	// `deployment:manage`. Supply `templateId` to narrow the listing to one
 	// template's deployments.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -13809,8 +14091,9 @@ type ClientWithResponsesInterface interface {
 
 	// CreateBatchDeploymentWithBodyWithResponse Create a batch deployment
 	//
-	// Requires `ADMIN` or `SUPER_ADMIN` authority. Binds a template to a cluster,
-	// with the run script section and the resource request a run of it starts from.
+	// Any authenticated caller, for a template they can read. The deployment belongs
+	// to the caller and is private until an administrator makes it public. Binds a
+	// template to a cluster, with the run script section and the resource request a run of it starts from.
 	// Which identity a job submits under is a property of the run, so it is named on
 	// the process instead.
 	//
@@ -13821,8 +14104,9 @@ type ClientWithResponsesInterface interface {
 
 	// CreateBatchDeploymentWithResponse Create a batch deployment
 	//
-	// Requires `ADMIN` or `SUPER_ADMIN` authority. Binds a template to a cluster,
-	// with the run script section and the resource request a run of it starts from.
+	// Any authenticated caller, for a template they can read. The deployment belongs
+	// to the caller and is private until an administrator makes it public. Binds a
+	// template to a cluster, with the run script section and the resource request a run of it starts from.
 	// Which identity a job submits under is a property of the run, so it is named on
 	// the process instead.
 	//
@@ -13833,7 +14117,8 @@ type ClientWithResponsesInterface interface {
 
 	// DeleteBatchDeploymentWithResponse Delete a batch deployment
 	//
-	// Requires `ADMIN` or `SUPER_ADMIN` authority.
+	// Whoever may update it. A deployment that has been run cannot be deleted:
+	// `409 Conflict`.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -13842,7 +14127,7 @@ type ClientWithResponsesInterface interface {
 
 	// GetBatchDeploymentWithResponse Read a batch deployment
 	//
-	// Catalogue read; any authenticated caller, whatever their role.
+	// A public deployment or the caller's own; any for a holder of `deployment:manage`. Otherwise `404`.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -13851,7 +14136,9 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateBatchDeploymentWithBodyWithResponse Update a batch deployment
 	//
-	// Requires `ADMIN` or `SUPER_ADMIN` authority.
+	// The owner, while the deployment is private and nobody else has run it;
+	// otherwise `deployment:manage`. A public deployment cannot be moved to a private
+	// template: `409 Conflict`.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -13860,12 +14147,34 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateBatchDeploymentWithResponse Update a batch deployment
 	//
-	// Requires `ADMIN` or `SUPER_ADMIN` authority.
+	// The owner, while the deployment is private and nobody else has run it;
+	// otherwise `deployment:manage`. A public deployment cannot be moved to a private
+	// template: `409 Conflict`.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /api/v1/slurm-deployments/{deploymentId} (the `UpdateBatchDeployment` operationId).
 	UpdateBatchDeploymentWithResponse(ctx context.Context, deploymentId DeploymentId, body UpdateBatchDeploymentJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateBatchDeploymentResponse, error)
+
+	// SetBatchDeploymentVisibilityWithBodyWithResponse Make a batch deployment public or private
+	//
+	// Requires `deployment:manage`. A deployment of a private template cannot be made
+	// public: `409 Conflict`.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /api/v1/slurm-deployments/{deploymentId}/visibility (the `SetBatchDeploymentVisibility` operationId).
+	SetBatchDeploymentVisibilityWithBodyWithResponse(ctx context.Context, deploymentId DeploymentId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetBatchDeploymentVisibilityResponse, error)
+
+	// SetBatchDeploymentVisibilityWithResponse Make a batch deployment public or private
+	//
+	// Requires `deployment:manage`. A deployment of a private template cannot be made
+	// public: `409 Conflict`.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /api/v1/slurm-deployments/{deploymentId}/visibility (the `SetBatchDeploymentVisibility` operationId).
+	SetBatchDeploymentVisibilityWithResponse(ctx context.Context, deploymentId DeploymentId, body SetBatchDeploymentVisibilityJSONRequestBody, reqEditors ...RequestEditorFn) (*SetBatchDeploymentVisibilityResponse, error)
 
 	// ListSSHCredentialsWithResponse List the caller's SSH credentials
 	//
@@ -14677,6 +14986,103 @@ func (r UpdateApplicationTemplateResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateApplicationTemplateResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// SetApplicationTemplateVisibilityResponse401Headers the declared response headers of an HTTP 401 response for SetApplicationTemplateVisibility
+type SetApplicationTemplateVisibilityResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type SetApplicationTemplateVisibilityResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *TemplateResponse
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
+	// JSON502 the response for an HTTP 502 `application/json` response
+	JSON502 *BadGateway
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *SetApplicationTemplateVisibilityResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetApplicationTemplateVisibilityResponse) GetJSON200() *TemplateResponse {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r SetApplicationTemplateVisibilityResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r SetApplicationTemplateVisibilityResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r SetApplicationTemplateVisibilityResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r SetApplicationTemplateVisibilityResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r SetApplicationTemplateVisibilityResponse) GetJSON409() *Conflict {
+	return r.JSON409
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r SetApplicationTemplateVisibilityResponse) GetJSON500() *InternalError {
+	return r.JSON500
+}
+
+// GetJSON502 returns the response for an HTTP 502 `application/json` response
+func (r SetApplicationTemplateVisibilityResponse) GetJSON502() *BadGateway {
+	return r.JSON502
+}
+
+// GetBody returns the raw response body bytes
+func (r SetApplicationTemplateVisibilityResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetApplicationTemplateVisibilityResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetApplicationTemplateVisibilityResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetApplicationTemplateVisibilityResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -23895,6 +24301,8 @@ type UpdateBatchDeploymentResponse struct {
 	JSON403 *Forbidden
 	// JSON404 the response for an HTTP 404 `application/json` response
 	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
 	// JSON500 the response for an HTTP 500 `application/json` response
 	JSON500 *InternalError
 	// JSON502 the response for an HTTP 502 `application/json` response
@@ -23926,6 +24334,11 @@ func (r UpdateBatchDeploymentResponse) GetJSON403() *Forbidden {
 // GetJSON404 returns the response for an HTTP 404 `application/json` response
 func (r UpdateBatchDeploymentResponse) GetJSON404() *NotFound {
 	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r UpdateBatchDeploymentResponse) GetJSON409() *Conflict {
+	return r.JSON409
 }
 
 // GetJSON500 returns the response for an HTTP 500 `application/json` response
@@ -23961,6 +24374,103 @@ func (r UpdateBatchDeploymentResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateBatchDeploymentResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// SetBatchDeploymentVisibilityResponse401Headers the declared response headers of an HTTP 401 response for SetBatchDeploymentVisibility
+type SetBatchDeploymentVisibilityResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type SetBatchDeploymentVisibilityResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BatchDeploymentResponse
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
+	// JSON502 the response for an HTTP 502 `application/json` response
+	JSON502 *BadGateway
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *SetBatchDeploymentVisibilityResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetBatchDeploymentVisibilityResponse) GetJSON200() *BatchDeploymentResponse {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r SetBatchDeploymentVisibilityResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r SetBatchDeploymentVisibilityResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r SetBatchDeploymentVisibilityResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r SetBatchDeploymentVisibilityResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r SetBatchDeploymentVisibilityResponse) GetJSON409() *Conflict {
+	return r.JSON409
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r SetBatchDeploymentVisibilityResponse) GetJSON500() *InternalError {
+	return r.JSON500
+}
+
+// GetJSON502 returns the response for an HTTP 502 `application/json` response
+func (r SetBatchDeploymentVisibilityResponse) GetJSON502() *BadGateway {
+	return r.JSON502
+}
+
+// GetBody returns the raw response body bytes
+func (r SetBatchDeploymentVisibilityResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetBatchDeploymentVisibilityResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetBatchDeploymentVisibilityResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetBatchDeploymentVisibilityResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -25603,8 +26113,9 @@ func (c *ClientWithResponses) ListApplicationTemplatesWithResponse(ctx context.C
 
 // CreateApplicationTemplateWithBodyWithResponse Create an application template
 //
-// Requires `ADMIN` or `SUPER_ADMIN` authority. Input names must be unique within
-// a template.
+// Any authenticated caller. The template belongs to the caller and is private
+// until an administrator makes it public. Input names must be unique within a
+// template.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -25619,8 +26130,9 @@ func (c *ClientWithResponses) CreateApplicationTemplateWithBodyWithResponse(ctx 
 
 // CreateApplicationTemplateWithResponse Create an application template
 //
-// Requires `ADMIN` or `SUPER_ADMIN` authority. Input names must be unique within
-// a template.
+// Any authenticated caller. The template belongs to the caller and is private
+// until an administrator makes it public. Input names must be unique within a
+// template.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -25635,8 +26147,8 @@ func (c *ClientWithResponses) CreateApplicationTemplateWithResponse(ctx context.
 
 // DeleteApplicationTemplateWithResponse Delete an application template
 //
-// Requires `ADMIN` or `SUPER_ADMIN` authority. A template that still has
-// deployments cannot be deleted: `409 Conflict`.
+// Whoever may update it. A template that still has deployments, or that a
+// workflow template uses, cannot be deleted: `409 Conflict`.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -25651,7 +26163,7 @@ func (c *ClientWithResponses) DeleteApplicationTemplateWithResponse(ctx context.
 
 // GetApplicationTemplateWithResponse Read an application template
 //
-// Catalogue read; any authenticated caller, whatever their role.
+// A public template, the caller's own, or one they own a deployment of; any for a holder of `template:manage`. Otherwise `404`.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -25666,8 +26178,8 @@ func (c *ClientWithResponses) GetApplicationTemplateWithResponse(ctx context.Con
 
 // UpdateApplicationTemplateWithBodyWithResponse Update an application template
 //
-// Requires `ADMIN` or `SUPER_ADMIN` authority. Declarations are replaced
-// wholesale: `inputId` and `outputId` in the body are ignored and child ids are
+// The owner, while the template is private and nobody else has deployed or run
+// it; otherwise `template:manage`. Declarations are replaced wholesale: `inputId` and `outputId` in the body are ignored and child ids are
 // regenerated rather than matched.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -25683,8 +26195,8 @@ func (c *ClientWithResponses) UpdateApplicationTemplateWithBodyWithResponse(ctx 
 
 // UpdateApplicationTemplateWithResponse Update an application template
 //
-// Requires `ADMIN` or `SUPER_ADMIN` authority. Declarations are replaced
-// wholesale: `inputId` and `outputId` in the body are ignored and child ids are
+// The owner, while the template is private and nobody else has deployed or run
+// it; otherwise `template:manage`. Declarations are replaced wholesale: `inputId` and `outputId` in the body are ignored and child ids are
 // regenerated rather than matched.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -25696,6 +26208,38 @@ func (c *ClientWithResponses) UpdateApplicationTemplateWithResponse(ctx context.
 		return nil, err
 	}
 	return ParseUpdateApplicationTemplateResponse(rsp)
+}
+
+// SetApplicationTemplateVisibilityWithBodyWithResponse Make an application template public or private
+//
+// Requires `template:manage`. A template with public deployments cannot be made
+// private: `409 Conflict`.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /api/v1/application-templates/{templateId}/visibility (the `SetApplicationTemplateVisibility` operationId).
+func (c *ClientWithResponses) SetApplicationTemplateVisibilityWithBodyWithResponse(ctx context.Context, templateId TemplateId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetApplicationTemplateVisibilityResponse, error) {
+	rsp, err := c.SetApplicationTemplateVisibilityWithBody(ctx, templateId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetApplicationTemplateVisibilityResponse(rsp)
+}
+
+// SetApplicationTemplateVisibilityWithResponse Make an application template public or private
+//
+// Requires `template:manage`. A template with public deployments cannot be made
+// private: `409 Conflict`.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /api/v1/application-templates/{templateId}/visibility (the `SetApplicationTemplateVisibility` operationId).
+func (c *ClientWithResponses) SetApplicationTemplateVisibilityWithResponse(ctx context.Context, templateId TemplateId, body SetApplicationTemplateVisibilityJSONRequestBody, reqEditors ...RequestEditorFn) (*SetApplicationTemplateVisibilityResponse, error) {
+	rsp, err := c.SetApplicationTemplateVisibility(ctx, templateId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetApplicationTemplateVisibilityResponse(rsp)
 }
 
 // ListAuditEventsWithResponse List audit events
@@ -27891,7 +28435,8 @@ func (c *ClientWithResponses) UpdateClusterPartitionWithResponse(ctx context.Con
 
 // ListBatchDeploymentsWithResponse List batch deployments
 //
-// Any authenticated caller. Supply `templateId` to narrow the listing to one
+// The public deployments and the caller's own; every one for a holder of
+// `deployment:manage`. Supply `templateId` to narrow the listing to one
 // template's deployments.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -27907,8 +28452,9 @@ func (c *ClientWithResponses) ListBatchDeploymentsWithResponse(ctx context.Conte
 
 // CreateBatchDeploymentWithBodyWithResponse Create a batch deployment
 //
-// Requires `ADMIN` or `SUPER_ADMIN` authority. Binds a template to a cluster,
-// with the run script section and the resource request a run of it starts from.
+// Any authenticated caller, for a template they can read. The deployment belongs
+// to the caller and is private until an administrator makes it public. Binds a
+// template to a cluster, with the run script section and the resource request a run of it starts from.
 // Which identity a job submits under is a property of the run, so it is named on
 // the process instead.
 //
@@ -27925,8 +28471,9 @@ func (c *ClientWithResponses) CreateBatchDeploymentWithBodyWithResponse(ctx cont
 
 // CreateBatchDeploymentWithResponse Create a batch deployment
 //
-// Requires `ADMIN` or `SUPER_ADMIN` authority. Binds a template to a cluster,
-// with the run script section and the resource request a run of it starts from.
+// Any authenticated caller, for a template they can read. The deployment belongs
+// to the caller and is private until an administrator makes it public. Binds a
+// template to a cluster, with the run script section and the resource request a run of it starts from.
 // Which identity a job submits under is a property of the run, so it is named on
 // the process instead.
 //
@@ -27943,7 +28490,8 @@ func (c *ClientWithResponses) CreateBatchDeploymentWithResponse(ctx context.Cont
 
 // DeleteBatchDeploymentWithResponse Delete a batch deployment
 //
-// Requires `ADMIN` or `SUPER_ADMIN` authority.
+// Whoever may update it. A deployment that has been run cannot be deleted:
+// `409 Conflict`.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -27958,7 +28506,7 @@ func (c *ClientWithResponses) DeleteBatchDeploymentWithResponse(ctx context.Cont
 
 // GetBatchDeploymentWithResponse Read a batch deployment
 //
-// Catalogue read; any authenticated caller, whatever their role.
+// A public deployment or the caller's own; any for a holder of `deployment:manage`. Otherwise `404`.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -27973,7 +28521,9 @@ func (c *ClientWithResponses) GetBatchDeploymentWithResponse(ctx context.Context
 
 // UpdateBatchDeploymentWithBodyWithResponse Update a batch deployment
 //
-// Requires `ADMIN` or `SUPER_ADMIN` authority.
+// The owner, while the deployment is private and nobody else has run it;
+// otherwise `deployment:manage`. A public deployment cannot be moved to a private
+// template: `409 Conflict`.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -27988,7 +28538,9 @@ func (c *ClientWithResponses) UpdateBatchDeploymentWithBodyWithResponse(ctx cont
 
 // UpdateBatchDeploymentWithResponse Update a batch deployment
 //
-// Requires `ADMIN` or `SUPER_ADMIN` authority.
+// The owner, while the deployment is private and nobody else has run it;
+// otherwise `deployment:manage`. A public deployment cannot be moved to a private
+// template: `409 Conflict`.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -27999,6 +28551,38 @@ func (c *ClientWithResponses) UpdateBatchDeploymentWithResponse(ctx context.Cont
 		return nil, err
 	}
 	return ParseUpdateBatchDeploymentResponse(rsp)
+}
+
+// SetBatchDeploymentVisibilityWithBodyWithResponse Make a batch deployment public or private
+//
+// Requires `deployment:manage`. A deployment of a private template cannot be made
+// public: `409 Conflict`.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /api/v1/slurm-deployments/{deploymentId}/visibility (the `SetBatchDeploymentVisibility` operationId).
+func (c *ClientWithResponses) SetBatchDeploymentVisibilityWithBodyWithResponse(ctx context.Context, deploymentId DeploymentId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetBatchDeploymentVisibilityResponse, error) {
+	rsp, err := c.SetBatchDeploymentVisibilityWithBody(ctx, deploymentId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetBatchDeploymentVisibilityResponse(rsp)
+}
+
+// SetBatchDeploymentVisibilityWithResponse Make a batch deployment public or private
+//
+// Requires `deployment:manage`. A deployment of a private template cannot be made
+// public: `409 Conflict`.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /api/v1/slurm-deployments/{deploymentId}/visibility (the `SetBatchDeploymentVisibility` operationId).
+func (c *ClientWithResponses) SetBatchDeploymentVisibilityWithResponse(ctx context.Context, deploymentId DeploymentId, body SetBatchDeploymentVisibilityJSONRequestBody, reqEditors ...RequestEditorFn) (*SetBatchDeploymentVisibilityResponse, error) {
+	rsp, err := c.SetBatchDeploymentVisibility(ctx, deploymentId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetBatchDeploymentVisibilityResponse(rsp)
 }
 
 // ListSSHCredentialsWithResponse List the caller's SSH credentials
@@ -28911,6 +29495,94 @@ func ParseUpdateApplicationTemplateResponse(rsp *http.Response) (*UpdateApplicat
 	switch {
 	case rsp.StatusCode == 401:
 		var headers UpdateApplicationTemplateResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseSetApplicationTemplateVisibilityResponse parses an HTTP response from a SetApplicationTemplateVisibilityWithResponse call
+func ParseSetApplicationTemplateVisibilityResponse(rsp *http.Response) (*SetApplicationTemplateVisibilityResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetApplicationTemplateVisibilityResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest TemplateResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest BadGateway
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers SetApplicationTemplateVisibilityResponse401Headers
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
@@ -37220,6 +37892,13 @@ func ParseUpdateBatchDeploymentResponse(rsp *http.Response) (*UpdateBatchDeploym
 		}
 		response.JSON404 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest InternalError
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -37239,6 +37918,94 @@ func ParseUpdateBatchDeploymentResponse(rsp *http.Response) (*UpdateBatchDeploym
 	switch {
 	case rsp.StatusCode == 401:
 		var headers UpdateBatchDeploymentResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseSetBatchDeploymentVisibilityResponse parses an HTTP response from a SetBatchDeploymentVisibilityWithResponse call
+func ParseSetBatchDeploymentVisibilityResponse(rsp *http.Response) (*SetBatchDeploymentVisibilityResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetBatchDeploymentVisibilityResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BatchDeploymentResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest BadGateway
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers SetBatchDeploymentVisibilityResponse401Headers
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {

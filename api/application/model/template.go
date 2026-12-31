@@ -24,6 +24,8 @@ package model
 import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+
+	iammodel "github.com/apache/airavata/api/iam/model"
 )
 
 // TemplateInputType is the declared type of a template input.
@@ -91,12 +93,26 @@ type Template struct {
 	TemplateName        *string `gorm:"column:template_name;type:varchar(255)" json:"templateName,omitempty"`
 	TemplateDescription *string `gorm:"column:template_description;type:varchar(2048)" json:"templateDescription,omitempty"`
 
+	// OwnerID is whoever registered it, taken from the token. It is nil for what predates
+	// ownership and for the templates Airavata seeds, which only administrators manage.
+	OwnerID *string        `gorm:"column:user_id;type:varchar(255);index" json:"ownerId,omitempty"`
+	Owner   *iammodel.User `gorm:"references:ID;constraint:OnDelete:RESTRICT,OnUpdate:CASCADE" json:"-"`
+
+	// Public opens it to every user. Only an administrator sets it.
+	Public bool `gorm:"column:is_public;not null;default:false" json:"public"`
+
 	Inputs  []TemplateInput  `gorm:"foreignKey:TemplateID;references:ID;constraint:OnDelete:CASCADE,OnUpdate:CASCADE" json:"inputs,omitempty"`
 	Outputs []TemplateOutput `gorm:"foreignKey:TemplateID;references:ID;constraint:OnDelete:CASCADE,OnUpdate:CASCADE" json:"outputs,omitempty"`
 }
 
 // TableName returns the table backing Template.
 func (Template) TableName() string { return "application_templates" }
+
+// OwnedBy reports whether userID owns this template. A template with no owner is owned
+// by nobody, so it must not match the empty principal name.
+func (t *Template) OwnedBy(userID string) bool {
+	return t.OwnerID != nil && *t.OwnerID == userID
+}
 
 // BeforeCreate assigns a UUID when none was supplied.
 func (t *Template) BeforeCreate(*gorm.DB) error {

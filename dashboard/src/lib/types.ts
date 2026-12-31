@@ -287,6 +287,9 @@ export interface Template {
   templateDescription: string | null;
   inputs: TemplateInput[];
   outputs: TemplateOutput[];
+  // Null when it has no owner. Private ones are visible to their owner and admins only.
+  ownerId: string | null;
+  public: boolean;
 }
 
 export interface BatchJobConfig {
@@ -317,6 +320,9 @@ export interface BatchDeployment {
   slurmClusterId: string | null;
   slurmRunSection: string;
   defaultBatchJobConfig: BatchJobConfig | null;
+  // Null when it has no owner. Private ones are visible to their owner and admins only.
+  ownerId: string | null;
+  public: boolean;
 }
 
 // Data

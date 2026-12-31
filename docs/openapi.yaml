@@ -1464,8 +1464,9 @@ paths:
       tags: [Application Templates]
       summary: Create an application template
       description: |
-        Requires `ADMIN` or `SUPER_ADMIN` authority. Input names must be unique within
-        a template.
+        Any authenticated caller. The template belongs to the caller and is private
+        until an administrator makes it public. Input names must be unique within a
+        template.
       operationId: createApplicationTemplate
       requestBody:
         required: true
@@ -1490,7 +1491,7 @@ paths:
     get:
       tags: [Application Templates]
       summary: Read an application template
-      description: Catalogue read; any authenticated caller, whatever their role.
+      description: A public template, the caller's own, or one they own a deployment of; any for a holder of `template:manage`. Otherwise `404`.
       operationId: getApplicationTemplate
       security:
         - bearerAuth: []
@@ -1508,8 +1509,8 @@ paths:
       tags: [Application Templates]
       summary: Update an application template
       description: |
-        Requires `ADMIN` or `SUPER_ADMIN` authority. Declarations are replaced
-        wholesale: `inputId` and `outputId` in the body are ignored and child ids are
+        The owner, while the template is private and nobody else has deployed or run
+        it; otherwise `template:manage`. Declarations are replaced wholesale: `inputId` and `outputId` in the body are ignored and child ids are
         regenerated rather than matched.
       operationId: updateApplicationTemplate
       requestBody:
@@ -1533,11 +1534,40 @@ paths:
       tags: [Application Templates]
       summary: Delete an application template
       description: |
-        Requires `ADMIN` or `SUPER_ADMIN` authority. A template that still has
-        deployments cannot be deleted: `409 Conflict`.
+        Whoever may update it. A template that still has deployments, or that a
+        workflow template uses, cannot be deleted: `409 Conflict`.
       operationId: deleteApplicationTemplate
       responses:
         "204": { $ref: "#/components/responses/NoContent" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "502": { $ref: "#/components/responses/BadGateway" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  /api/v1/application-templates/{templateId}/visibility:
+    parameters:
+      - $ref: "#/components/parameters/TemplateId"
+    put:
+      tags: [Application Templates]
+      summary: Make an application template public or private
+      description: |
+        Requires `template:manage`. A template with public deployments cannot be made
+        private: `409 Conflict`.
+      operationId: setApplicationTemplateVisibility
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VisibilityRequest" }
+      responses:
+        "200":
+          description: It as it now stands.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TemplateResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -1552,7 +1582,8 @@ paths:
       tags: [Batch Deployments]
       summary: List batch deployments
       description: |
-        Any authenticated caller. Supply `templateId` to narrow the listing to one
+        The public deployments and the caller's own; every one for a holder of
+        `deployment:manage`. Supply `templateId` to narrow the listing to one
         template's deployments.
       operationId: listBatchDeployments
       security:
@@ -1578,8 +1609,9 @@ paths:
       tags: [Batch Deployments]
       summary: Create a batch deployment
       description: |
-        Requires `ADMIN` or `SUPER_ADMIN` authority. Binds a template to a cluster,
-        with the run script section and the resource request a run of it starts from.
+        Any authenticated caller, for a template they can read. The deployment belongs
+        to the caller and is private until an administrator makes it public. Binds a
+        template to a cluster, with the run script section and the resource request a run of it starts from.
         Which identity a job submits under is a property of the run, so it is named on
         the process instead.
       operationId: createBatchDeployment
@@ -1607,7 +1639,7 @@ paths:
     get:
       tags: [Batch Deployments]
       summary: Read a batch deployment
-      description: Catalogue read; any authenticated caller, whatever their role.
+      description: A public deployment or the caller's own; any for a holder of `deployment:manage`. Otherwise `404`.
       operationId: getBatchDeployment
       security:
         - bearerAuth: []
@@ -1624,7 +1656,10 @@ paths:
     put:
       tags: [Batch Deployments]
       summary: Update a batch deployment
-      description: Requires `ADMIN` or `SUPER_ADMIN` authority.
+      description: |
+        The owner, while the deployment is private and nobody else has run it;
+        otherwise `deployment:manage`. A public deployment cannot be moved to a private
+        template: `409 Conflict`.
       operationId: updateBatchDeployment
       requestBody:
         required: true
@@ -1641,15 +1676,47 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
         "502": { $ref: "#/components/responses/BadGateway" }
         "500": { $ref: "#/components/responses/InternalError" }
     delete:
       tags: [Batch Deployments]
       summary: Delete a batch deployment
-      description: Requires `ADMIN` or `SUPER_ADMIN` authority.
+      description: |
+        Whoever may update it. A deployment that has been run cannot be deleted:
+        `409 Conflict`.
       operationId: deleteBatchDeployment
       responses:
         "204": { $ref: "#/components/responses/NoContent" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "502": { $ref: "#/components/responses/BadGateway" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  /api/v1/slurm-deployments/{deploymentId}/visibility:
+    parameters:
+      - $ref: "#/components/parameters/DeploymentId"
+    put:
+      tags: [Batch Deployments]
+      summary: Make a batch deployment public or private
+      description: |
+        Requires `deployment:manage`. A deployment of a private template cannot be made
+        public: `409 Conflict`.
+      operationId: setBatchDeploymentVisibility
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VisibilityRequest" }
+      responses:
+        "200":
+          description: It as it now stands.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BatchDeploymentResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -4062,7 +4129,15 @@ components:
         outputs:
           type: array
           items: { $ref: "#/components/schemas/TemplateOutput" }
-      required: [templateId, inputs, outputs]
+        ownerId:
+          type: [string, "null"]
+          description: Who registered it; null when it has no owner.
+        public:
+          type: boolean
+          description: |
+            Whether every user may use it. When false, only its owner and
+            administrators can.
+      required: [templateId, inputs, outputs, public]
 
     BatchJobConfigRequest:
       type: object
@@ -4138,7 +4213,22 @@ components:
           oneOf:
             - { $ref: "#/components/schemas/BatchJobConfigResponse" }
             - { type: "null" }
-      required: [deploymentId, slurmRunSection]
+        ownerId:
+          type: [string, "null"]
+          description: Who registered it; null when it has no owner.
+        public:
+          type: boolean
+          description: |
+            Whether every user may use it. When false, only its owner and
+            administrators can.
+      required: [deploymentId, slurmRunSection, public]
+
+    VisibilityRequest:
+      type: object
+      description: Makes an application template or a batch deployment public or private.
+      properties:
+        public: { type: boolean }
+      required: [public]
 
     # ----------------------------------------------------------- Data
 

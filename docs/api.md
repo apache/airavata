@@ -4,7 +4,7 @@ Base URL: `http://localhost:9095` (default `SERVER_PORT` is `9095`; override via
 
 This page is the narrative reference, with a worked `curl` example per endpoint. [`openapi.yaml`](openapi.yaml) beside it is the same API as a machine-readable OpenAPI 3.1 description, for client generation and for loading into Swagger UI or Redoc.\n\nSharing works the same way for every record that supports it, so it is documented once in **[sharing.md](sharing.md)** — the access model, who may grant what, and worked examples — rather than repeated under each resource below.
 
-All request/response bodies are JSON (`Content-Type: application/json`). Writes require an `Authorization: Bearer <token>` header for a principal with `ADMIN` or `SUPER_ADMIN` authority; catalog reads (`GET` on clusters, partitions, application templates and batch deployments) need a token but no particular role — any authenticated caller may read them; anonymous callers get `401`. [SSH credentials](#ssh-credentials), [groups](#groups), [cluster configs](#slurm-cluster-configs), [data products](#data-products) and [SCP data storages](#scp-data-storages) are the exception on writes — they are reached through ownership (and, for all but a credential, sharing rules) rather than platform roles, so any authenticated caller may create them, and reads are limited to their owner and whoever they are shared with. See INSTALL.md for how to obtain the root token.
+All request/response bodies are JSON (`Content-Type: application/json`). Writes require an `Authorization: Bearer <token>` header for a principal with `ADMIN` or `SUPER_ADMIN` authority; catalog reads (`GET` on clusters and partitions) need a token but no particular role — any authenticated caller may read them; anonymous callers get `401`. [Application templates](#application-templates) and [batch deployments](#batch-deployments) can be created by any authenticated caller, and are private to them until an administrator [makes them public](#who-can-see-and-change-an-application). [SSH credentials](#ssh-credentials), [groups](#groups), [cluster configs](#slurm-cluster-configs), [data products](#data-products) and [SCP data storages](#scp-data-storages) are the exception on writes — they are reached through ownership (and, for all but a credential, sharing rules) rather than platform roles, so any authenticated caller may create them, and reads are limited to their owner and whoever they are shared with. See INSTALL.md for how to obtain the root token.
 
 ## Error responses
 
@@ -1065,13 +1065,45 @@ Bodies, responses and errors are the same for every shareable record and are doc
 
 An application template declares an application's input/output contract, independent of where it runs. Deployments (e.g. Slurm) reference a template by id.
 
+### Who can see and change an application
+
+Any authenticated caller can register templates and deployments. Each belongs to whoever registered it and starts **private**. An administrator can make it **public**. The same rules apply to a template and to a deployment, and each has its own visibility:
+
+| | Private | Public |
+|---|---|---|
+| See and run it | its owner, administrators | every user |
+| Edit or delete it | its owner, administrators | administrators |
+| Change its visibility | administrators | administrators |
+
+"Administrators" are holders of `template:manage` or `deployment:manage` (see [Permissions](auth.md#permissions)). To anyone who may not see it, a private record is `404 Not Found`.
+
+- **Why an owner can't edit a public one.** A run section is submitted under the cluster login of whoever launches it, so an edit would run commands as other people. For the same reason, an owner can't edit a private one that other users have run or, for a template, deployed. The answer is `403`.
+- **Deploying a public template.** Anyone can create a private deployment of a public template. They can still read the template if it is later made private.
+- **Order.** Make a template public before its deployments, and make its deployments private before the template. The wrong order is `409 Conflict`.
+
+Reads include `ownerId`, which is `null` for a record with no owner, and `public`.
+
+```
+PUT /api/v1/application-templates/{templateId}/visibility     (admin)
+PUT /api/v1/slurm-deployments/{deploymentId}/visibility       (admin)
+```
+
+```bash
+curl -s -X PUT localhost:9095/api/v1/application-templates/"$TEMPLATE_ID"/visibility \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{ "public": true }'
+```
+
+The response is the template or deployment as it now stands.
+
 ### Create Application Template
 
 ```
 POST /api/v1/application-templates
 ```
 
-Requires `ADMIN` or `SUPER_ADMIN` authority.
+Any authenticated caller. The template is theirs, and [private](#who-can-see-and-change-an-application).
 
 **curl example**
 
@@ -1188,6 +1220,8 @@ echo "$TEMPLATE_ID"
   "templateId": "b6f1c2de-3a4b-4c5d-8e6f-7a8b9c0d1e2f",
   "templateName": "AlphaFold2",
   "templateDescription": "AlphaFold2 protein structure prediction application",
+  "ownerId": "cilogon:12345",
+  "public": false,
   "inputs": [
     {
       "inputId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
@@ -1247,7 +1281,7 @@ Returned when e.g. `templateName` is blank, an `inputType`/`outputType` is missi
 
 A batch deployment binds an application template to a Slurm cluster: the run script section and the resource request (walltime, nodes, GPUs, ...) a run of it starts from. Which identity a job submits under is a property of the run, not of the deployment, so it is named on the process instead. Deployments reference a template by id (see [Create Application Template](#create-application-template)).
 
-Reading deployments requires a token, though any role will do; anonymous callers get `401`.
+Listing returns the public deployments and the caller's own, or every deployment for an administrator. See [who can see and change an application](#who-can-see-and-change-an-application).
 
 ### Create Batch Deployment
 
@@ -1255,7 +1289,7 @@ Reading deployments requires a token, though any role will do; anonymous callers
 POST /api/v1/slurm-deployments
 ```
 
-Requires `ADMIN` or `SUPER_ADMIN` authority.
+Any authenticated caller, for a template they can see. The deployment is theirs, and [private](#who-can-see-and-change-an-application).
 
 **curl example**
 
@@ -1289,7 +1323,7 @@ DEPLOYMENT_ID=$(curl -s -X POST localhost:9095/api/v1/slurm-deployments \
 
 | Field | Type | Notes |
 |---|---|---|
-| `templateId` | string | required, must reference an existing application template |
+| `templateId` | string | required, must reference an application template the caller can see |
 | `slurmClusterId` | string \| null | optional; if supplied, must reference an existing cluster — a typo is an error, not a silent unbind |
 | `slurmRunSection` | string | required, cannot be blank |
 | `defaultBatchJobConfig` | object | required — the resource request a run of this deployment starts from |
@@ -1338,6 +1372,8 @@ DEPLOYMENT_ID=$(curl -s -X POST localhost:9095/api/v1/slurm-deployments \
 ```json
 {
   "deploymentId": "e5f6a7b8-9cde-4f01-8234-56789abcdef0",
+  "ownerId": "cilogon:12345",
+  "public": false,
   "templateId": "b6f1c2de-3a4b-4c5d-8e6f-7a8b9c0d1e2f",
   "slurmClusterId": "c1d2e3f4-5678-4abc-9def-0123456789ab",
   "slurmRunSection": "module load alphafold\nrun_alphafold.sh --fasta_paths=$fastaFile --model_preset=$modelPreset",

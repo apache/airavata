@@ -204,7 +204,7 @@ func (p *AppProposal) Describe() string {
 		}
 		fmt.Fprintf(&b, "Run section:\n%s\n", run)
 	}
-	b.WriteString("Templates and deployments are visible to every Airavata user.")
+	b.WriteString("They will be private to you until an Airavata admin makes them public.")
 	return b.String()
 }
 

@@ -41,6 +41,7 @@ func (h *harness) seedTrainingDeployment() (deploymentID, configID string) {
 		"slurmClusterId":        clusterID,
 		"defaultBatchJobConfig": map[string]any{"wallTimeMinutes": 60, "allocation": "DEFAULT"},
 	}, http.StatusCreated)
+	h.publish(deployment)
 	return deployment["deploymentId"].(string), configID
 }
 
@@ -257,10 +258,12 @@ func TestTrainingRunRequiresATrainingDeployment(t *testing.T) {
 	configID, clusterID := h.seedClusterConfig(tokenAlice, "other")
 	tmpl := h.mustDo(http.MethodPost, "/api/v1/application-templates", tokenAdmin,
 		map[string]any{"templateName": "other"}, http.StatusCreated)
+	h.publish(tmpl)
 	deployment := h.mustDo(http.MethodPost, "/api/v1/slurm-deployments", tokenAdmin, map[string]any{
 		"templateId": tmpl["templateId"], "slurmRunSection": "run", "slurmClusterId": clusterID,
 		"defaultBatchJobConfig": map[string]any{"wallTimeMinutes": 60, "allocation": "DEFAULT"},
 	}, http.StatusCreated)
+	h.publish(deployment)
 	rec := h.do(http.MethodPost, "/api/v1/training-runs", tokenAlice, trainingBody(deployment["deploymentId"].(string), configID))
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("status = %d, want 400: %s", rec.Code, rec.Body.String())

@@ -71,8 +71,8 @@ const (
 	ClusterConfigList Permission = "clusterconfig:list" // list every cluster config
 
 	// Applications.
-	TemplateManage   Permission = "template:manage"   // create, edit and delete application templates
-	DeploymentManage Permission = "deployment:manage" // create, edit and delete batch deployments
+	TemplateManage   Permission = "template:manage"   // edit, delete and publish any application template
+	DeploymentManage Permission = "deployment:manage" // edit, delete and publish any batch deployment
 
 	// Data.
 	StorageList          Permission = "storage:list"          // list every data storage
@@ -133,8 +133,8 @@ var descriptions = map[Permission]string{
 	Permission("cluster:manage"):        "create, edit and delete clusters and their partitions",
 	Permission("cluster:discover"):      "discover a cluster's partitions over SSH",
 	Permission("clusterconfig:list"):    "list every cluster config",
-	Permission("template:manage"):       "create, edit and delete application templates",
-	Permission("deployment:manage"):     "create, edit and delete batch deployments",
+	Permission("template:manage"):       "see, edit and delete any application template, and make one public",
+	Permission("deployment:manage"):     "see, edit and delete any application deployment, and make one public",
 	Permission("storage:list"):          "list every data storage",
 	Permission("dataproduct:list"):      "list every data product",
 	Permission("virtualdirectory:list"): "list every virtual data directory",

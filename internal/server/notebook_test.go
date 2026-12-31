@@ -56,6 +56,7 @@ func (h *harness) seedNotebookDeployment() (deploymentID, configID string) {
 		"slurmClusterId":        clusterID,
 		"defaultBatchJobConfig": map[string]any{"wallTimeMinutes": 60, "allocation": "DEFAULT"},
 	}, http.StatusCreated)
+	h.publish(deployment)
 	return deployment["deploymentId"].(string), configID
 }
 
@@ -181,6 +182,7 @@ func TestNotebookLaunchRefusesOtherTemplates(t *testing.T) {
 		"slurmClusterId":        clusterID,
 		"defaultBatchJobConfig": map[string]any{"wallTimeMinutes": 60, "allocation": "DEFAULT"},
 	}, http.StatusCreated)
+	h.publish(deployment)
 	code := h.status(http.MethodPost, "/api/v1/notebooks", tokenAlice, map[string]any{
 		"deploymentId":         deployment["deploymentId"],
 		"slurmClusterConfigId": configID,

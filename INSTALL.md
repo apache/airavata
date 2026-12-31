@@ -336,13 +336,14 @@ curl -s localhost:9095/health
 curl -s -H "Authorization: Bearer $TOKEN" localhost:9095/api/v1/slurm-clusters # any signed-in caller
 ```
 
-Catalogue reads — clusters, partitions, templates and deployments — need a token,
+Catalogue reads — clusters, partitions, and public templates and deployments — need a token,
 but any role will do; anonymous callers get `401`. SSH credentials are stricter: a
 credential is private to whoever registered it.
 Beyond those:
 
 - **Writes** require `ADMIN` or `SUPER_ADMIN`, except creating SSH credentials, cluster
-  configs, data storages, data products and processes, which any authenticated caller
+  configs, data storages, data products, application templates, deployments and
+  processes, which any authenticated caller
   may do for themselves.
 - **Owner-scoped reads** (`/slurm-cluster-configs/{id}`, `/users/{id}`) require
   authentication and are refused unless the caller owns the record, holds a share, or is

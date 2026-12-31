@@ -51,7 +51,7 @@ export default function ApplicationsPage() {
     <div className="stack">
       <PageHead
         title="Applications"
-        sub="A template declares an application's inputs and outputs; a deployment says how to run it on a cluster."
+        sub="A template declares an application's inputs and outputs; a deployment says how to run it on a cluster. Yours are private until an admin makes them public."
       />
       <Tabs
         value={tab}
@@ -66,8 +66,56 @@ export default function ApplicationsPage() {
   );
 }
 
+interface Owned {
+  ownerId: string | null;
+  public: boolean;
+}
+
+// useStanding says what the caller may do with a record: managers act on any and publish
+// them; an owner edits theirs while it is private.
+function useStanding(permission: string) {
+  const { me, can } = useSession();
+  const canPublish = can(permission);
+  return {
+    canPublish,
+    canEdit: (r: Owned) => canPublish || (!r.public && !!me && r.ownerId === me.userId),
+  };
+}
+
+function Visibility({ record }: { record: Owned }) {
+  return record.public ? <span className="badge ok">public</span> : <span className="badge">private</span>;
+}
+
+function PublishButton({
+  path,
+  record,
+  onDone,
+  onError,
+}: {
+  path: string;
+  record: Owned;
+  onDone: () => Promise<unknown>;
+  onError: (message: string | null) => void;
+}) {
+  return (
+    <ConfirmButton
+      onConfirm={async () => {
+        onError(null);
+        try {
+          await api.put(`${path}/visibility`, { public: !record.public });
+          await onDone();
+        } catch (e) {
+          onError(errorText(e));
+        }
+      }}
+    >
+      {record.public ? "Make private" : "Make public"}
+    </ConfirmButton>
+  );
+}
+
 function Templates() {
-  const { isAdmin } = useSession();
+  const { canEdit, canPublish } = useStanding("template:manage");
   const templates = useResource(() => api.get<Template[]>("/api/v1/application-templates"));
   const [editing, setEditing] = useState<Template | "new" | null>(null);
   const [viewing, setViewing] = useState<Template | null>(null);
@@ -80,13 +128,9 @@ function Templates() {
         title="Application templates"
         flush
         actions={
-          isAdmin ? (
-            <button className="primary" onClick={() => setEditing("new")}>
-              New template
-            </button>
-          ) : (
-            <span className="small muted">Editing applications requires an admin</span>
-          )
+          <button className="primary" onClick={() => setEditing("new")}>
+            New template
+          </button>
         }
       >
         <Table
@@ -103,6 +147,8 @@ function Templates() {
               ),
             },
             { header: "ID", cell: (t) => <Id value={t.templateId} /> },
+            { header: "Visibility", cell: (t) => <Visibility record={t} /> },
+            { header: "Owner", cell: (t) => t.ownerId ?? "—" },
             { header: "Description", cell: (t) => <span className="muted">{t.templateDescription || "—"}</span> },
             { header: "Inputs", cell: (t) => t.inputs.map((i) => i.inputName).join(", ") || "—" },
             { header: "Outputs", cell: (t) => t.outputs.map((o) => o.outputName).join(", ") || "—" },
@@ -110,8 +156,16 @@ function Templates() {
               header: "",
               className: "actions",
               cell: (t) =>
-                isAdmin && (
+                canEdit(t) && (
                   <div className="row" style={{ justifyContent: "flex-end" }}>
+                    {canPublish && (
+                      <PublishButton
+                        path={`/api/v1/application-templates/${t.templateId}`}
+                        record={t}
+                        onDone={templates.reload}
+                        onError={setError}
+                      />
+                    )}
                     <button className="small" onClick={() => setEditing(t)}>
                       Edit
                     </button>
@@ -350,7 +404,7 @@ function TemplateEditor({
 }
 
 function Deployments() {
-  const { isAdmin } = useSession();
+  const { canEdit, canPublish } = useStanding("deployment:manage");
   const deployments = useResource(() => api.get<BatchDeployment[]>("/api/v1/slurm-deployments"));
   const templates = useResource(() => api.get<Template[]>("/api/v1/application-templates"));
   const clusters = useResource(() => api.get<SlurmCluster[]>("/api/v1/slurm-clusters"));
@@ -374,11 +428,9 @@ function Deployments() {
         title="Batch deployments"
         flush
         actions={
-          isAdmin && (
-            <button className="primary" onClick={() => setEditing("new")}>
-              New deployment
-            </button>
-          )
+          <button className="primary" onClick={() => setEditing("new")}>
+            New deployment
+          </button>
         }
       >
         <Table
@@ -395,6 +447,8 @@ function Deployments() {
               ),
             },
             { header: "ID", cell: (d) => <Id value={d.deploymentId} /> },
+            { header: "Visibility", cell: (d) => <Visibility record={d} /> },
+            { header: "Owner", cell: (d) => d.ownerId ?? "—" },
             { header: "Cluster", cell: (d) => clusterName(d.slurmClusterId) },
             { header: "Partition", cell: (d) => d.defaultBatchJobConfig?.partition ?? "—" },
             {
@@ -408,8 +462,16 @@ function Deployments() {
               header: "",
               className: "actions",
               cell: (d) =>
-                isAdmin && (
+                canEdit(d) && (
                   <>
+                    {canPublish && (
+                      <PublishButton
+                        path={`/api/v1/slurm-deployments/${d.deploymentId}`}
+                        record={d}
+                        onDone={deployments.reload}
+                        onError={setError}
+                      />
+                    )}
                     <button className="small" onClick={() => setEditing(d)}>
                       Edit
                     </button>

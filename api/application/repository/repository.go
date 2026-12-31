@@ -48,6 +48,56 @@ func (r *TemplateRepository) FindAll(ctx context.Context) ([]model.Template, err
 	return out, err
 }
 
+// deployedBy selects the templates userID owns a deployment of.
+const deployedBy = "template_id IN (SELECT template_id FROM batch_application_deployments WHERE user_id = ?)"
+
+// FindVisibleTo returns the templates userID may read: the public ones, their own, and
+// those they own a deployment of.
+func (r *TemplateRepository) FindVisibleTo(ctx context.Context, userID string) ([]model.Template, error) {
+	var out []model.Template
+	err := r.db.WithContext(ctx).Preload("Inputs").Preload("Outputs").
+		Where("is_public = ? OR user_id = ? OR "+deployedBy, true, userID, userID).Find(&out).Error
+	return out, err
+}
+
+// DeployedBy reports whether userID owns a deployment of the template.
+func (r *TemplateRepository) DeployedBy(ctx context.Context, templateID, userID string) (bool, error) {
+	var n int64
+	err := r.db.WithContext(ctx).Model(&model.BatchDeployment{}).
+		Where("template_id = ? AND user_id = ?", templateID, userID).Count(&n).Error
+	return n > 0, err
+}
+
+// UsedByOthers reports whether anyone but userID has deployed the template, or has a
+// process run against a deployment of it.
+func (r *TemplateRepository) UsedByOthers(ctx context.Context, templateID, userID string) (bool, error) {
+	var n int64
+	err := r.db.WithContext(ctx).Model(&model.BatchDeployment{}).
+		Where("template_id = ? AND (user_id IS NULL OR user_id <> ?)", templateID, userID).Count(&n).Error
+	if err != nil || n > 0 {
+		return n > 0, err
+	}
+	err = r.db.WithContext(ctx).Table("batch_processes AS b").
+		Joins("JOIN processes p ON p.process_id = b.parent_process_id").
+		Joins("JOIN batch_application_deployments d ON d.deployment_id = b.deployment_id").
+		Where("d.template_id = ? AND (p.user_id IS NULL OR p.user_id <> ?)", templateID, userID).Count(&n).Error
+	return n > 0, err
+}
+
+// UsedByWorkflows reports whether a workflow template has a step running the template.
+// The table is named directly because the workflow model depends on this package.
+func (r *TemplateRepository) UsedByWorkflows(ctx context.Context, templateID string) (bool, error) {
+	var n int64
+	err := r.db.WithContext(ctx).Table("workflow_template_steps").
+		Where("application_template_id = ?", templateID).Count(&n).Error
+	return n > 0, err
+}
+
+// SetPublic changes only whether the template is public.
+func (r *TemplateRepository) SetPublic(ctx context.Context, t *model.Template, public bool) error {
+	return r.db.WithContext(ctx).Model(t).Update("is_public", public).Error
+}
+
 // FindByID returns one template with its declarations, or gorm.ErrRecordNotFound.
 func (r *TemplateRepository) FindByID(ctx context.Context, id string) (*model.Template, error) {
 	var out model.Template
@@ -140,6 +190,41 @@ func (r *BatchDeploymentRepository) FindByTemplateID(ctx context.Context, templa
 	err := r.db.WithContext(ctx).Preload("DefaultBatchJobConfig").
 		Where("template_id = ?", templateID).Find(&out).Error
 	return out, err
+}
+
+// FindVisibleTo returns the deployments userID may use, the public ones and their own,
+// optionally only those of one template.
+func (r *BatchDeploymentRepository) FindVisibleTo(ctx context.Context, userID, templateID string) ([]model.BatchDeployment, error) {
+	var out []model.BatchDeployment
+	q := r.db.WithContext(ctx).Preload("DefaultBatchJobConfig").
+		Where("(is_public = ? OR user_id = ?)", true, userID)
+	if templateID != "" {
+		q = q.Where("template_id = ?", templateID)
+	}
+	err := q.Find(&out).Error
+	return out, err
+}
+
+// ExistsPublicByTemplateID reports whether a template has a public deployment.
+func (r *BatchDeploymentRepository) ExistsPublicByTemplateID(ctx context.Context, templateID string) (bool, error) {
+	var n int64
+	err := r.db.WithContext(ctx).Model(&model.BatchDeployment{}).
+		Where("template_id = ? AND is_public = ?", templateID, true).Count(&n).Error
+	return n > 0, err
+}
+
+// UsedByOthers reports whether anyone but userID has a process run against the deployment.
+func (r *BatchDeploymentRepository) UsedByOthers(ctx context.Context, deploymentID, userID string) (bool, error) {
+	var n int64
+	err := r.db.WithContext(ctx).Table("batch_processes AS b").
+		Joins("JOIN processes p ON p.process_id = b.parent_process_id").
+		Where("b.deployment_id = ? AND (p.user_id IS NULL OR p.user_id <> ?)", deploymentID, userID).Count(&n).Error
+	return n > 0, err
+}
+
+// SetPublic changes only whether the deployment is public.
+func (r *BatchDeploymentRepository) SetPublic(ctx context.Context, d *model.BatchDeployment, public bool) error {
+	return r.db.WithContext(ctx).Model(d).Omit("DefaultBatchJobConfig").Update("is_public", public).Error
 }
 
 // FindByID returns one deployment, or gorm.ErrRecordNotFound.

@@ -207,6 +207,20 @@ func firstFieldError(t *testing.T, rec *httptest.ResponseRecorder) string {
 	return body.Fields[0].Field
 }
 
+// publish makes a template or a deployment an admin just created public, so the other
+// principals can use it.
+func (h *harness) publish(created map[string]any) {
+	h.t.Helper()
+	path := "/api/v1/application-templates/"
+	id, ok := created["deploymentId"].(string)
+	if ok {
+		path = "/api/v1/slurm-deployments/"
+	} else {
+		id = created["templateId"].(string)
+	}
+	h.mustDo(http.MethodPut, path+id+"/visibility", tokenAdmin, map[string]any{"public": true}, http.StatusOK)
+}
+
 // seedCluster registers a Slurm cluster and returns its id.
 func (h *harness) seedCluster(name string) string {
 	h.t.Helper()
@@ -253,10 +267,12 @@ func TestCatalogueReadsRequireAuthentication(t *testing.T) {
 		map[string]any{"name": "batch"}, http.StatusCreated)
 	tmpl := h.mustDo(http.MethodPost, "/api/v1/application-templates", tokenAdmin,
 		map[string]any{"templateName": "catalogue"}, http.StatusCreated)
+	h.publish(tmpl)
 	deployment := h.mustDo(http.MethodPost, "/api/v1/slurm-deployments", tokenAdmin, map[string]any{
 		"templateId": tmpl["templateId"], "slurmRunSection": "run", "slurmClusterId": clusterID,
 		"defaultBatchJobConfig": map[string]any{"wallTimeMinutes": 60, "allocation": "A"},
 	}, http.StatusCreated)
+	h.publish(deployment)
 
 	for _, path := range []string{
 		"/api/v1/slurm-clusters",
@@ -626,6 +642,7 @@ func TestDeletingTemplateWithDeploymentsConflicts(t *testing.T) {
 			{"inputName": "conf", "inputType": "FILE", "required": true},
 		},
 	}, http.StatusCreated)
+	h.publish(tmpl)
 	templateID := tmpl["templateId"].(string)
 
 	h.mustDo(http.MethodPost, "/api/v1/slurm-deployments", tokenAdmin, map[string]any{
@@ -648,6 +665,7 @@ func TestUpdatingTemplateReplacesDeclarations(t *testing.T) {
 			{"inputName": "second", "inputType": "STRING"},
 		},
 	}, http.StatusCreated)
+	h.publish(tmpl)
 	templateID := tmpl["templateId"].(string)
 
 	updated := h.mustDo(http.MethodPut, "/api/v1/application-templates/"+templateID, tokenAdmin, map[string]any{
@@ -692,6 +710,7 @@ func TestDeploymentClusterIsOptionalButValidatedWhenPresent(t *testing.T) {
 	h := newHarness(t)
 	tmpl := h.mustDo(http.MethodPost, "/api/v1/application-templates", tokenAdmin,
 		map[string]any{"templateName": "t"}, http.StatusCreated)
+	h.publish(tmpl)
 
 	base := map[string]any{
 		"templateId": tmpl["templateId"], "slurmRunSection": "run",
@@ -824,11 +843,13 @@ func TestDisabledClusterConfigTakesNoNewProcesses(t *testing.T) {
 
 	tmpl := h.mustDo(http.MethodPost, "/api/v1/application-templates", tokenAdmin,
 		map[string]any{"templateName": "expanse"}, http.StatusCreated)
+	h.publish(tmpl)
 	deployment := h.mustDo(http.MethodPost, "/api/v1/slurm-deployments", tokenAdmin, map[string]any{
 		"templateId": tmpl["templateId"], "slurmRunSection": "run",
 		"slurmClusterId":        clusterID,
 		"defaultBatchJobConfig": map[string]any{"wallTimeMinutes": 60, "allocation": "DEFAULT"},
 	}, http.StatusCreated)
+	h.publish(deployment)
 	body := map[string]any{
 		"processType": "BATCH_JOB",
 		"batchProcess": map[string]any{
@@ -1284,11 +1305,13 @@ func (h *harness) seedProcess(name, token string) string {
 	configID, clusterID := h.seedClusterConfig(token, name)
 	tmpl := h.mustDo(http.MethodPost, "/api/v1/application-templates", tokenAdmin,
 		map[string]any{"templateName": name}, http.StatusCreated)
+	h.publish(tmpl)
 	deployment := h.mustDo(http.MethodPost, "/api/v1/slurm-deployments", tokenAdmin, map[string]any{
 		"templateId": tmpl["templateId"], "slurmRunSection": "run",
 		"slurmClusterId":        clusterID,
 		"defaultBatchJobConfig": map[string]any{"wallTimeMinutes": 60, "allocation": "DEFAULT"},
 	}, http.StatusCreated)
+	h.publish(deployment)
 	proc := h.mustDo(http.MethodPost, "/api/v1/processes", token, map[string]any{
 		"processType": "BATCH_JOB",
 		"batchProcess": map[string]any{
@@ -1472,10 +1495,12 @@ func TestProcessSubmissionIsSelfServiceWithRequestedResources(t *testing.T) {
 	configID, _ := h.seedClusterConfig(tokenAlice, "proc")
 	tmpl := h.mustDo(http.MethodPost, "/api/v1/application-templates", tokenAdmin,
 		map[string]any{"templateName": "proc"}, http.StatusCreated)
+	h.publish(tmpl)
 	deployment := h.mustDo(http.MethodPost, "/api/v1/slurm-deployments", tokenAdmin, map[string]any{
 		"templateId": tmpl["templateId"], "slurmRunSection": "run",
 		"defaultBatchJobConfig": map[string]any{"wallTimeMinutes": 60, "allocation": "DEFAULT"},
 	}, http.StatusCreated)
+	h.publish(deployment)
 
 	created := h.mustDo(http.MethodPost, "/api/v1/processes", tokenAlice, map[string]any{
 		"processType": "BATCH_JOB",
@@ -1506,10 +1531,12 @@ func TestProcessesMeListsOnlyTheCallersRuns(t *testing.T) {
 	configID, _ := h.seedClusterConfig(tokenAlice, "mine")
 	tmpl := h.mustDo(http.MethodPost, "/api/v1/application-templates", tokenAdmin,
 		map[string]any{"templateName": "mine"}, http.StatusCreated)
+	h.publish(tmpl)
 	deployment := h.mustDo(http.MethodPost, "/api/v1/slurm-deployments", tokenAdmin, map[string]any{
 		"templateId": tmpl["templateId"], "slurmRunSection": "run",
 		"defaultBatchJobConfig": map[string]any{"wallTimeMinutes": 60, "allocation": "DEFAULT"},
 	}, http.StatusCreated)
+	h.publish(deployment)
 	created := h.mustDo(http.MethodPost, "/api/v1/processes", tokenAlice, map[string]any{
 		"processType": "BATCH_JOB",
 		"batchProcess": map[string]any{
@@ -1620,11 +1647,13 @@ func (h *harness) seedDeploymentWithIO(name string) (deployment map[string]any, 
 		"inputs":       []any{map[string]any{"inputName": "sequence", "inputType": "FILE"}},
 		"outputs":      []any{map[string]any{"outputName": "model", "outputType": "FILE"}},
 	}, http.StatusCreated)
+	h.publish(tmpl)
 	deployment = h.mustDo(http.MethodPost, "/api/v1/slurm-deployments", tokenAdmin, map[string]any{
 		"templateId": tmpl["templateId"], "slurmRunSection": "run",
 		"slurmClusterId":        clusterID,
 		"defaultBatchJobConfig": map[string]any{"wallTimeMinutes": 60, "allocation": "DEFAULT"},
 	}, http.StatusCreated)
+	h.publish(deployment)
 
 	inputs := tmpl["inputs"].([]any)
 	outputs := tmpl["outputs"].([]any)
@@ -1910,10 +1939,12 @@ func TestDeletingProcessRemovesItsOwnedConfig(t *testing.T) {
 	configID, _ := h.seedClusterConfig(tokenAlice, "cleanup")
 	tmpl := h.mustDo(http.MethodPost, "/api/v1/application-templates", tokenAdmin,
 		map[string]any{"templateName": "cleanup"}, http.StatusCreated)
+	h.publish(tmpl)
 	deployment := h.mustDo(http.MethodPost, "/api/v1/slurm-deployments", tokenAdmin, map[string]any{
 		"templateId": tmpl["templateId"], "slurmRunSection": "run",
 		"defaultBatchJobConfig": map[string]any{"wallTimeMinutes": 60, "allocation": "A"},
 	}, http.StatusCreated)
+	h.publish(deployment)
 	proc := h.mustDo(http.MethodPost, "/api/v1/processes", tokenAlice, map[string]any{
 		"processType": "BATCH_JOB",
 		"batchProcess": map[string]any{
@@ -1942,10 +1973,12 @@ func TestDeletingProcessRemovesItsStatuses(t *testing.T) {
 	configID, _ := h.seedClusterConfig(tokenAlice, "status-cleanup")
 	tmpl := h.mustDo(http.MethodPost, "/api/v1/application-templates", tokenAdmin,
 		map[string]any{"templateName": "status-cleanup"}, http.StatusCreated)
+	h.publish(tmpl)
 	deployment := h.mustDo(http.MethodPost, "/api/v1/slurm-deployments", tokenAdmin, map[string]any{
 		"templateId": tmpl["templateId"], "slurmRunSection": "run",
 		"defaultBatchJobConfig": map[string]any{"wallTimeMinutes": 60, "allocation": "A"},
 	}, http.StatusCreated)
+	h.publish(deployment)
 	proc := h.mustDo(http.MethodPost, "/api/v1/processes", tokenAlice, map[string]any{
 		"processType": "BATCH_JOB",
 		"batchProcess": map[string]any{
@@ -1972,10 +2005,12 @@ func TestCreatingProcessRecordsInitialCreatedStatus(t *testing.T) {
 	configID, _ := h.seedClusterConfig(tokenAlice, "initial-status")
 	tmpl := h.mustDo(http.MethodPost, "/api/v1/application-templates", tokenAdmin,
 		map[string]any{"templateName": "initial-status"}, http.StatusCreated)
+	h.publish(tmpl)
 	deployment := h.mustDo(http.MethodPost, "/api/v1/slurm-deployments", tokenAdmin, map[string]any{
 		"templateId": tmpl["templateId"], "slurmRunSection": "run",
 		"defaultBatchJobConfig": map[string]any{"wallTimeMinutes": 60, "allocation": "A"},
 	}, http.StatusCreated)
+	h.publish(deployment)
 	proc := h.mustDo(http.MethodPost, "/api/v1/processes", tokenAlice, map[string]any{
 		"processType": "BATCH_JOB",
 		"batchProcess": map[string]any{
@@ -2016,10 +2051,12 @@ func TestProcessStatusWritesAreNotExposed(t *testing.T) {
 	configID, _ := h.seedClusterConfig(tokenAlice, "status-readonly")
 	tmpl := h.mustDo(http.MethodPost, "/api/v1/application-templates", tokenAdmin,
 		map[string]any{"templateName": "status-readonly"}, http.StatusCreated)
+	h.publish(tmpl)
 	deployment := h.mustDo(http.MethodPost, "/api/v1/slurm-deployments", tokenAdmin, map[string]any{
 		"templateId": tmpl["templateId"], "slurmRunSection": "run",
 		"defaultBatchJobConfig": map[string]any{"wallTimeMinutes": 60, "allocation": "A"},
 	}, http.StatusCreated)
+	h.publish(deployment)
 	proc := h.mustDo(http.MethodPost, "/api/v1/processes", tokenAlice, map[string]any{
 		"processType": "BATCH_JOB",
 		"batchProcess": map[string]any{
@@ -2046,10 +2083,12 @@ func TestGetProcessStatusIsScopedToItsProcess(t *testing.T) {
 	configID, _ := h.seedClusterConfig(tokenAlice, "status-scope")
 	tmpl := h.mustDo(http.MethodPost, "/api/v1/application-templates", tokenAdmin,
 		map[string]any{"templateName": "status-scope"}, http.StatusCreated)
+	h.publish(tmpl)
 	deployment := h.mustDo(http.MethodPost, "/api/v1/slurm-deployments", tokenAdmin, map[string]any{
 		"templateId": tmpl["templateId"], "slurmRunSection": "run",
 		"defaultBatchJobConfig": map[string]any{"wallTimeMinutes": 60, "allocation": "A"},
 	}, http.StatusCreated)
+	h.publish(deployment)
 
 	procA := h.mustDo(http.MethodPost, "/api/v1/processes", tokenAlice, map[string]any{
 		"processType": "BATCH_JOB",

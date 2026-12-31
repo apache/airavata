@@ -25,6 +25,7 @@ import (
 	"gorm.io/gorm"
 
 	computemodel "github.com/apache/airavata/api/compute/model"
+	iammodel "github.com/apache/airavata/api/iam/model"
 )
 
 // BatchJobConfig is a batch-scheduler resource request.
@@ -89,6 +90,14 @@ func (c *BatchJobConfig) BeforeCreate(*gorm.DB) error {
 type BatchDeployment struct {
 	ID string `gorm:"column:deployment_id;primaryKey;type:varchar(36)" json:"deploymentId"`
 
+	// OwnerID is whoever registered it, taken from the token. It is nil for what predates
+	// ownership, which only administrators manage.
+	OwnerID *string        `gorm:"column:user_id;type:varchar(255);index" json:"ownerId,omitempty"`
+	Owner   *iammodel.User `gorm:"references:ID;constraint:OnDelete:RESTRICT,OnUpdate:CASCADE" json:"-"`
+
+	// Public opens it to every user. Only an administrator sets it.
+	Public bool `gorm:"column:is_public;not null;default:false" json:"public"`
+
 	// The cluster is genuinely optional: a null ClusterID is legitimate, while a
 	// supplied-but-unknown id is an error the service reports as not-found.
 	//
@@ -117,6 +126,12 @@ type BatchDeployment struct {
 
 // TableName returns the table backing BatchDeployment.
 func (BatchDeployment) TableName() string { return "batch_application_deployments" }
+
+// OwnedBy reports whether userID owns this deployment. A deployment with no owner is
+// owned by nobody, so it must not match the empty principal name.
+func (d *BatchDeployment) OwnedBy(userID string) bool {
+	return d.OwnerID != nil && *d.OwnerID == userID
+}
 
 // BeforeCreate assigns a UUID when none was supplied.
 func (d *BatchDeployment) BeforeCreate(*gorm.DB) error {

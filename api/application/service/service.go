@@ -37,6 +37,7 @@ import (
 	model "github.com/apache/airavata/api/application/model"
 	"github.com/apache/airavata/api/application/repository"
 	computerepo "github.com/apache/airavata/api/compute/repository"
+	iamrepo "github.com/apache/airavata/api/iam/repository"
 )
 
 func notFoundAs(err error, format string, args ...any) error {
@@ -48,26 +49,36 @@ func notFoundAs(err error, format string, args ...any) error {
 
 // TemplateService manages application templates and their owned declarations.
 //
-// Reads are open; writes are administrative. A template describes an application's
+// Any signed-in caller may register one, which stays private to them until an
+// administrator makes it public; Access holds the rules. A template describes an application's
 // contract independently of where it runs, so its declarations are replaced wholesale
 // on update rather than patched.
 type TemplateService struct {
 	db          *gorm.DB
 	templates   *repository.TemplateRepository
 	deployments *repository.BatchDeploymentRepository
+	users       *iamrepo.UserRepository
+	access      *Access
 }
 
 // NewTemplateService returns a template service.
-func NewTemplateService(db *gorm.DB, templates *repository.TemplateRepository, deployments *repository.BatchDeploymentRepository) *TemplateService {
-	return &TemplateService{db: db, templates: templates, deployments: deployments}
+func NewTemplateService(db *gorm.DB, templates *repository.TemplateRepository, deployments *repository.BatchDeploymentRepository, users *iamrepo.UserRepository) *TemplateService {
+	return &TemplateService{db: db, templates: templates, deployments: deployments, users: users, access: NewAccess(templates, deployments)}
 }
 
-// List returns every template.
+// List returns the templates the caller may read; every one for a holder of
+// template:manage.
 func (s *TemplateService) List(ctx context.Context) ([]dto.TemplateResponse, error) {
-	if _, err := auth.RequireAuthenticated(ctx); err != nil {
+	principal, err := auth.RequireAuthenticated(ctx)
+	if err != nil {
 		return nil, err
 	}
-	templates, err := s.templates.FindAll(ctx)
+	var templates []model.Template
+	if principal.Can(permission.TemplateManage) {
+		templates, err = s.templates.FindAll(ctx)
+	} else {
+		templates, err = s.templates.FindVisibleTo(ctx, principal.Name)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -80,29 +91,27 @@ func (s *TemplateService) List(ctx context.Context) ([]dto.TemplateResponse, err
 
 // Get returns one template.
 func (s *TemplateService) Get(ctx context.Context, id string) (*dto.TemplateResponse, error) {
-	if _, err := auth.RequireAuthenticated(ctx); err != nil {
-		return nil, err
-	}
-	template, err := s.templates.FindByID(ctx, id)
+	template, err := s.access.RequireTemplate(ctx, id)
 	if err != nil {
-		return nil, notFoundAs(err, "Template not found: %s", id)
+		return nil, err
 	}
 	out := dto.ToTemplateResponse(template)
 	return &out, nil
 }
 
-// Create registers a template together with its declarations.
+// Create registers a private template, owned by the caller, with its declarations.
 func (s *TemplateService) Create(ctx context.Context, req *dto.TemplateRequest) (*dto.TemplateResponse, error) {
-	if _, err := auth.RequirePermission(ctx, permission.TemplateManage); err != nil {
+	owner, err := requireOwnerRecord(ctx, s.users)
+	if err != nil {
 		return nil, err
 	}
 
 	var out dto.TemplateResponse
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		templates := s.templates.WithTx(tx)
 
 		name := req.TemplateName
-		template := &model.Template{TemplateName: &name, TemplateDescription: req.TemplateDescription}
+		template := &model.Template{TemplateName: &name, TemplateDescription: req.TemplateDescription, OwnerID: owner}
 		if err := templates.SaveTemplate(ctx, template); err != nil {
 			return err
 		}
@@ -125,17 +134,13 @@ func (s *TemplateService) Create(ctx context.Context, req *dto.TemplateRequest) 
 
 // Update replaces a template's fields and its declaration set.
 func (s *TemplateService) Update(ctx context.Context, id string, req *dto.TemplateRequest) (*dto.TemplateResponse, error) {
-	if _, err := auth.RequirePermission(ctx, permission.TemplateManage); err != nil {
-		return nil, err
-	}
-
 	var out dto.TemplateResponse
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		templates := s.templates.WithTx(tx)
 
-		template, err := templates.FindByID(ctx, id)
+		template, err := s.access.WithTx(tx).requireEditableTemplate(ctx, id)
 		if err != nil {
-			return notFoundAs(err, "Template not found: %s", id)
+			return err
 		}
 
 		name := req.TemplateName
@@ -167,16 +172,12 @@ func (s *TemplateService) Update(ctx context.Context, id string, req *dto.Templa
 // endpoints, so removing the template out from under them is rejected rather than
 // cascaded.
 func (s *TemplateService) Delete(ctx context.Context, id string) error {
-	if _, err := auth.RequirePermission(ctx, permission.TemplateManage); err != nil {
-		return err
-	}
-
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		templates, deployments := s.templates.WithTx(tx), s.deployments.WithTx(tx)
 
-		template, err := templates.FindByID(ctx, id)
+		template, err := s.access.WithTx(tx).requireEditableTemplate(ctx, id)
 		if err != nil {
-			return notFoundAs(err, "Template not found: %s", id)
+			return err
 		}
 		deployed, err := deployments.ExistsByTemplateID(ctx, id)
 		if err != nil {
@@ -185,16 +186,61 @@ func (s *TemplateService) Delete(ctx context.Context, id string) error {
 		if deployed {
 			return httpx.Conflict("Template has deployments and cannot be deleted: %s", id)
 		}
+		inWorkflow, err := templates.UsedByWorkflows(ctx, id)
+		if err != nil {
+			return err
+		}
+		if inWorkflow {
+			return httpx.Conflict("Template is a step of a workflow template and cannot be deleted: %s", id)
+		}
 		return templates.Delete(ctx, template)
 	})
 }
 
-// BatchDeploymentService manages deployments: a template made runnable somewhere.
+// SetPublic opens a template to every user or makes it private again. Needs
+// template:manage. A template with public deployments stays public, since nobody else
+// could launch them without reading it.
+func (s *TemplateService) SetPublic(ctx context.Context, id string, public bool) (*dto.TemplateResponse, error) {
+	if _, err := auth.RequirePermission(ctx, permission.TemplateManage); err != nil {
+		return nil, err
+	}
+	var out dto.TemplateResponse
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		templates := s.templates.WithTx(tx)
+		template, err := templates.FindByID(ctx, id)
+		if err != nil {
+			return notFoundAs(err, "Template not found: %s", id)
+		}
+		if !public {
+			deployed, err := s.deployments.WithTx(tx).ExistsPublicByTemplateID(ctx, id)
+			if err != nil {
+				return err
+			}
+			if deployed {
+				return httpx.Conflict("Template %s has public deployments; make those private first", id)
+			}
+		}
+		if err := templates.SetPublic(ctx, template, public); err != nil {
+			return err
+		}
+		template.Public = public
+		out = dto.ToTemplateResponse(template)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// BatchDeploymentService manages deployments: a template made runnable somewhere. Like a
+// template, one is private to whoever registered it until an administrator makes it public.
 type BatchDeploymentService struct {
 	db          *gorm.DB
 	deployments *repository.BatchDeploymentRepository
-	templates   *repository.TemplateRepository
 	clusters    *computerepo.SlurmClusterRepository
+	users       *iamrepo.UserRepository
+	access      *Access
 }
 
 // NewBatchDeploymentService returns a deployment service.
@@ -203,23 +249,25 @@ func NewBatchDeploymentService(
 	deployments *repository.BatchDeploymentRepository,
 	templates *repository.TemplateRepository,
 	clusters *computerepo.SlurmClusterRepository,
+	users *iamrepo.UserRepository,
 ) *BatchDeploymentService {
-	return &BatchDeploymentService{db: db, deployments: deployments, templates: templates, clusters: clusters}
+	return &BatchDeploymentService{db: db, deployments: deployments, clusters: clusters, users: users, access: NewAccess(templates, deployments)}
 }
 
-// List returns every deployment, or only those of templateID when it is non-empty.
-// Any authenticated caller may list; anonymous callers get 401.
+// List returns the deployments the caller may use, or only those of templateID when it is
+// non-empty; every one for a holder of deployment:manage. Anonymous callers get 401.
 func (s *BatchDeploymentService) List(ctx context.Context, templateID string) ([]dto.BatchDeploymentResponse, error) {
-	if _, err := auth.RequireAuthenticated(ctx); err != nil {
+	principal, err := auth.RequireAuthenticated(ctx)
+	if err != nil {
 		return nil, err
 	}
-	var (
-		found []model.BatchDeployment
-		err   error
-	)
-	if templateID == "" {
+	var found []model.BatchDeployment
+	switch {
+	case !principal.Can(permission.DeploymentManage):
+		found, err = s.deployments.FindVisibleTo(ctx, principal.Name, templateID)
+	case templateID == "":
 		found, err = s.deployments.FindAll(ctx)
-	} else {
+	default:
 		found, err = s.deployments.FindByTemplateID(ctx, templateID)
 	}
 	if err != nil {
@@ -234,25 +282,24 @@ func (s *BatchDeploymentService) List(ctx context.Context, templateID string) ([
 
 // Get returns one deployment.
 func (s *BatchDeploymentService) Get(ctx context.Context, id string) (*dto.BatchDeploymentResponse, error) {
-	if _, err := auth.RequireAuthenticated(ctx); err != nil {
-		return nil, err
-	}
-	deployment, err := s.deployments.FindByID(ctx, id)
+	deployment, err := s.access.RequireDeployment(ctx, id)
 	if err != nil {
-		return nil, notFoundAs(err, "Deployment not found: %s", id)
+		return nil, err
 	}
 	out := dto.ToBatchDeploymentResponse(deployment)
 	return &out, nil
 }
 
-// Create registers a deployment and the resource request it owns.
+// Create registers a private deployment, owned by the caller, of a template they may
+// read, and the resource request it owns.
 func (s *BatchDeploymentService) Create(ctx context.Context, req *dto.BatchDeploymentRequest) (*dto.BatchDeploymentResponse, error) {
-	if _, err := auth.RequirePermission(ctx, permission.DeploymentManage); err != nil {
+	owner, err := requireOwnerRecord(ctx, s.users)
+	if err != nil {
 		return nil, err
 	}
 
 	var out dto.BatchDeploymentResponse
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		deployments := s.deployments.WithTx(tx)
 
 		template, cluster, err := s.resolveReferences(ctx, tx, req)
@@ -267,6 +314,7 @@ func (s *BatchDeploymentService) Create(ctx context.Context, req *dto.BatchDeplo
 		}
 
 		deployment := &model.BatchDeployment{
+			OwnerID:                 owner,
 			TemplateID:              &template.ID,
 			ClusterID:               cluster,
 			SlurmRunSection:         req.SlurmRunSection,
@@ -288,21 +336,21 @@ func (s *BatchDeploymentService) Create(ctx context.Context, req *dto.BatchDeplo
 // Update changes a deployment, mutating its owned config in place so the config row
 // survives the edit rather than being replaced.
 func (s *BatchDeploymentService) Update(ctx context.Context, id string, req *dto.BatchDeploymentRequest) (*dto.BatchDeploymentResponse, error) {
-	if _, err := auth.RequirePermission(ctx, permission.DeploymentManage); err != nil {
-		return nil, err
-	}
-
 	var out dto.BatchDeploymentResponse
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		deployments := s.deployments.WithTx(tx)
 
-		deployment, err := deployments.FindByID(ctx, id)
+		deployment, err := s.access.WithTx(tx).requireEditableDeployment(ctx, id)
 		if err != nil {
-			return notFoundAs(err, "Deployment not found: %s", id)
+			return err
 		}
 		template, cluster, err := s.resolveReferences(ctx, tx, req)
 		if err != nil {
 			return err
+		}
+
+		if deployment.Public && !template.Public {
+			return httpx.Conflict("Deployment %s is public, so its template must be too: %s", id, template.ID)
 		}
 
 		config := deployment.DefaultBatchJobConfig
@@ -334,15 +382,12 @@ func (s *BatchDeploymentService) Update(ctx context.Context, id string, req *dto
 
 // Delete removes a deployment and its owned config.
 func (s *BatchDeploymentService) Delete(ctx context.Context, id string) error {
-	if _, err := auth.RequirePermission(ctx, permission.DeploymentManage); err != nil {
-		return err
-	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		deployments := s.deployments.WithTx(tx)
 
-		deployment, err := deployments.FindByID(ctx, id)
+		deployment, err := s.access.WithTx(tx).requireEditableDeployment(ctx, id)
 		if err != nil {
-			return notFoundAs(err, "Deployment not found: %s", id)
+			return err
 		}
 		runs, err := deployments.CountProcesses(ctx, deployment.ID)
 		if err != nil {
@@ -355,6 +400,41 @@ func (s *BatchDeploymentService) Delete(ctx context.Context, id string) error {
 	})
 }
 
+// SetPublic opens a deployment to every user or makes it private again. Needs
+// deployment:manage. Its template has to be public first: a run needs to read both.
+func (s *BatchDeploymentService) SetPublic(ctx context.Context, id string, public bool) (*dto.BatchDeploymentResponse, error) {
+	if _, err := auth.RequirePermission(ctx, permission.DeploymentManage); err != nil {
+		return nil, err
+	}
+	var out dto.BatchDeploymentResponse
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		deployments := s.deployments.WithTx(tx)
+		deployment, err := deployments.FindByID(ctx, id)
+		if err != nil {
+			return notFoundAs(err, "Deployment not found: %s", id)
+		}
+		if public && deployment.TemplateID != nil {
+			template, err := s.access.templates.WithTx(tx).FindByID(ctx, *deployment.TemplateID)
+			if err != nil {
+				return notFoundAs(err, "Template not found: %s", *deployment.TemplateID)
+			}
+			if !template.Public {
+				return httpx.Conflict("Template %s is private; make it public before its deployment", template.ID)
+			}
+		}
+		if err := deployments.SetPublic(ctx, deployment, public); err != nil {
+			return err
+		}
+		deployment.Public = public
+		out = dto.ToBatchDeploymentResponse(deployment)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // resolveReferences looks up the template and the optional cluster a deployment
 // request names.
 //
@@ -362,9 +442,9 @@ func (s *BatchDeploymentService) Delete(ctx context.Context, id string) error {
 // deployment unbound to a cluster, while an id that is supplied but unknown is an
 // error. Conflating those would let a typo silently unbind a deployment.
 func (s *BatchDeploymentService) resolveReferences(ctx context.Context, tx *gorm.DB, req *dto.BatchDeploymentRequest) (*model.Template, *string, error) {
-	template, err := s.templates.WithTx(tx).FindByID(ctx, req.TemplateID)
+	template, err := s.access.WithTx(tx).RequireTemplate(ctx, req.TemplateID)
 	if err != nil {
-		return nil, nil, notFoundAs(err, "Template not found: %s", req.TemplateID)
+		return nil, nil, err
 	}
 
 	var clusterID *string

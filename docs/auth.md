@@ -346,8 +346,8 @@ Actions that need privilege are gated by a **permission** such as `audit:read`, 
 | `cluster:manage` | Creating, editing and deleting clusters and their partitions | `ADMIN` |
 | `cluster:discover` | Discovering a cluster's partitions over SSH | `ADMIN` |
 | `clusterconfig:list` | Listing every cluster config | `ADMIN` |
-| `template:manage` | Creating, editing and deleting application templates | `ADMIN` |
-| `deployment:manage` | Creating, editing and deleting batch deployments | `ADMIN` |
+| `template:manage` | Seeing, editing and deleting any application template, and [making one public](api.md#who-can-see-and-change-an-application) | `ADMIN` |
+| `deployment:manage` | Seeing, editing and deleting any application deployment, and making one public | `ADMIN` |
 | `storage:list` | Listing every data storage | `ADMIN` |
 | `dataproduct:list` | Listing every data product | `ADMIN` |
 | `virtualdirectory:list` | Listing every virtual data directory | `ADMIN` |

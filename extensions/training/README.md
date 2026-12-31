@@ -17,8 +17,9 @@ the **Bash Runner** template, `8f0c6a8e-6b0e-4c55-9a43-7e2d1c0b7a11`. It has one
 required `STRING` input, `run_command`. To use a different template, set
 `AIRAVATA_TRAINING_TEMPLATE_ID`. That template must declare a `run_command` input.
 
-An administrator deploys the template on each GPU cluster (Applications → Deployments)
-with this run section:
+Deploy the template on each GPU cluster (Applications → Deployments) with this run
+section. An administrator makes the deployment public so that everyone can use it; one you
+create yourself is private to you:
 
 ```
 {{ inputs.run_command[0] }}

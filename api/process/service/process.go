@@ -35,7 +35,7 @@ import (
 
 	applicationdto "github.com/apache/airavata/api/application/dto"
 	applicationmodel "github.com/apache/airavata/api/application/model"
-	applicationrepo "github.com/apache/airavata/api/application/repository"
+	applicationsvc "github.com/apache/airavata/api/application/service"
 	computemodel "github.com/apache/airavata/api/compute/model"
 	computesvc "github.com/apache/airavata/api/compute/service"
 	iamrepo "github.com/apache/airavata/api/iam/repository"
@@ -81,7 +81,7 @@ func requireProcessRead(ctx context.Context, processes *repository.ProcessReposi
 type ProcessService struct {
 	db          *gorm.DB
 	processes   *repository.ProcessRepository
-	deployments *applicationrepo.BatchDeploymentRepository
+	deployments *applicationsvc.Access
 	configs     *computesvc.ConfigAccess
 	users       *iamrepo.UserRepository
 	statuses    *StatusService
@@ -91,7 +91,7 @@ type ProcessService struct {
 func NewProcessService(
 	db *gorm.DB,
 	processes *repository.ProcessRepository,
-	deployments *applicationrepo.BatchDeploymentRepository,
+	deployments *applicationsvc.Access,
 	configs *computesvc.ConfigAccess,
 	users *iamrepo.UserRepository,
 	statuses *StatusService,
@@ -287,11 +287,17 @@ func (s *ProcessService) saveBatchProcess(
 	existing *model.BatchJobProcess,
 	req *dto.BatchProcessRequest,
 ) (*model.BatchJobProcess, error) {
-	processes, deployments := s.processes.WithTx(tx), s.deployments.WithTx(tx)
+	processes := s.processes.WithTx(tx)
 
-	deployment, err := deployments.FindByID(ctx, req.DeploymentID)
-	if err != nil {
-		return nil, notFoundAs(err, "Deployment not found: %s", req.DeploymentID)
+	// A run may only use a deployment the caller may read. An edit that keeps the one a
+	// process already has is let through, since the editor need not be able to read it.
+	deploymentID := req.DeploymentID
+	if existing == nil || existing.DeploymentID == nil || *existing.DeploymentID != deploymentID {
+		deployment, err := s.deployments.WithTx(tx).RequireDeployment(ctx, deploymentID)
+		if err != nil {
+			return nil, err
+		}
+		deploymentID = deployment.ID
 	}
 	clusterConfig, err := s.resolveClusterConfig(ctx, tx, req)
 	if err != nil {
@@ -324,7 +330,7 @@ func (s *ProcessService) saveBatchProcess(
 	}
 
 	dto.ApplyBatchProcessRequest(batch, req)
-	batch.DeploymentID = &deployment.ID
+	batch.DeploymentID = &deploymentID
 	batch.SlurmClusterConfigID = clusterConfigID
 	batch.BatchJobConfigID = config.ID
 	if err := processes.SaveBatchProcess(ctx, batch); err != nil {

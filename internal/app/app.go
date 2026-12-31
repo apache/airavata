@@ -255,10 +255,11 @@ func NewServices(cfg config.Config, db *gorm.DB, repos *Repositories, workflowBa
 	statusSvc := processsvc.NewStatusService(db, statuses, processes)
 	processWorkflowSvc := processsvc.NewWorkflowService(db, processWorkflows, processes)
 	configAccess := computesvc.NewConfigAccess(clusterConfigs, shares, groupMembers)
+	applicationAccess := applicationsvc.NewAccess(templates, deployments)
 	keyAccess := credentialssvc.NewKeyAccess(sshCredentials)
-	processSvs := processsvc.NewProcessService(db, processes, deployments, configAccess, users, statusSvc)
-	batchDeploymentSvc := applicationsvc.NewBatchDeploymentService(db, deployments, templates, clusters)
-	templateSvc := applicationsvc.NewTemplateService(db, templates, deployments)
+	processSvs := processsvc.NewProcessService(db, processes, applicationAccess, configAccess, users, statusSvc)
+	batchDeploymentSvc := applicationsvc.NewBatchDeploymentService(db, deployments, templates, clusters, users)
+	templateSvc := applicationsvc.NewTemplateService(db, templates, deployments, users)
 	slurmClusterSvc := computesvc.NewSlurmClusterService(db, clusters, partitions, clusterConfigs)
 	slurmClusterConfigSvc := computesvc.NewSlurmClusterConfigService(db, clusterConfigs, shares, clusters, keyAccess, users, groupMembers)
 	slurmClusterConfigSharingSvc := computesvc.NewSlurmClusterConfigSharingService(db, clusterConfigs, shares, groups, users, groupMembers)
@@ -368,7 +369,7 @@ func NewServices(cfg config.Config, db *gorm.DB, repos *Repositories, workflowBa
 
 		Launch: launchSvc,
 
-		WorkflowTemplate: workflowsvc.NewTemplateService(db, repos.WorkflowTemplates, templates, users),
+		WorkflowTemplate: workflowsvc.NewTemplateService(db, repos.WorkflowTemplates, applicationAccess, users),
 		WorkflowRun: workflowsvc.NewRunService(db, repos.WorkflowRuns, repos.WorkflowTemplates, templates,
 			deployments, processes, stagingTasks, submissionTasks, users, workflowEngine),
 

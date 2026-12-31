@@ -29,6 +29,7 @@ package service
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strconv"
 	"time"
 
@@ -39,7 +40,7 @@ import (
 	"github.com/apache/airavata/internal/permission"
 
 	applicationmodel "github.com/apache/airavata/api/application/model"
-	applicationrepo "github.com/apache/airavata/api/application/repository"
+	applicationsvc "github.com/apache/airavata/api/application/service"
 	iamrepo "github.com/apache/airavata/api/iam/repository"
 	dto "github.com/apache/airavata/api/workflow/dto"
 	model "github.com/apache/airavata/api/workflow/model"
@@ -71,12 +72,12 @@ func nowMillis() int64 { return time.Now().UnixMilli() }
 type TemplateService struct {
 	db           *gorm.DB
 	templates    *repository.TemplateRepository
-	applications *applicationrepo.TemplateRepository
+	applications *applicationsvc.Access
 	users        *iamrepo.UserRepository
 }
 
 // NewTemplateService returns a workflow template service.
-func NewTemplateService(db *gorm.DB, templates *repository.TemplateRepository, applications *applicationrepo.TemplateRepository, users *iamrepo.UserRepository) *TemplateService {
+func NewTemplateService(db *gorm.DB, templates *repository.TemplateRepository, applications *applicationsvc.Access, users *iamrepo.UserRepository) *TemplateService {
 	return &TemplateService{db: db, templates: templates, applications: applications, users: users}
 }
 
@@ -258,13 +259,13 @@ func indexApplication(t *applicationmodel.Template) *application {
 // templates: each name a mapping uses exists, the types on both ends of a mapping
 // agree, and every required application input without a default is mapped. The
 // request's own structure has been checked by its Validate.
-func checkAgainstApplications(ctx context.Context, applications *applicationrepo.TemplateRepository, req *dto.TemplateRequest) error {
+func checkAgainstApplications(ctx context.Context, applications *applicationsvc.Access, req *dto.TemplateRequest) error {
 	var c httpx.Constraints
 
 	apps := make(map[string]*application, len(req.Steps)) // by step name
 	for i, step := range req.Steps {
-		t, err := applications.FindByID(ctx, step.ApplicationTemplateID)
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		t, err := applications.RequireTemplate(ctx, step.ApplicationTemplateID)
+		if httpx.StatusOf(err) == http.StatusNotFound {
 			c.Add(field("steps", i, "applicationTemplateId"), "No application template with id "+step.ApplicationTemplateID)
 			continue
 		}

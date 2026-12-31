@@ -87,6 +87,7 @@ func SeedNotebookTemplate(db *gorm.DB) error {
 		ID:                  id,
 		TemplateName:        &name,
 		TemplateDescription: &description,
+		Public:              true,
 		Inputs: []appmodel.TemplateInput{{
 			ID:               defaultLinkConfigInputID,
 			TemplateID:       &id,

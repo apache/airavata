@@ -40,7 +40,7 @@ const MaxScriptBytes = 256 * 1024
 // Register adds the applications toolset.
 func Register(s *mcp.Server, d *tk.Deps) {
 	tk.Read(s, d, tk.Def{Name: "list_applications", Title: "List applications",
-		Description: "List the registered applications (templates) with their inputs and where each is deployed (cluster and partition)."},
+		Description: "List the applications (templates) the user can run, public ones and their own, with their inputs and where each is deployed (cluster and partition)."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listIn) (*mcp.CallToolResult, listOut, error) {
 			return list(ctx, d, in)
 		})
@@ -55,15 +55,21 @@ func Register(s *mcp.Server, d *tk.Deps) {
 			return res, out, err
 		})
 	tk.Read(s, d, tk.Def{Name: "convert_sbatch_script", Title: "Convert an sbatch script",
-		Description: "Parse an sbatch script into a proposed Airavata application: default resources, partition and run section, the modules and containers it uses, a round-trip diff against the original, and the options the API cannot hold. Creates nothing. Suggest inputs to turn hard-coded values into template inputs (each literal must appear in the script). With cluster_id, a registrable script also returns a proposal_handle for register_application (admins), which expires after 24 hours."},
+		Description: "Parse an sbatch script into a proposed Airavata application: default resources, partition and run section, the modules and containers it uses, a round-trip diff against the original, and the options the API cannot hold. Creates nothing. Suggest inputs to turn hard-coded values into template inputs (each literal must appear in the script). With cluster_id, a registrable script also returns a proposal_handle for register_application, which expires after 24 hours."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in convertIn) (*mcp.CallToolResult, convertOut, error) {
 			return convert(ctx, d, in)
 		})
 	tk.Read(s, d, tk.Def{Name: "draft_application", Title: "Draft an application",
-		Description: "Build an application proposal from a description (explicit inputs, outputs and run section) or a container image and command, and check it against Airavata's input types and each target partition's limits. Creates nothing. A valid draft returns a proposal_handle for register_application (admins), which expires after 24 hours; others can hand the draft to an admin."},
+		Description: "Build an application proposal from a description (explicit inputs, outputs and run section) or a container image and command, and check it against Airavata's input types and each target partition's limits. Creates nothing. A valid draft returns a proposal_handle for register_application, which expires after 24 hours."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in draftIn) (*mcp.CallToolResult, draftOut, error) {
 			return draft(ctx, d, in)
 		})
+	tk.Write(s, d, tk.Def{Name: "register_application", Title: "Register an application",
+		Description: "Create an application and its deployments from a proposal_handle returned by draft_application or convert_sbatch_script. It belongs to the user and is private to them until an admin makes it public. Asks the user to confirm. Each handle registers at most once."},
+		prepareApplication(d))
+	tk.Write(s, d, tk.Def{Name: "update_deployment", Title: "Update a deployment",
+		Description: "Change the run section or default resources of a deployment the user owns; admins can change any. A deployment that is public or that other users have run can be changed only by an admin. Only the fields given change. Asks the user to confirm, showing old and new values."},
+		prepareDeployment(d))
 }
 
 type listIn struct {
@@ -73,6 +79,8 @@ type listIn struct {
 
 type deploymentOut struct {
 	DeploymentID string            `json:"deployment_id"`
+	Owner        string            `json:"owner,omitempty"`
+	Public       bool              `json:"public"`
 	ClusterID    string            `json:"cluster_id,omitempty"`
 	ClusterName  string            `json:"cluster,omitempty"`
 	Partition    string            `json:"partition,omitempty"`
@@ -84,6 +92,8 @@ type appOut struct {
 	ApplicationID string          `json:"application_id"`
 	Name          string          `json:"name"`
 	Description   *tk.Untrusted   `json:"description,omitempty"`
+	Owner         string          `json:"owner,omitempty"`
+	Public        bool            `json:"public"`
 	Inputs        []InputDraft    `json:"inputs"`
 	Outputs       []OutputDraft   `json:"outputs"`
 	Deployments   []deploymentOut `json:"deployments"`
@@ -94,11 +104,9 @@ type listOut struct {
 	tk.PageInfo
 }
 
-func summarize(t client.TemplateResponse, deps []client.BatchDeploymentResponse, names map[string]string, full bool) appOut {
-	out := appOut{ApplicationID: t.TemplateId.String(), Name: tk.Str(t.TemplateName), Inputs: []InputDraft{}, Outputs: []OutputDraft{}, Deployments: []deploymentOut{}}
-	if t.TemplateDescription != nil && *t.TemplateDescription != "" {
-		out.Description = tk.Cap(*t.TemplateDescription)
-	}
+func summarize(ctx context.Context, d *tk.Deps, t client.TemplateResponse, deps []client.BatchDeploymentResponse, names map[string]string, full bool) appOut {
+	out := appOut{ApplicationID: t.TemplateId.String(), Name: tk.Str(t.TemplateName), Owner: tk.Str(t.OwnerId), Public: t.Public, Inputs: []InputDraft{}, Outputs: []OutputDraft{}, Deployments: []deploymentOut{}}
+	out.Description = d.Text(ctx, t.TemplateDescription, tk.Str(t.OwnerId))
 	for _, in := range t.Inputs {
 		i := InputDraft{Name: in.InputName, Type: string(in.InputType), Description: tk.Str(in.InputDescription), Required: in.Required != nil && *in.Required}
 		if in.DefaultValue != nil {
@@ -113,7 +121,7 @@ func summarize(t client.TemplateResponse, deps []client.BatchDeploymentResponse,
 		if dep.TemplateId == nil || *dep.TemplateId != t.TemplateId {
 			continue
 		}
-		o := deploymentOut{DeploymentID: dep.DeploymentId.String(), Partition: tk.Str(estimate.FromResponse(dep.DefaultBatchJobConfig).Partition)}
+		o := deploymentOut{DeploymentID: dep.DeploymentId.String(), Owner: tk.Str(dep.OwnerId), Public: dep.Public, Partition: tk.Str(estimate.FromResponse(dep.DefaultBatchJobConfig).Partition)}
 		if dep.SlurmClusterId != nil {
 			o.ClusterID = dep.SlurmClusterId.String()
 			o.ClusterName = names[o.ClusterID]
@@ -146,7 +154,7 @@ func list(ctx context.Context, d *tk.Deps, in listIn) (*mcp.CallToolResult, list
 	var apps []appOut
 	for _, t := range templates {
 		if tk.Contains(tk.Str(t.TemplateName), in.NameContains) {
-			apps = append(apps, summarize(t, deps, names, false))
+			apps = append(apps, summarize(ctx, d, t, deps, names, false))
 		}
 	}
 	page, info, err := tk.Paginate(apps, in.PageArgs)
@@ -179,7 +187,7 @@ func get(ctx context.Context, d *tk.Deps, id string) (appOut, error) {
 	if err != nil {
 		return appOut{}, err
 	}
-	return summarize(*t, deps, names, true), nil
+	return summarize(ctx, d, *t, deps, names, true), nil
 }
 
 type convertIn struct {
@@ -260,7 +268,7 @@ func convert(ctx context.Context, d *tk.Deps, in convertIn) (*mcp.CallToolResult
 		out.Notes = append(out.Notes, "Job arrays and dependency chains cannot be registered yet; they will map to Airavata's sweep and chain workflow recipes.")
 	}
 	if !conv.Registrable {
-		out.Next = "Not registrable as-is: show the problems and unsupported options to the user. They may edit the script, or keep the preview to hand to an admin."
+		out.Next = "Not registrable as-is: show the problems and unsupported options to the user. They may edit the script and convert it again."
 		return nil, out, nil
 	}
 	if in.ClusterID == "" {
@@ -294,7 +302,7 @@ func finish(ctx context.Context, d *tk.Deps, p *AppProposal) (handle, next strin
 	if err != nil {
 		return "", "", err
 	}
-	return handle, "Show the proposal to the user. An admin registers it with register_application (requires --admin); others can hand the proposal to an admin.", nil
+	return handle, "Show the proposal to the user. Then register it with register_application (requires --allow-write); it stays private to the user until an admin makes it public.", nil
 }
 
 type draftDeployment struct {
