@@ -48,7 +48,7 @@
           {% endfor %}{% for port, client in item.value.port_client_pairs | default([]) %}
           {'protocol': 'tcp', 'port_range_min': {{ port }}, 'port_range_max': {{ port }}, 'remote_ip_prefix': '{{ client }}/32'},
           {% endfor %}]
-      loop: "{{ servers | dict2items | selectattr('value.open_ports', 'defined') }}"
+      loop: "{{ servers | dict2items }}"
       loop_control:
         label: "{{ item.key }}"
 
@@ -78,7 +78,7 @@
         nics:
           - net-name: auto_allocated_network
             v4-fixed-ip: "{{ item.item.value.private_address | default(omit) }}"
-        security_groups: ["{{ item.item.value.security_group | default(item.item.key) }}"]
+        security_groups: ["{{ item.item.key }}"]
         auto_ip: no
       loop: "{{ found_servers.results | selectattr('servers', 'equalto', []) }}"
       loop_control:

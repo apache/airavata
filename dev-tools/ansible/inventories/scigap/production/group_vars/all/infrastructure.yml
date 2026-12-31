@@ -81,8 +81,9 @@ servers:
     open_ports: [22, 80, 443]
   prod-smiles-portal:
     project: che070035
+    description: "SMILES production: only the ports prod-smiles-portal needs"
     flavor: m3.small
     boot_disk_gb: 60
     data_disk: prod-smiles-data
     data_disk_gb: 100
-    security_group: exosphere # Jetstream2's own group, open for all ports
+    open_ports: [22, 80, 443]

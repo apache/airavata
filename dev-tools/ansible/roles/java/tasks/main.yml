@@ -28,15 +28,19 @@
     name: java
     path: "{{ java_home }}/bin/java"
 
-- name: Create the settings directory of needrestart
-  file:
-    path: /etc/needrestart/conf.d
-    state: directory
-    mode: "0755"
+# A restart of these would interrupt running experiments
+- name: Keep automatic security updates from restarting Airavata and its message services
+  when: "'airavata' in group_names or 'messaging' in group_names"
+  block:
+    - name: Create the settings directory of needrestart
+      file:
+        path: /etc/needrestart/conf.d
+        state: directory
+        mode: "0755"
 
-- name: Keep automatic security updates from restarting the services on it
-  copy:
-    dest: /etc/needrestart/conf.d/50-airavata.conf
-    mode: "0644"
-    content: |
-      $nrconf{override_rc}->{qr(^(airavata|zookeeper|kafka|rabbitmq-server))} = 0;
+    - name: Exclude the services from needrestart
+      copy:
+        dest: /etc/needrestart/conf.d/50-airavata.conf
+        mode: "0644"
+        content: |
+          $nrconf{override_rc}->{qr(^(airavata|zookeeper|kafka|rabbitmq-server))} = 0;
