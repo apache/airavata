@@ -1091,6 +1091,43 @@ type JobSubmissionTaskResponse struct {
 	WorkingDir *string            `json:"workingDir,omitempty"`
 }
 
+// JupyterServerResponse defines model for JupyterServerResponse.
+type JupyterServerResponse struct {
+	// BaseUrl The path of the Jupyter proxy on this server.
+	BaseUrl string `json:"baseUrl"`
+
+	// Linked Whether the process's job is connected to Airavata now.
+	Linked    bool               `json:"linked"`
+	ProcessId openapi_types.UUID `json:"processId"`
+
+	// Token The Jupyter token. Secret.
+	Token string `json:"token"`
+}
+
+// LaunchNotebookRequest Where a notebook session runs and with what. The link config is not a field:
+// the server issues it.
+type LaunchNotebookRequest struct {
+	// BaseWorkDir The parent of the session's work directory. Defaults to the config's work root.
+	BaseWorkDir *string `json:"baseWorkDir,omitempty"`
+
+	// BatchJobConfig The resource request carried by a deployment or a run.
+	BatchJobConfig       BatchJobConfigRequest `json:"batchJobConfig"`
+	DeploymentId         openapi_types.UUID    `json:"deploymentId"`
+	SlurmClusterConfigId openapi_types.UUID    `json:"slurmClusterConfigId"`
+}
+
+// NotebookSessionResponse defines model for NotebookSessionResponse.
+type NotebookSessionResponse struct {
+	ProcessId openapi_types.UUID `json:"processId"`
+	Status    *ProcessStatusType `json:"status,omitempty"`
+	StatusLog *string            `json:"statusLog,omitempty"`
+}
+
+// NotebookTemplateResponse defines model for NotebookTemplateResponse.
+type NotebookTemplateResponse struct {
+	TemplateId openapi_types.UUID `json:"templateId"`
+}
+
 // OnFailureAction defines model for OnFailureAction.
 type OnFailureAction string
 
@@ -1676,6 +1713,9 @@ type AddGroupMemberJSONRequestBody = GroupMemberRequest
 // UpdateGroupMemberJSONRequestBody defines body for UpdateGroupMember for application/json ContentType.
 type UpdateGroupMemberJSONRequestBody = GroupMemberUpdate
 
+// LaunchNotebookJSONRequestBody defines body for LaunchNotebook for application/json ContentType.
+type LaunchNotebookJSONRequestBody = LaunchNotebookRequest
+
 // CreateProcessJSONRequestBody defines body for CreateProcess for application/json ContentType.
 type CreateProcessJSONRequestBody = ProcessRequest
 
@@ -2230,6 +2270,35 @@ type ClientInterface interface {
 	// Corresponds with PUT /api/v1/groups/{groupId}/members/{userId} (the `UpdateGroupMember` operationId).
 	UpdateGroupMember(ctx context.Context, groupId GroupId, userId UserId, body UpdateGroupMemberJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// LaunchNotebookWithBody Launch a notebook session
+	//
+	// Creates a process of a notebook deployment, issues its link secrets and
+	// launches it. A launch refused after the process was created still answers
+	// `202`, with status `FAILED` and the reason in `statusLog`.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /api/v1/notebooks (the `LaunchNotebook` operationId).
+	LaunchNotebookWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// LaunchNotebook Launch a notebook session
+	//
+	// Creates a process of a notebook deployment, issues its link secrets and
+	// launches it. A launch refused after the process was created still answers
+	// `202`, with status `FAILED` and the reason in `statusLog`.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /api/v1/notebooks (the `LaunchNotebook` operationId).
+	LaunchNotebook(ctx context.Context, body LaunchNotebookJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetNotebookTemplate Read which template notebook sessions run
+	//
+	// A deployment must be of this template to run a notebook session.
+	//
+	// Corresponds with GET /api/v1/notebooks/template (the `GetNotebookTemplate` operationId).
+	GetNotebookTemplate(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListPermissions List permissions
 	//
 	// Any signed-in caller. Every permission that exists, with a description of what it
@@ -2506,6 +2575,15 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /api/v1/processes/{processId}/job-submission-tasks/{taskId} (the `UpdateJobSubmissionTask` operationId).
 	UpdateJobSubmissionTask(ctx context.Context, processId ProcessId, taskId TaskId, body UpdateJobSubmissionTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetJupyterServer Read how to reach a process's Jupyter Server
+	//
+	// Owner only. `linked` says whether the process's job is connected to Airavata
+	// now. The token runs code as the owner's cluster account, so treat it as a
+	// password. Answers `404` for a process that was issued no link config.
+	//
+	// Corresponds with GET /api/v1/processes/{processId}/jupyter-server (the `GetJupyterServer` operationId).
+	GetJupyterServer(ctx context.Context, processId ProcessId, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// LaunchProcess Launch a process
 	//
@@ -4220,6 +4298,65 @@ func (c *Client) UpdateGroupMember(ctx context.Context, groupId GroupId, userId 
 	return c.Client.Do(req)
 }
 
+// LaunchNotebookWithBody Launch a notebook session
+//
+// Creates a process of a notebook deployment, issues its link secrets and
+// launches it. A launch refused after the process was created still answers
+// `202`, with status `FAILED` and the reason in `statusLog`.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /api/v1/notebooks (the `LaunchNotebook` operationId).
+func (c *Client) LaunchNotebookWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewLaunchNotebookRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// LaunchNotebook Launch a notebook session
+//
+// Creates a process of a notebook deployment, issues its link secrets and
+// launches it. A launch refused after the process was created still answers
+// `202`, with status `FAILED` and the reason in `statusLog`.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /api/v1/notebooks (the `LaunchNotebook` operationId).
+func (c *Client) LaunchNotebook(ctx context.Context, body LaunchNotebookJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewLaunchNotebookRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetNotebookTemplate Read which template notebook sessions run
+//
+// A deployment must be of this template to run a notebook session.
+//
+// Corresponds with GET /api/v1/notebooks/template (the `GetNotebookTemplate` operationId).
+func (c *Client) GetNotebookTemplate(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetNotebookTemplateRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListPermissions List permissions
 //
 // Any signed-in caller. Every permission that exists, with a description of what it
@@ -4867,6 +5004,25 @@ func (c *Client) UpdateJobSubmissionTaskWithBody(ctx context.Context, processId 
 // Corresponds with PUT /api/v1/processes/{processId}/job-submission-tasks/{taskId} (the `UpdateJobSubmissionTask` operationId).
 func (c *Client) UpdateJobSubmissionTask(ctx context.Context, processId ProcessId, taskId TaskId, body UpdateJobSubmissionTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateJobSubmissionTaskRequest(c.Server, processId, taskId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetJupyterServer Read how to reach a process's Jupyter Server
+//
+// Owner only. `linked` says whether the process's job is connected to Airavata
+// now. The token runs code as the owner's cluster account, so treat it as a
+// password. Answers `404` for a process that was issued no link config.
+//
+// Corresponds with GET /api/v1/processes/{processId}/jupyter-server (the `GetJupyterServer` operationId).
+func (c *Client) GetJupyterServer(ctx context.Context, processId ProcessId, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetJupyterServerRequest(c.Server, processId)
 	if err != nil {
 		return nil, err
 	}
@@ -8085,6 +8241,73 @@ func NewUpdateGroupMemberRequestWithBody(server string, groupId GroupId, userId 
 	return req, nil
 }
 
+// NewLaunchNotebookRequest calls the generic LaunchNotebook builder with application/json body
+func NewLaunchNotebookRequest(server string, body LaunchNotebookJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewLaunchNotebookRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewLaunchNotebookRequestWithBody constructs an http.Request for the LaunchNotebook method, with any body, and a specified content type
+func NewLaunchNotebookRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/notebooks")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetNotebookTemplateRequest constructs an http.Request for the GetNotebookTemplate method
+func NewGetNotebookTemplateRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/notebooks/template")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListPermissionsRequest constructs an http.Request for the ListPermissions method
 func NewListPermissionsRequest(server string) (*http.Request, error) {
 	var err error
@@ -9246,6 +9469,40 @@ func NewUpdateJobSubmissionTaskRequestWithBody(server string, processId ProcessI
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetJupyterServerRequest constructs an http.Request for the GetJupyterServer method
+func NewGetJupyterServerRequest(server string, processId ProcessId) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "processId", processId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/processes/%s/jupyter-server", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	return req, nil
 }
@@ -12524,6 +12781,37 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PUT /api/v1/groups/{groupId}/members/{userId} (the `UpdateGroupMember` operationId).
 	UpdateGroupMemberWithResponse(ctx context.Context, groupId GroupId, userId UserId, body UpdateGroupMemberJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateGroupMemberResponse, error)
 
+	// LaunchNotebookWithBodyWithResponse Launch a notebook session
+	//
+	// Creates a process of a notebook deployment, issues its link secrets and
+	// launches it. A launch refused after the process was created still answers
+	// `202`, with status `FAILED` and the reason in `statusLog`.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /api/v1/notebooks (the `LaunchNotebook` operationId).
+	LaunchNotebookWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*LaunchNotebookResponse, error)
+
+	// LaunchNotebookWithResponse Launch a notebook session
+	//
+	// Creates a process of a notebook deployment, issues its link secrets and
+	// launches it. A launch refused after the process was created still answers
+	// `202`, with status `FAILED` and the reason in `statusLog`.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /api/v1/notebooks (the `LaunchNotebook` operationId).
+	LaunchNotebookWithResponse(ctx context.Context, body LaunchNotebookJSONRequestBody, reqEditors ...RequestEditorFn) (*LaunchNotebookResponse, error)
+
+	// GetNotebookTemplateWithResponse Read which template notebook sessions run
+	//
+	// A deployment must be of this template to run a notebook session.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/v1/notebooks/template (the `GetNotebookTemplate` operationId).
+	GetNotebookTemplateWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetNotebookTemplateResponse, error)
+
 	// ListPermissionsWithResponse List permissions
 	//
 	// Any signed-in caller. Every permission that exists, with a description of what it
@@ -12836,6 +13124,17 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /api/v1/processes/{processId}/job-submission-tasks/{taskId} (the `UpdateJobSubmissionTask` operationId).
 	UpdateJobSubmissionTaskWithResponse(ctx context.Context, processId ProcessId, taskId TaskId, body UpdateJobSubmissionTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateJobSubmissionTaskResponse, error)
+
+	// GetJupyterServerWithResponse Read how to reach a process's Jupyter Server
+	//
+	// Owner only. `linked` says whether the process's job is connected to Airavata
+	// now. The token runs code as the owner's cluster account, so treat it as a
+	// password. Answers `404` for a process that was issued no link config.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/v1/processes/{processId}/jupyter-server (the `GetJupyterServer` operationId).
+	GetJupyterServerWithResponse(ctx context.Context, processId ProcessId, reqEditors ...RequestEditorFn) (*GetJupyterServerResponse, error)
 
 	// LaunchProcessWithResponse Launch a process
 	//
@@ -16570,6 +16869,172 @@ func (r UpdateGroupMemberResponse) ContentType() string {
 	return ""
 }
 
+// LaunchNotebookResponse401Headers the declared response headers of an HTTP 401 response for LaunchNotebook
+type LaunchNotebookResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type LaunchNotebookResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *NotebookSessionResponse
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Conflict
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
+	// JSON502 the response for an HTTP 502 `application/json` response
+	JSON502 *BadGateway
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *LaunchNotebookResponse401Headers
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r LaunchNotebookResponse) GetJSON202() *NotebookSessionResponse {
+	return r.JSON202
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r LaunchNotebookResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r LaunchNotebookResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r LaunchNotebookResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r LaunchNotebookResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r LaunchNotebookResponse) GetJSON409() *Conflict {
+	return r.JSON409
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r LaunchNotebookResponse) GetJSON500() *InternalError {
+	return r.JSON500
+}
+
+// GetJSON502 returns the response for an HTTP 502 `application/json` response
+func (r LaunchNotebookResponse) GetJSON502() *BadGateway {
+	return r.JSON502
+}
+
+// GetBody returns the raw response body bytes
+func (r LaunchNotebookResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r LaunchNotebookResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r LaunchNotebookResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r LaunchNotebookResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetNotebookTemplateResponse401Headers the declared response headers of an HTTP 401 response for GetNotebookTemplate
+type GetNotebookTemplateResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type GetNotebookTemplateResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *NotebookTemplateResponse
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
+	// JSON502 the response for an HTTP 502 `application/json` response
+	JSON502 *BadGateway
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *GetNotebookTemplateResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetNotebookTemplateResponse) GetJSON200() *NotebookTemplateResponse {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetNotebookTemplateResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r GetNotebookTemplateResponse) GetJSON500() *InternalError {
+	return r.JSON500
+}
+
+// GetJSON502 returns the response for an HTTP 502 `application/json` response
+func (r GetNotebookTemplateResponse) GetJSON502() *BadGateway {
+	return r.JSON502
+}
+
+// GetBody returns the raw response body bytes
+func (r GetNotebookTemplateResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetNotebookTemplateResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetNotebookTemplateResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetNotebookTemplateResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // ListPermissionsResponse401Headers the declared response headers of an HTTP 401 response for ListPermissions
 type ListPermissionsResponse401Headers struct {
 	WWWAuthenticate *string
@@ -18895,6 +19360,89 @@ func (r UpdateJobSubmissionTaskResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateJobSubmissionTaskResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetJupyterServerResponse401Headers the declared response headers of an HTTP 401 response for GetJupyterServer
+type GetJupyterServerResponse401Headers struct {
+	WWWAuthenticate *string
+}
+
+type GetJupyterServerResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *JupyterServerResponse
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *InternalError
+	// JSON502 the response for an HTTP 502 `application/json` response
+	JSON502 *BadGateway
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *GetJupyterServerResponse401Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetJupyterServerResponse) GetJSON200() *JupyterServerResponse {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetJupyterServerResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetJupyterServerResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetJupyterServerResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r GetJupyterServerResponse) GetJSON500() *InternalError {
+	return r.JSON500
+}
+
+// GetJSON502 returns the response for an HTTP 502 `application/json` response
+func (r GetJupyterServerResponse) GetJSON502() *BadGateway {
+	return r.JSON502
+}
+
+// GetBody returns the raw response body bytes
+func (r GetJupyterServerResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetJupyterServerResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetJupyterServerResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetJupyterServerResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -25677,6 +26225,55 @@ func (c *ClientWithResponses) UpdateGroupMemberWithResponse(ctx context.Context,
 	return ParseUpdateGroupMemberResponse(rsp)
 }
 
+// LaunchNotebookWithBodyWithResponse Launch a notebook session
+//
+// Creates a process of a notebook deployment, issues its link secrets and
+// launches it. A launch refused after the process was created still answers
+// `202`, with status `FAILED` and the reason in `statusLog`.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /api/v1/notebooks (the `LaunchNotebook` operationId).
+func (c *ClientWithResponses) LaunchNotebookWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*LaunchNotebookResponse, error) {
+	rsp, err := c.LaunchNotebookWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseLaunchNotebookResponse(rsp)
+}
+
+// LaunchNotebookWithResponse Launch a notebook session
+//
+// Creates a process of a notebook deployment, issues its link secrets and
+// launches it. A launch refused after the process was created still answers
+// `202`, with status `FAILED` and the reason in `statusLog`.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /api/v1/notebooks (the `LaunchNotebook` operationId).
+func (c *ClientWithResponses) LaunchNotebookWithResponse(ctx context.Context, body LaunchNotebookJSONRequestBody, reqEditors ...RequestEditorFn) (*LaunchNotebookResponse, error) {
+	rsp, err := c.LaunchNotebook(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseLaunchNotebookResponse(rsp)
+}
+
+// GetNotebookTemplateWithResponse Read which template notebook sessions run
+//
+// A deployment must be of this template to run a notebook session.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/v1/notebooks/template (the `GetNotebookTemplate` operationId).
+func (c *ClientWithResponses) GetNotebookTemplateWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetNotebookTemplateResponse, error) {
+	rsp, err := c.GetNotebookTemplate(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetNotebookTemplateResponse(rsp)
+}
+
 // ListPermissionsWithResponse List permissions
 //
 // Any signed-in caller. Every permission that exists, with a description of what it
@@ -26216,6 +26813,23 @@ func (c *ClientWithResponses) UpdateJobSubmissionTaskWithResponse(ctx context.Co
 		return nil, err
 	}
 	return ParseUpdateJobSubmissionTaskResponse(rsp)
+}
+
+// GetJupyterServerWithResponse Read how to reach a process's Jupyter Server
+//
+// Owner only. `linked` says whether the process's job is connected to Airavata
+// now. The token runs code as the owner's cluster account, so treat it as a
+// password. Answers `404` for a process that was issued no link config.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/v1/processes/{processId}/jupyter-server (the `GetJupyterServer` operationId).
+func (c *ClientWithResponses) GetJupyterServerWithResponse(ctx context.Context, processId ProcessId, reqEditors ...RequestEditorFn) (*GetJupyterServerResponse, error) {
+	rsp, err := c.GetJupyterServer(ctx, processId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetJupyterServerResponse(rsp)
 }
 
 // LaunchProcessWithResponse Launch a process
@@ -30277,6 +30891,154 @@ func ParseUpdateGroupMemberResponse(rsp *http.Response) (*UpdateGroupMemberRespo
 	return response, nil
 }
 
+// ParseLaunchNotebookResponse parses an HTTP response from a LaunchNotebookWithResponse call
+func ParseLaunchNotebookResponse(rsp *http.Response) (*LaunchNotebookResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &LaunchNotebookResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest NotebookSessionResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest BadGateway
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers LaunchNotebookResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseGetNotebookTemplateResponse parses an HTTP response from a GetNotebookTemplateWithResponse call
+func ParseGetNotebookTemplateResponse(rsp *http.Response) (*GetNotebookTemplateResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetNotebookTemplateResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest NotebookTemplateResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest BadGateway
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers GetNotebookTemplateResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
 // ParseListPermissionsResponse parses an HTTP response from a ListPermissionsWithResponse call
 func ParseListPermissionsResponse(rsp *http.Response) (*ListPermissionsResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -32358,6 +33120,80 @@ func ParseUpdateJobSubmissionTaskResponse(rsp *http.Response) (*UpdateJobSubmiss
 	switch {
 	case rsp.StatusCode == 401:
 		var headers UpdateJobSubmissionTaskResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = &value
+		}
+		response.Headers401 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseGetJupyterServerResponse parses an HTTP response from a GetJupyterServerWithResponse call
+func ParseGetJupyterServerResponse(rsp *http.Response) (*GetJupyterServerResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetJupyterServerResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest JupyterServerResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest BadGateway
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 401:
+		var headers GetJupyterServerResponse401Headers
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {

@@ -43,7 +43,9 @@ type PrincipalFunc func(ctx context.Context) (string, error)
 
 // Deps is what every toolset needs. It is built once in internal/mcp/server.
 type Deps struct {
-	API       *client.ClientWithResponses
+	API *client.ClientWithResponses
+	// APIURL is where airavata-server, and the dashboard it serves, are reached.
+	APIURL    string
 	Policy    *policy.Policy
 	Store     *state.Store
 	Ask       *confirm.Asker

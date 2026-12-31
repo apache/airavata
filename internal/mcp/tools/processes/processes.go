@@ -33,6 +33,7 @@ import (
 	"github.com/apache/airavata/internal/mcp/client"
 	"github.com/apache/airavata/internal/mcp/confirm"
 	"github.com/apache/airavata/internal/mcp/estimate"
+	"github.com/apache/airavata/internal/mcp/policy"
 	tk "github.com/apache/airavata/internal/mcp/tools/toolkit"
 )
 
@@ -61,6 +62,8 @@ func Register(s *mcp.Server, d *tk.Deps) {
 		func(ctx context.Context, _ *mcp.CallToolRequest, in processIn) (*mcp.CallToolResult, diagnoseOut, error) {
 			return diagnose(ctx, d, in.ProcessID)
 		})
+	registerNotebooks(s, d)
+	registerCancel(s, d)
 }
 
 type launchIn struct {
@@ -79,14 +82,9 @@ func prepareLaunch(d *tk.Deps) tk.Prepare[launchIn, launchOut] {
 			return nil, err
 		}
 		plan := *payload.(*RunPlan)
-		walltime := confirm.Field{Name: "wall_time_minutes", Title: "Walltime (minutes)", Type: "integer",
-			Default: plan.Job.WallTimeMinutes, Minimum: ptr(1.0)}
-		if plan.partition != nil && plan.partition.MaxRunTime != nil && *plan.partition.MaxRunTime > 0 {
-			walltime.Maximum = ptr(float64(*plan.partition.MaxRunTime))
-		}
 		return &tk.Proposal[launchOut]{
 			Message: plan.Describe(),
-			Fields:  []confirm.Field{walltime},
+			Fields:  []confirm.Field{walltimeField(&plan)},
 			Run: func(ctx context.Context, v confirm.Values) (launchOut, []string, error) {
 				return launch(ctx, d, principal, in.ProposalHandle, v)
 			},
@@ -96,18 +94,38 @@ func prepareLaunch(d *tk.Deps) tk.Prepare[launchIn, launchOut] {
 
 func ptr[T any](v T) *T { return &v }
 
+// walltimeField lets the user change the walltime while confirming a launch.
+func walltimeField(plan *RunPlan) confirm.Field {
+	f := confirm.Field{Name: "wall_time_minutes", Title: "Walltime (minutes)", Type: "integer",
+		Default: plan.Job.WallTimeMinutes, Minimum: ptr(1.0)}
+	if plan.partition != nil && plan.partition.MaxRunTime != nil && *plan.partition.MaxRunTime > 0 {
+		f.Maximum = ptr(float64(*plan.partition.MaxRunTime))
+	}
+	return f
+}
+
+// applyWalltime takes the walltime the user confirmed, checking it again if they changed it.
+func applyWalltime(p *policy.Policy, plan *RunPlan, v confirm.Values) error {
+	wt := v.Int("wall_time_minutes", plan.Job.WallTimeMinutes)
+	if wt == plan.Job.WallTimeMinutes {
+		return nil
+	}
+	plan.Job.WallTimeMinutes = wt
+	if problems := checkJob(p, plan); len(problems) > 0 {
+		return fmt.Errorf("the edited walltime is not valid: %s", strings.Join(problems, "; "))
+	}
+	return nil
+}
+
 func launch(ctx context.Context, d *tk.Deps, principal, handle string, v confirm.Values) (launchOut, []string, error) {
 	claim, err := d.Store.Claim(principal, RunKind, handle)
 	if err != nil {
 		return launchOut{}, nil, err
 	}
 	plan := *claim.Payload.(*RunPlan)
-	if wt := v.Int("wall_time_minutes", plan.Job.WallTimeMinutes); wt != plan.Job.WallTimeMinutes {
-		plan.Job.WallTimeMinutes = wt
-		if problems := checkJob(d.Policy, &plan); len(problems) > 0 {
-			claim.Release()
-			return launchOut{}, nil, fmt.Errorf("the edited walltime is not valid: %s", strings.Join(problems, "; "))
-		}
+	if err := applyWalltime(d.Policy, &plan, v); err != nil {
+		claim.Release()
+		return launchOut{}, nil, err
 	}
 	processID := claim.Progress["process_id"]
 	if processID == "" {

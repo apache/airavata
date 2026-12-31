@@ -13,10 +13,21 @@ It speaks MCP 2026-07-28 and stays compatible with 2025-11-25 clients. This is P
 ```bash
 go build -o bin/airavata-mcp ./cmd/airavata-mcp
 export AIRAVATA_MCP_API_URL=https://airavata.example.edu
-export AIRAVATA_MCP_OAUTH_CLIENT_ID=<the public CILogon client id registered for airavata-mcp>
-bin/airavata-mcp login            # browser sign-in (PKCE + loopback redirect)
-bin/airavata-mcp login --device   # on an SSH session or HPC login node
+claude mcp remove airavata -s local
+claude mcp add airavata -e AIRAVATA_MCP_API_URL=http://localhost:9095 \
+  -- /Users/dwannipu/code/airavata/bin/airavata-mcp --allow-write
+
+bin/airavata-mcp login --device   # prints a link and a code to approve in any browser
 ```
+
+Sign-in goes through `airavata-server`, which holds the CILogon client secret, so you need only the server's URL.
+The server must have `CILOGON_CLIENT_ID` and `CILOGON_CLIENT_SECRET` set, and its CILogon client must be allowed to
+use the device flow. The URL must be `https` unless the server is on your own machine.
+
+To sign in with CILogon directly instead, set `AIRAVATA_MCP_OAUTH_CLIENT_ID` to a **public** client registered for
+`airavata-mcp`. `login` then opens a browser (PKCE and a loopback redirect), and `login --device` uses the device
+flow. Do not set it to the server's own client id: that client needs a secret, and CILogon answers
+`unauthorized_client`. Set the same value when you sign in and when you run the server.
 
 The access and refresh tokens are stored in the OS keychain and refreshed automatically. `airavata-mcp logout`
 removes them. For CI, automated runs, or background agents you can set `AIRAVATA_MCP_TOKEN` instead (supporting both
@@ -43,7 +54,7 @@ Every flag has an environment variable; a flag wins over its variable.
 | `--api-url` | `AIRAVATA_MCP_API_URL` | `http://localhost:9095` | `airavata-server` base URL |
 | (none) | `AIRAVATA_MCP_TOKEN` | | Overrides the keychain token (supports CILogon and service account tokens) |
 | `--oauth-issuer` | `AIRAVATA_MCP_OAUTH_ISSUER` | `https://cilogon.org` | OpenID Connect issuer used by `login` |
-| `--oauth-client-id` | `AIRAVATA_MCP_OAUTH_CLIENT_ID` | | Public client id used by `login` |
+| `--oauth-client-id` | `AIRAVATA_MCP_OAUTH_CLIENT_ID` | | Public client id for signing in with CILogon directly. Empty signs in through `airavata-server` |
 | `--allow-write` / `--read-only` | `AIRAVATA_MCP_ALLOW_WRITE` | read-only | Write tools are not even listed without it |
 | `--toolsets` | `AIRAVATA_MCP_TOOLSETS` | `compute,applications,data,processes` | `sharing` is opt-in |
 | `--lockdown` | `AIRAVATA_MCP_LOCKDOWN` | off | Hide descriptions written by anyone outside you and your groups |
@@ -112,7 +123,7 @@ result and the ids created). Arguments themselves are never logged.
 | compute | `list_clusters`, `get_cluster`, `list_cluster_configs`, `list_ssh_credentials`, `list_ssh_auth_prompts`, `recommend_partition`, `register_cluster_config` (write) |
 | applications | `list_applications`, `get_application`, `convert_sbatch_script`, `draft_application` |
 | data | `list_data_storages`, `list_data_products`, `register_dataset` (write) |
-| processes | `plan_run`, `launch_process` (write), `get_process_status`, `diagnose_process` |
+| processes | `plan_run`, `launch_process` (write), `get_process_status`, `diagnose_process`, `cancel_process` (write), `plan_notebook`, `launch_notebook` (write), `get_notebook_session` |
 | sharing | `list_shares`, `share_resource` (write), `revoke_share` (write) |
 | admin | `register_cluster`, `update_partition`, `register_application`, `update_deployment` (all writes) |
 
@@ -120,6 +131,17 @@ Resources: `airavata://clusters/{clusterId}`, `airavata://applications/{template
 `airavata://processes/{processId}` (subscribe for updates), `airavata://data-products/{dataProductId}`,
 `airavata://docs/api`, `airavata://docs/sharing`. Prompts: `onboard`, `bring_my_slurm_script`,
 `run_experiment`, `why_did_my_job_fail`.
+
+## Notebook sessions
+
+Ask for a Jupyter notebook on a cluster and the assistant plans it with `plan_notebook`, launches it with
+`launch_notebook` once you confirm, and checks it with `get_notebook_session`. You then open it in the dashboard at the
+address it gives you. The walltime is how long the session stays open; to stop it early, ask the assistant
+(`cancel_process`) or use the dashboard's Notebooks page. Save your work first.
+
+An administrator must have [deployed the notebook template](notebooks.md#deploying-the-template) on the cluster.
+`airavata-server` issues the session's link secrets, and the Jupyter token is never shown to the assistant. `plan_run`
+refuses the notebook application, because an ordinary run has no link secrets.
 
 ## Interactive SSH logins
 
@@ -135,6 +157,6 @@ It shows each pending login and reads secret answers without echo.
 ## Not available yet
 
 These need changes to `airavata-server` (Part B of the plan): registering applications as a non-admin, listing
-your earlier runs, cancelling a run, reading job logs, keeping sbatch options the
+your earlier runs, reading job logs, keeping sbatch options the
 API has no field for, workflows (predefined recipes such as sweeps and chains, which job arrays and dependency
 chains will map to, and Nextflow pipelines), searching data by metadata, and browsing a storage.

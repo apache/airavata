@@ -35,6 +35,8 @@ Each launch is a new process with new tokens and its own work directory.
 
 Compute nodes must be able to reach Airavata at `AIRAVATA_PUBLIC_URL` (see [INSTALL.md](https://github.com/apache/airavata/blob/master/INSTALL.md#server)). Use `https://` in production, so the link is `wss://`.
 
+An AI assistant can launch a session too, through [airavata-mcp](mcp.md#notebook-sessions). You still open it in the dashboard.
+
 ## Deploying the template
 
 Migration `0024_notebook_template.sql` (or AutoMigrate) seeds the Jupyter Notebook template, `3c1f7e52-9a4d-4f0b-8e2a-6d5b1c9f0a21`. To use a different template, set `AIRAVATA_NOTEBOOK_TEMPLATE_ID`; it must declare a `FILE` input named `link_config`.

@@ -47,6 +47,10 @@ const (
 	credID       = "77777777-7777-7777-7777-777777777777"
 	processID    = "88888888-8888-8888-8888-888888888888"
 	batchID      = "99999999-9999-9999-9999-999999999999"
+
+	notebookTemplateID   = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+	notebookDeploymentID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+	jupyterToken         = "jupyter-secret"
 )
 
 // fakeAPI is a minimal airavata-server: one cluster, one application deployed on it, one login config.
@@ -56,6 +60,20 @@ type fakeAPI struct {
 	launches    int
 	failLaunch  int
 	lastProcess map[string]any
+
+	notebooks      int
+	lastNotebook   map[string]any
+	notebookStatus int    // answer launches with this HTTP error
+	notebookState  string // the launched session's status; SUBMITTED when empty
+	linked         bool
+	cancels        int
+}
+
+func (f *fakeAPI) state() string {
+	if f.notebookState == "" {
+		return "SUBMITTED"
+	}
+	return f.notebookState
 }
 
 func (f *fakeAPI) handler() http.Handler {
@@ -86,9 +104,63 @@ func (f *fakeAPI) handler() http.Handler {
 		j(w, 200, cluster)
 	})
 	mux.HandleFunc("GET /api/v1/application-templates", func(w http.ResponseWriter, _ *http.Request) { j(w, 200, []any{template}) })
-	mux.HandleFunc("GET /api/v1/application-templates/{id}", func(w http.ResponseWriter, _ *http.Request) { j(w, 200, template) })
-	mux.HandleFunc("GET /api/v1/slurm-deployments", func(w http.ResponseWriter, _ *http.Request) { j(w, 200, []any{deployment}) })
-	mux.HandleFunc("GET /api/v1/slurm-deployments/{id}", func(w http.ResponseWriter, _ *http.Request) { j(w, 200, deployment) })
+	notebookTemplate := map[string]any{"templateId": notebookTemplateID, "templateName": "Jupyter Notebook",
+		"inputs":  []any{map[string]any{"inputId": inputID, "inputName": "link_config", "inputType": "FILE", "required": true}},
+		"outputs": []any{}}
+	notebookDeployment := map[string]any{"deploymentId": notebookDeploymentID, "templateId": notebookTemplateID, "slurmClusterId": clusterID,
+		"slurmRunSection": ". ./link_config", "defaultBatchJobConfig": deployment["defaultBatchJobConfig"]}
+	mux.HandleFunc("GET /api/v1/application-templates/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("id") == notebookTemplateID {
+			j(w, 200, notebookTemplate)
+			return
+		}
+		j(w, 200, template)
+	})
+	mux.HandleFunc("GET /api/v1/notebooks/template", func(w http.ResponseWriter, _ *http.Request) {
+		j(w, 200, map[string]any{"templateId": notebookTemplateID})
+	})
+	mux.HandleFunc("POST /api/v1/notebooks", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.notebooks++
+		f.lastNotebook = map[string]any{}
+		_ = json.NewDecoder(r.Body).Decode(&f.lastNotebook)
+		if f.notebookStatus != 0 {
+			j(w, f.notebookStatus, map[string]any{"status": f.notebookStatus, "error": "x", "message": "refused"})
+			return
+		}
+		j(w, 202, map[string]any{"processId": processID, "status": f.state(), "statusLog": "the log"})
+	})
+	mux.HandleFunc("GET /api/v1/processes/{id}", func(w http.ResponseWriter, _ *http.Request) {
+		j(w, 200, map[string]any{"processId": processID, "batchProcess": map[string]any{"batchProcessId": batchID, "deploymentId": notebookDeploymentID,
+			"slurmClusterConfigId": configID, "jobId": "4242", "batchJobStatuses": []any{}, "inputMappings": []any{}, "outputMappings": []any{}}})
+	})
+	mux.HandleFunc("POST /api/v1/processes/{id}/cancel", func(w http.ResponseWriter, _ *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.cancels++
+		j(w, 202, map[string]any{"processId": processID})
+	})
+	mux.HandleFunc("GET /api/v1/processes/{id}/statuses", func(w http.ResponseWriter, _ *http.Request) {
+		j(w, 200, []any{map[string]any{"processStatusId": batchID, "status": f.state(), "timestamp": 1}})
+	})
+	mux.HandleFunc("GET /api/v1/processes/{id}/jupyter-server", func(w http.ResponseWriter, _ *http.Request) {
+		j(w, 200, map[string]any{"processId": processID, "linked": f.linked, "baseUrl": "/jupyter/", "token": jupyterToken})
+	})
+	mux.HandleFunc("GET /api/v1/slurm-deployments", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("templateId") == notebookTemplateID {
+			j(w, 200, []any{notebookDeployment})
+			return
+		}
+		j(w, 200, []any{deployment})
+	})
+	mux.HandleFunc("GET /api/v1/slurm-deployments/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("id") == notebookDeploymentID {
+			j(w, 200, notebookDeployment)
+			return
+		}
+		j(w, 200, deployment)
+	})
 	mux.HandleFunc("GET /api/v1/slurm-cluster-configs/me", func(w http.ResponseWriter, _ *http.Request) { j(w, 200, []any{config}) })
 	mux.HandleFunc("GET /api/v1/slurm-cluster-configs/shared-with-me", func(w http.ResponseWriter, _ *http.Request) { j(w, 200, []any{}) })
 	mux.HandleFunc("GET /api/v1/slurm-cluster-configs/{id}", func(w http.ResponseWriter, _ *http.Request) { j(w, 200, config) })
@@ -212,18 +284,18 @@ func toolNames(t *testing.T, sess *mcp.ClientSession) []string {
 func TestToolsets(t *testing.T) {
 	readOnly := newHarness(t, &policy.Policy{Toolsets: policy.DefaultToolsets}, nil)
 	names := toolNames(t, readOnly.sess)
-	if len(names) != 15 {
-		t.Errorf("read-only default toolsets list %d tools, want 15: %v", len(names), names)
+	if len(names) != 17 {
+		t.Errorf("read-only default toolsets list %d tools, want 17: %v", len(names), names)
 	}
 	for _, n := range names {
-		if n == "launch_process" || n == "register_dataset" || n == "register_cluster_config" {
+		if n == "launch_process" || n == "launch_notebook" || n == "cancel_process" || n == "register_dataset" || n == "register_cluster_config" {
 			t.Errorf("write tool %s listed without --allow-write", n)
 		}
 	}
 
 	write := newHarness(t, writePolicy(), nil)
-	if n := len(toolNames(t, write.sess)); n != 18 {
-		t.Errorf("default toolsets with --allow-write list %d tools, want 18", n)
+	if n := len(toolNames(t, write.sess)); n != 22 {
+		t.Errorf("default toolsets with --allow-write list %d tools, want 22", n)
 	}
 
 	denied := writePolicy()
@@ -237,8 +309,8 @@ func TestToolsets(t *testing.T) {
 	admin := writePolicy()
 	admin.Admin = true
 	admin.Toolsets = append(admin.Toolsets, policy.Sharing)
-	if n := len(toolNames(t, newHarness(t, admin, nil).sess)); n != 25 {
-		t.Errorf("all toolsets list %d tools, want 25", n)
+	if n := len(toolNames(t, newHarness(t, admin, nil).sess)); n != 29 {
+		t.Errorf("all toolsets list %d tools, want 29", n)
 	}
 }
 
@@ -253,7 +325,7 @@ func TestAnnotations(t *testing.T) {
 			t.Errorf("%s has no title or annotations", tool.Name)
 			continue
 		}
-		write := tool.Name == "launch_process" || strings.HasPrefix(tool.Name, "register_")
+		write := strings.HasPrefix(tool.Name, "launch_") || tool.Name == "cancel_process" || strings.HasPrefix(tool.Name, "register_")
 		if tool.Annotations.ReadOnlyHint == write {
 			t.Errorf("%s readOnlyHint = %t", tool.Name, tool.Annotations.ReadOnlyHint)
 		}

@@ -82,6 +82,8 @@ type planRunIn struct {
 	BaseWorkDir     string            `json:"base_work_dir,omitempty" jsonschema:"parent directory on the cluster; defaults to the config's work root"`
 
 	reuse *client.BatchProcessResponse
+	// notebook leaves the inputs and outputs to airavata-server, which fills them.
+	notebook bool
 }
 
 type planOut struct {
@@ -104,16 +106,16 @@ func planRun(ctx context.Context, d *tk.Deps, req *mcp.CallToolRequest, in planR
 	if err != nil {
 		return nil, planOut{}, err
 	}
-	return storePlan(d, principal, plan)
+	return storePlan(d, principal, RunKind, "launch_process", plan)
 }
 
-func storePlan(d *tk.Deps, principal string, plan *RunPlan) (*mcp.CallToolResult, planOut, error) {
-	handle, err := d.Store.Put(principal, RunKind, plan)
+func storePlan(d *tk.Deps, principal, kind, launchTool string, plan *RunPlan) (*mcp.CallToolResult, planOut, error) {
+	handle, err := d.Store.Put(principal, kind, plan)
 	if err != nil {
 		return nil, planOut{}, err
 	}
 	out := planOut{ProposalHandle: handle, ExpiresIn: "24h", Plan: *plan,
-		Next: "Show the plan to the user, then call launch_process with proposal_handle. The user confirms it in their client."}
+		Next: "Show the plan to the user, then call " + launchTool + " with proposal_handle. The user confirms it in their client."}
 	res, err := tk.Links(out, tk.Link(tk.ApplicationURI(plan.TemplateID), plan.TemplateName))
 	return res, out, err
 }
@@ -249,6 +251,9 @@ func buildPlan(ctx context.Context, d *tk.Deps, dep *client.BatchDeploymentRespo
 	if err != nil {
 		return nil, err
 	}
+	if isNotebook(tmpl) && !in.notebook {
+		return nil, fmt.Errorf("%s runs as a notebook session, whose %s only airavata-server can fill: use plan_notebook", tk.Str(tmpl.TemplateName), linkConfigInput)
+	}
 	cluster, err := d.Cluster(ctx, dep.SlurmClusterId.String())
 	if err != nil {
 		return nil, err
@@ -266,9 +271,11 @@ func buildPlan(ctx context.Context, d *tk.Deps, dep *client.BatchDeploymentRespo
 	}
 
 	var problems []string
-	if in.reuse != nil {
+	switch {
+	case in.notebook:
+	case in.reuse != nil:
 		reuseMappings(tmpl, in.reuse, plan)
-	} else {
+	default:
 		planInputs(ctx, d, tmpl, in.Inputs, plan, &problems)
 		planOutputs(ctx, d, tmpl, in.Outputs, plan, &problems)
 	}

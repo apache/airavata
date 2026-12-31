@@ -107,6 +107,8 @@ tags:
       subject's kind is a field, not a choice of endpoint. See docs/sharing.md.
   - name: Processes
     description: Runs, their status history and their tasks.
+  - name: Notebooks
+    description: Jupyter sessions that run as batch jobs. See docs/notebooks.md.
 
 security:
   - bearerAuth: []
@@ -2292,6 +2294,73 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "500": { $ref: "#/components/responses/InternalError" }
 
+  /api/v1/processes/{processId}/jupyter-server:
+    parameters:
+      - $ref: "#/components/parameters/ProcessId"
+    get:
+      tags: [Notebooks]
+      summary: Read how to reach a process's Jupyter Server
+      description: |
+        Owner only. `linked` says whether the process's job is connected to Airavata
+        now. The token runs code as the owner's cluster account, so treat it as a
+        password. Answers `404` for a process that was issued no link config.
+      operationId: getJupyterServer
+      responses:
+        "200":
+          description: Where the Jupyter Server is, and its token.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JupyterServerResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "502": { $ref: "#/components/responses/BadGateway" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  /api/v1/notebooks/template:
+    get:
+      tags: [Notebooks]
+      summary: Read which template notebook sessions run
+      description: A deployment must be of this template to run a notebook session.
+      operationId: getNotebookTemplate
+      responses:
+        "200":
+          description: The notebook template.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotebookTemplateResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "502": { $ref: "#/components/responses/BadGateway" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  /api/v1/notebooks:
+    post:
+      tags: [Notebooks]
+      summary: Launch a notebook session
+      description: |
+        Creates a process of a notebook deployment, issues its link secrets and
+        launches it. A launch refused after the process was created still answers
+        `202`, with status `FAILED` and the reason in `statusLog`.
+      operationId: launchNotebook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LaunchNotebookRequest" }
+      responses:
+        "202":
+          description: The process the session runs as.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotebookSessionResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "502": { $ref: "#/components/responses/BadGateway" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
   /api/v1/processes/{processId}/statuses:
     parameters:
       - $ref: "#/components/parameters/ProcessId"
@@ -4329,6 +4398,52 @@ components:
             - { $ref: "#/components/schemas/BatchProcessResponse" }
             - { type: "null" }
       required: [processId]
+
+    NotebookTemplateResponse:
+      type: object
+      properties:
+        templateId: { type: string, format: uuid }
+      required: [templateId]
+
+    LaunchNotebookRequest:
+      type: object
+      description: |
+        Where a notebook session runs and with what. The link config is not a field:
+        the server issues it.
+      properties:
+        deploymentId: { type: string, format: uuid }
+        slurmClusterConfigId: { type: string, format: uuid }
+        baseWorkDir:
+          type: [string, "null"]
+          description: The parent of the session's work directory. Defaults to the config's work root.
+        batchJobConfig: { $ref: "#/components/schemas/BatchJobConfigRequest" }
+      required: [deploymentId, slurmClusterConfigId, batchJobConfig]
+
+    NotebookSessionResponse:
+      type: object
+      properties:
+        processId: { type: string, format: uuid }
+        status:
+          oneOf:
+            - { $ref: "#/components/schemas/ProcessStatusType" }
+            - { type: "null" }
+        statusLog: { type: [string, "null"] }
+      required: [processId]
+
+    JupyterServerResponse:
+      type: object
+      properties:
+        processId: { type: string, format: uuid }
+        linked:
+          type: boolean
+          description: Whether the process's job is connected to Airavata now.
+        baseUrl:
+          type: string
+          description: The path of the Jupyter proxy on this server.
+        token:
+          type: string
+          description: The Jupyter token. Secret.
+      required: [processId, linked, baseUrl, token]
 
     StatusResponse:
       type: object
