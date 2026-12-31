@@ -379,7 +379,7 @@ func correctedPlan(ctx context.Context, d *tk.Deps, st statusOut, walltime int64
 	}
 	job := estimate.FromResponse(bp.BatchJobConfig)
 	job.WallTimeMinutes = walltime
-	plan, err := buildPlan(ctx, d, dep, cfg, planRunIn{Resources: job, BaseWorkDir: tk.Str(bp.BaseWorkDir), reuse: bp})
+	plan, err := buildPlan(ctx, d, dep, cfg, planRunIn{Resources: job, BaseWorkDir: tk.Str(bp.BaseWorkDir), reuse: bp, reuseProcessID: st.ProcessID})
 	if err != nil {
 		return "", "", err
 	}

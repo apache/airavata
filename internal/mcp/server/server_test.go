@@ -67,6 +67,10 @@ type fakeAPI struct {
 	notebookState  string // the launched session's status; SUBMITTED when empty
 	linked         bool
 	cancels        int
+
+	outputs  []any          // the application's outputs
+	products map[string]any // data products by id
+	batch    map[string]any // the process's batch section, when not a notebook's
 }
 
 func (f *fakeAPI) state() string {
@@ -88,7 +92,7 @@ func (f *fakeAPI) handler() http.Handler {
 			"cpuPerNode": 64, "gres": "gpu:a100:4"}}}
 	template := map[string]any{"templateId": templateID, "templateName": "gromacs",
 		"inputs":  []any{map[string]any{"inputId": inputID, "inputName": "steps", "inputType": "INTEGER", "required": true}},
-		"outputs": []any{}}
+		"outputs": append([]any{}, f.outputs...)}
 	deployment := map[string]any{"deploymentId": deploymentID, "templateId": templateID, "slurmClusterId": clusterID,
 		"slurmRunSection":       "gmx mdrun -nsteps {{ inputs.steps[0] }}",
 		"defaultBatchJobConfig": map[string]any{"batchJobConfigId": batchID, "wallTimeMinutes": 60, "allocation": "abc123", "nodes": 1, "cpus": 8, "gpus": 1, "partition": "gpu"}}
@@ -131,7 +135,19 @@ func (f *fakeAPI) handler() http.Handler {
 		}
 		j(w, 202, map[string]any{"processId": processID, "status": f.state(), "statusLog": "the log"})
 	})
+	mux.HandleFunc("GET /api/v1/data-products/{id}", func(w http.ResponseWriter, r *http.Request) {
+		p, ok := f.products[r.PathValue("id")]
+		if !ok {
+			j(w, 404, map[string]any{"status": 404, "error": "Not Found", "message": "no such data product"})
+			return
+		}
+		j(w, 200, p)
+	})
 	mux.HandleFunc("GET /api/v1/processes/{id}", func(w http.ResponseWriter, _ *http.Request) {
+		if f.batch != nil {
+			j(w, 200, map[string]any{"processId": processID, "batchProcess": f.batch})
+			return
+		}
 		j(w, 200, map[string]any{"processId": processID, "batchProcess": map[string]any{"batchProcessId": batchID, "deploymentId": notebookDeploymentID,
 			"slurmClusterConfigId": configID, "jobId": "4242", "batchJobStatuses": []any{}, "inputMappings": []any{}, "outputMappings": []any{}}})
 	})
@@ -207,7 +223,11 @@ func accept(extra map[string]any) elicitFunc {
 
 func newHarness(t *testing.T, pol *policy.Policy, elicit elicitFunc) *harness {
 	t.Helper()
-	api := &fakeAPI{}
+	return newHarnessWith(t, &fakeAPI{}, pol, elicit)
+}
+
+func newHarnessWith(t *testing.T, api *fakeAPI, pol *policy.Policy, elicit elicitFunc) *harness {
+	t.Helper()
 	srv := httptest.NewServer(api.handler())
 	t.Cleanup(srv.Close)
 	s, watcher, err := New(Options{Version: "test", APIURL: srv.URL, Policy: pol, Transport: "stdio", Audit: &bytes.Buffer{},

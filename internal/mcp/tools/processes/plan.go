@@ -41,6 +41,13 @@ import (
 // RunKind is the proposal-handle kind for launches.
 const RunKind = "run"
 
+// trackInPlace is the output mapping value that asks airavata-server to register the
+// output as a data product where the job writes it, copying nothing. Launching swaps it
+// for the id of that product.
+const trackInPlace = "TRACK_IN_PLACE"
+
+const trackInPlaceNote = "tracked in place: registered as a data product in the run's work directory"
+
 // RunPlan is a validated launch, stored behind a proposal handle.
 type RunPlan struct {
 	TemplateID      string           `json:"application_id"`
@@ -77,11 +84,13 @@ type planRunIn struct {
 	ClusterID       string            `json:"cluster_id,omitempty" jsonschema:"prefer this application's deployment on this cluster"`
 	ClusterConfigID string            `json:"cluster_config_id,omitempty" jsonschema:"login config from list_cluster_configs; inferred when only one fits"`
 	Inputs          map[string]string `json:"inputs,omitempty" jsonschema:"input name -> value. FILE inputs take a data product id from list_data_products"`
-	Outputs         map[string]string `json:"outputs,omitempty" jsonschema:"FILE output name -> data product id to stage the result to"`
+	Outputs         map[string]string `json:"outputs,omitempty" jsonschema:"FILE output name -> data product id to stage the result to. FILE and DIRECTORY outputs left out are tracked in place: registered as data products where the job writes them"`
 	Resources       estimate.Request  `json:"resources,omitempty" jsonschema:"overrides of the deployment's default job config (walltime, nodes, cpus, memory, GPUs, allocation, partition)"`
 	BaseWorkDir     string            `json:"base_work_dir,omitempty" jsonschema:"parent directory on the cluster; defaults to the config's work root"`
 
 	reuse *client.BatchProcessResponse
+	// reuseProcessID is the process reuse belongs to.
+	reuseProcessID string
 	// notebook leaves the inputs and outputs to airavata-server, which fills them.
 	notebook bool
 }
@@ -274,7 +283,9 @@ func buildPlan(ctx context.Context, d *tk.Deps, dep *client.BatchDeploymentRespo
 	switch {
 	case in.notebook:
 	case in.reuse != nil:
-		reuseMappings(tmpl, in.reuse, plan)
+		if err := reuseMappings(ctx, d, tmpl, in.reuse, in.reuseProcessID, plan); err != nil {
+			return nil, err
+		}
 	default:
 		planInputs(ctx, d, tmpl, in.Inputs, plan, &problems)
 		planOutputs(ctx, d, tmpl, in.Outputs, plan, &problems)
@@ -412,10 +423,15 @@ func planOutputs(ctx context.Context, d *tk.Deps, tmpl *client.TemplateResponse,
 	for _, to := range tmpl.Outputs {
 		known[to.OutputName] = true
 		value, ok := given[to.OutputName]
-		if !ok || to.OutputId == nil {
-			if to.OutputType == client.TemplateOutputTypeFILE {
-				plan.Warnings = append(plan.Warnings, fmt.Sprintf("output %q is not mapped to a data product, so it stays in the run's work directory on the cluster", to.OutputName))
-			}
+		trackable := to.OutputType == client.TemplateOutputTypeFILE || to.OutputType == client.TemplateOutputTypeDIRECTORY
+		if to.OutputId == nil || (!ok && !trackable) {
+			plan.Warnings = append(plan.Warnings, fmt.Sprintf("output %q is not mapped to a data product, so it stays in the run's work directory on the cluster", to.OutputName))
+			continue
+		}
+		if trackable && (!ok || value == trackInPlace) {
+			track := trackInPlace
+			plan.outputMappings = append(plan.outputMappings, client.OutputMapping{TemplateOutputId: *to.OutputId, Value: &track})
+			plan.Outputs = append(plan.Outputs, PlannedValue{Name: to.OutputName, Type: string(to.OutputType), Value: track, Note: trackInPlaceNote})
 			continue
 		}
 		if to.OutputType != client.TemplateOutputTypeFILE {
@@ -439,8 +455,11 @@ func planOutputs(ctx context.Context, d *tk.Deps, tmpl *client.TemplateResponse,
 	}
 }
 
-// reuseMappings copies an earlier run's input and output mappings unchanged.
-func reuseMappings(tmpl *client.TemplateResponse, bp *client.BatchProcessResponse, plan *RunPlan) {
+// reuseMappings copies an earlier run's input and output mappings. Outputs that run
+// tracked in place are tracked again for the new one: their mapping now names the product
+// registered in the earlier run's work directory, and staging to it would overwrite that
+// run's output.
+func reuseMappings(ctx context.Context, d *tk.Deps, tmpl *client.TemplateResponse, bp *client.BatchProcessResponse, processID string, plan *RunPlan) error {
 	inputNames := map[client.TemplateId]client.TemplateInput{}
 	for _, ti := range tmpl.Inputs {
 		if ti.InputId != nil {
@@ -459,9 +478,36 @@ func reuseMappings(tmpl *client.TemplateResponse, bp *client.BatchProcessRespons
 		}
 	}
 	for _, m := range bp.OutputMappings {
-		plan.outputMappings = append(plan.outputMappings, client.OutputMapping{TemplateOutputId: m.TemplateOutputId, Value: m.Value})
-		plan.Outputs = append(plan.Outputs, PlannedValue{Name: outputNames[m.TemplateOutputId], Value: tk.Str(m.Value), Note: "same as the earlier run"})
+		name, value, note := outputNames[m.TemplateOutputId], m.Value, "same as the earlier run"
+		tracked, err := wasTrackedInPlace(ctx, d, tk.Str(m.Value), processID, name)
+		if err != nil {
+			return fmt.Errorf("output %q of the earlier run: %w", name, err)
+		}
+		if tracked {
+			track := trackInPlace
+			value, note = &track, trackInPlaceNote
+		}
+		plan.outputMappings = append(plan.outputMappings, client.OutputMapping{TemplateOutputId: m.TemplateOutputId, Value: value})
+		plan.Outputs = append(plan.Outputs, PlannedValue{Name: name, Value: tk.Str(value), Note: note})
 	}
+	return nil
+}
+
+// wasTrackedInPlace reports whether an output mapping's value stands for a file or
+// directory the process left in its own work directory. A product that is gone counts:
+// airavata-server removes a tracked product when the job did not write the output.
+func wasTrackedInPlace(ctx context.Context, d *tk.Deps, value, processID, output string) (bool, error) {
+	if value == "" || value == trackInPlace {
+		return value == trackInPlace, nil
+	}
+	dp, err := d.DataProduct(ctx, value)
+	if client.IsStatus(err, 404) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return dp.DataStorageType == client.HPC && strings.HasSuffix(tk.Str(dp.Path), "/"+processID+"/"+output), nil
 }
 
 // Describe is the confirmation text for a launch.

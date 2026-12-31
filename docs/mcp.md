@@ -143,6 +143,13 @@ An administrator must have [deployed the notebook template](notebooks.md#deployi
 `airavata-server` issues the session's link secrets, and the Jupyter token is never shown to the assistant. `plan_run`
 refuses the notebook application, because an ordinary run has no link secrets.
 
+## Run outputs
+
+`plan_run` tracks an application's `FILE` and `DIRECTORY` outputs in place unless you name a data product for them:
+launching registers each one as a data product where the job writes it, and nothing is copied. If the job does not
+write an output, its data product is removed. Declare `stdout.txt` and `stderr.txt` as `FILE` outputs to have a run's
+logs registered this way.
+
 ## Interactive SSH logins
 
 If a cluster login uses a fully interactive credential, runs wait until you answer its prompts (password, OTP,
