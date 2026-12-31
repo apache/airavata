@@ -49,6 +49,7 @@ func Register(s *mcp.Server, d *tk.Deps) {
 	tk.Write(s, d, tk.Def{Name: "register_dataset", Title: "Register a dataset",
 		Description: "Register a file or directory on a storage you can use as a data product with a name and description, so it can be a run input or shared. Asks the user to confirm."},
 		prepareRegister(d))
+	registerContent(s, d)
 }
 
 type storageOut struct {

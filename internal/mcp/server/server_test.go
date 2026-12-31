@@ -27,6 +27,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -70,6 +71,8 @@ type fakeAPI struct {
 
 	outputs  []any          // the application's outputs
 	products map[string]any // data products by id
+	content  map[string]string
+	cutShort bool           // drop the connection before the end of the content
 	batch    map[string]any // the process's batch section, when not a notebook's
 }
 
@@ -134,6 +137,18 @@ func (f *fakeAPI) handler() http.Handler {
 			return
 		}
 		j(w, 202, map[string]any{"processId": processID, "status": f.state(), "statusLog": "the log"})
+	})
+	mux.HandleFunc("GET /api/v1/groups/me", func(w http.ResponseWriter, _ *http.Request) { j(w, 200, []any{}) })
+	mux.HandleFunc("GET /api/v1/data-products/{id}/content", func(w http.ResponseWriter, r *http.Request) {
+		c, ok := f.content[r.PathValue("id")]
+		if !ok {
+			j(w, 502, map[string]any{"status": 502, "error": "Bad Gateway", "message": "could not read it"})
+			return
+		}
+		if f.cutShort {
+			w.Header().Set("Content-Length", strconv.Itoa(len(c)+1))
+		}
+		_, _ = w.Write([]byte(c))
 	})
 	mux.HandleFunc("GET /api/v1/data-products/{id}", func(w http.ResponseWriter, r *http.Request) {
 		p, ok := f.products[r.PathValue("id")]
@@ -304,18 +319,18 @@ func toolNames(t *testing.T, sess *mcp.ClientSession) []string {
 func TestToolsets(t *testing.T) {
 	readOnly := newHarness(t, &policy.Policy{Toolsets: policy.DefaultToolsets}, nil)
 	names := toolNames(t, readOnly.sess)
-	if len(names) != 17 {
-		t.Errorf("read-only default toolsets list %d tools, want 17: %v", len(names), names)
+	if len(names) != 18 {
+		t.Errorf("read-only default toolsets list %d tools, want 18: %v", len(names), names)
 	}
 	for _, n := range names {
-		if n == "launch_process" || n == "launch_notebook" || n == "cancel_process" || n == "register_dataset" || n == "register_cluster_config" {
+		if n == "launch_process" || n == "launch_notebook" || n == "cancel_process" || n == "register_dataset" || n == "download_data_product" || n == "register_cluster_config" {
 			t.Errorf("write tool %s listed without --allow-write", n)
 		}
 	}
 
 	write := newHarness(t, writePolicy(), nil)
-	if n := len(toolNames(t, write.sess)); n != 22 {
-		t.Errorf("default toolsets with --allow-write list %d tools, want 22", n)
+	if n := len(toolNames(t, write.sess)); n != 24 {
+		t.Errorf("default toolsets with --allow-write list %d tools, want 24", n)
 	}
 
 	denied := writePolicy()
@@ -329,8 +344,8 @@ func TestToolsets(t *testing.T) {
 	admin := writePolicy()
 	admin.Admin = true
 	admin.Toolsets = append(admin.Toolsets, policy.Sharing)
-	if n := len(toolNames(t, newHarness(t, admin, nil).sess)); n != 29 {
-		t.Errorf("all toolsets list %d tools, want 29", n)
+	if n := len(toolNames(t, newHarness(t, admin, nil).sess)); n != 31 {
+		t.Errorf("all toolsets list %d tools, want 31", n)
 	}
 }
 
@@ -345,7 +360,7 @@ func TestAnnotations(t *testing.T) {
 			t.Errorf("%s has no title or annotations", tool.Name)
 			continue
 		}
-		write := strings.HasPrefix(tool.Name, "launch_") || tool.Name == "cancel_process" || strings.HasPrefix(tool.Name, "register_")
+		write := strings.HasPrefix(tool.Name, "launch_") || strings.HasPrefix(tool.Name, "download_") || tool.Name == "cancel_process" || strings.HasPrefix(tool.Name, "register_")
 		if tool.Annotations.ReadOnlyHint == write {
 			t.Errorf("%s readOnlyHint = %t", tool.Name, tool.Annotations.ReadOnlyHint)
 		}

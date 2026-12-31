@@ -44,6 +44,9 @@ type PrincipalFunc func(ctx context.Context) (string, error)
 // Deps is what every toolset needs. It is built once in internal/mcp/server.
 type Deps struct {
 	API *client.ClientWithResponses
+	// Content moves data product content. Unlike API it sets no overall time limit, which
+	// would cut a large download off; the call's context bounds it.
+	Content *client.ClientWithResponses
 	// APIURL is where airavata-server, and the dashboard it serves, are reached.
 	APIURL    string
 	Policy    *policy.Policy

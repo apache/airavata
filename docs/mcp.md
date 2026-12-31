@@ -122,7 +122,7 @@ result and the ids created). Arguments themselves are never logged.
 |---|---|
 | compute | `list_clusters`, `get_cluster`, `list_cluster_configs`, `list_ssh_credentials`, `list_ssh_auth_prompts`, `recommend_partition`, `register_cluster_config` (write) |
 | applications | `list_applications`, `get_application`, `convert_sbatch_script`, `draft_application` |
-| data | `list_data_storages`, `list_data_products`, `register_dataset` (write) |
+| data | `list_data_storages`, `list_data_products`, `read_data_product`, `register_dataset` (write), `download_data_product` (write) |
 | processes | `plan_run`, `launch_process` (write), `get_process_status`, `diagnose_process`, `cancel_process` (write), `plan_notebook`, `launch_notebook` (write), `get_notebook_session` |
 | sharing | `list_shares`, `share_resource` (write), `revoke_share` (write) |
 | admin | `register_cluster`, `update_partition`, `register_application`, `update_deployment` (all writes) |
@@ -149,6 +149,16 @@ refuses the notebook application, because an ordinary run has no link secrets.
 launching registers each one as a data product where the job writes it, and nothing is copied. If the job does not
 write an output, its data product is removed. Declare `stdout.txt` and `stderr.txt` as `FILE` outputs to have a run's
 logs registered this way.
+
+## Reading and downloading data
+
+`read_data_product` shows the assistant a text file, such as a run's `stdout.txt`: up to 32 KiB from its start or its
+end. With `--lockdown` it refuses files owned by anyone outside you and your groups.
+
+`download_data_product` saves a data product on the computer `airavata-mcp` runs on, once you confirm the path. A
+directory is saved as a zip archive. It never overwrites a file, and a download that fails part way is removed.
+
+Both refuse a notebook session's `link_config`, which holds its Jupyter token.
 
 ## Interactive SSH logins
 

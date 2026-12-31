@@ -58,7 +58,7 @@ func Register(s *mcp.Server, d *tk.Deps) {
 			return res, out, err
 		})
 	tk.Read(s, d, tk.Def{Name: "diagnose_process", Title: "Diagnose a run",
-		Description: "Explain a run's failure from the job states and status messages Airavata recorded (time limit, submission failure, invalid dependency, cancellation, requeue). A plain FAIL has no recorded cause yet, because job logs are not reachable through the API. Where the cause is known, returns a corrected proposal_handle for launch_process."},
+		Description: "Explain a run's failure from the job states and status messages Airavata recorded (time limit, submission failure, invalid dependency, cancellation, requeue). A plain FAIL has no recorded cause yet, because this does not read job logs; read those with read_data_product. Where the cause is known, returns a corrected proposal_handle for launch_process."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in processIn) (*mcp.CallToolResult, diagnoseOut, error) {
 			return diagnose(ctx, d, in.ProcessID)
 		})
@@ -285,7 +285,7 @@ func diagnose(ctx context.Context, d *tk.Deps, processID string) (*mcp.CallToolR
 		return nil, diagnoseOut{}, err
 	}
 	out := diagnoseOut{ProcessID: st.ProcessID, Outcome: st.Status, Evidence: []string{},
-		Limitations: "Diagnosis uses only the job states and status messages Airavata records. Job logs and Slurm accounting (exit codes, memory use) are not reachable through the API yet."}
+		Limitations: "Diagnosis uses only the job states and status messages Airavata records. It does not read job logs: if the run registered stdout.txt and stderr.txt, find them with list_data_products (name_contains: the process id) and read them with read_data_product. Slurm accounting (exit codes, memory use) is not reachable through the API yet."}
 	for _, e := range st.Timeline {
 		out.Evidence = append(out.Evidence, fmt.Sprintf("%s %s %s", e.Time, e.Source, e.State))
 	}
@@ -320,7 +320,7 @@ func diagnose(ctx context.Context, d *tk.Deps, processID string) (*mcp.CallToolR
 		out.Explanation = "The job was cancelled, by Airavata, the user, or a cluster administrator."
 	case has(jobs, client.BatchJobStatusTypeFAIL) != nil:
 		out.Cause = "FAIL"
-		out.Explanation = "Slurm reported the job failed. The cause (exit code, out of memory, a missing module or file) is in the job's logs and accounting data, which the API does not expose yet."
+		out.Explanation = "Slurm reported the job failed. The cause (exit code, out of memory, a missing module or file) is in the job's logs, if the run registered them as data products, or in accounting data, which the API does not expose yet."
 	case has(jobs, client.BatchJobStatusTypeREQUEUE) != nil:
 		out.Cause = "REQUEUE"
 		out.Explanation = "Slurm requeued the job (for example after a node failure or preemption); it may still run."
