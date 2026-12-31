@@ -120,7 +120,8 @@ func (s *SignIn) pollDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req deviceTokenRequest
-	if err := httpx.DecodeJSON(r, &req); err != nil {
+r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+if err := httpx.DecodeJSON(r, &req); err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
