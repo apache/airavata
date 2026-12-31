@@ -157,17 +157,25 @@ func NewTokenSource(ctx context.Context, cfg Config) (TokenSource, *Principal, e
 	if err != nil {
 		return nil, nil, err
 	}
-	d, err := discover(ctx, cfg)
-	if err != nil {
-		return nil, nil, err
+	var base oauth2.TokenSource
+	var who func(accessToken string) (*Principal, error)
+	if cfg.brokered() {
+		base = &brokerRefresher{ctx: context.WithoutCancel(ctx), cfg: cfg, refresh: e.RefreshToken}
+		who = func(at string) (*Principal, error) { return identifyViaServer(ctx, cfg, at) }
+	} else {
+		d, err := discover(ctx, cfg)
+		if err != nil {
+			return nil, nil, err
+		}
+		base = d.oauth(cfg, "").TokenSource(cfg.ctx(context.WithoutCancel(ctx)), e.token())
+		who = func(at string) (*Principal, error) { return identify(ctx, cfg, d, at) }
 	}
-	base := d.oauth(cfg, "").TokenSource(cfg.ctx(context.WithoutCancel(ctx)), e.token())
 	src := &keyringSource{cfg: cfg, base: oauth2.ReuseTokenSource(e.token(), base), last: e}
 	at, err := src.Token(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	p, err := identify(ctx, cfg, d, at)
+	p, err := who(at)
 	if err != nil {
 		return nil, nil, err
 	}

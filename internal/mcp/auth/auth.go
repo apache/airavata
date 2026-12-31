@@ -48,7 +48,8 @@ var DefaultScopes = []string{"openid", "email", "profile", "org.cilogon.userinfo
 var ErrNotLoggedIn = errors.New("not logged in: run `airavata-mcp login`")
 
 type Config struct {
-	Issuer       string
+	Issuer string
+	// ClientID is a public OAuth client. Without one, airavata-server signs the user in.
 	ClientID     string
 	Scopes       []string
 	APIURL       string
@@ -90,9 +91,6 @@ func (c Config) withDefaults() (Config, error) {
 	}
 	if c.LoginTimeout <= 0 {
 		c.LoginTimeout = defaultLoginTimeout
-	}
-	if c.ClientID == "" {
-		return c, errors.New("auth: OAuth client ID is not configured")
 	}
 	return c, nil
 }
@@ -149,7 +147,14 @@ func (d *discovery) oauth(cfg Config, redirect string) *oauth2.Config {
 
 func Identify(ctx context.Context, cfg Config, accessToken string) (*Principal, error) {
 	if srvauth.IsServiceAccountToken(accessToken) {
-		return identifyServiceAccount(ctx, cfg, accessToken)
+		p, err := identifyViaServer(ctx, cfg, accessToken)
+		if err != nil {
+			return nil, err
+		}
+		if !srvauth.IsServiceAccountID(p.Subject) {
+			return nil, fmt.Errorf("auth: token principal %q is not a service account", p.Subject)
+		}
+		return p, nil
 	}
 	cfg, err := cfg.withDefaults()
 	if err != nil {
@@ -162,15 +167,12 @@ func Identify(ctx context.Context, cfg Config, accessToken string) (*Principal, 
 	return identify(ctx, cfg, d, accessToken)
 }
 
-func identifyServiceAccount(ctx context.Context, cfg Config, accessToken string) (*Principal, error) {
+// identifyViaServer asks airavata-server whose token this is.
+func identifyViaServer(ctx context.Context, cfg Config, accessToken string) (*Principal, error) {
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = &http.Client{Timeout: 30 * time.Second}
 	}
-	apiURL := strings.TrimRight(cfg.APIURL, "/")
-	if apiURL == "" {
-		apiURL = "http://localhost:9095"
-	}
-	u := apiURL + "/api/v1/users/me"
+	u := cfg.apiBase() + srvauth.CurrentUserPath
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
@@ -179,16 +181,16 @@ func identifyServiceAccount(ctx context.Context, cfg Config, accessToken string)
 	req.Header.Set("Accept", "application/json")
 	resp, err := cfg.HTTPClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("auth: validating service account with airavata-server at %s: %w", u, err)
+		return nil, fmt.Errorf("auth: validating the token with airavata-server at %s: %w", u, err)
 	}
 	defer resp.Body.Close()
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized:
-		return nil, errors.New("auth: service account token was rejected by airavata-server (HTTP 401); token may be invalid, expired, or belonging to an inactive account")
+		return nil, errors.New("auth: the token was rejected by airavata-server (HTTP 401); token may be invalid, expired, or belonging to an inactive account")
 	case resp.StatusCode == http.StatusForbidden:
 		return nil, errors.New("auth: access denied by airavata-server (HTTP 403)")
 	case resp.StatusCode != http.StatusOK:
-		return nil, fmt.Errorf("auth: validating service account with airavata-server returned HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("auth: validating the token with airavata-server returned HTTP %d", resp.StatusCode)
 	}
 	var uResp struct {
 		UserID    string  `json:"userId"`
@@ -203,10 +205,7 @@ func identifyServiceAccount(ctx context.Context, cfg Config, accessToken string)
 		return nil, fmt.Errorf("auth: decoding user response: %w", err)
 	}
 	if uResp.UserID == "" {
-		return nil, errors.New("auth: airavata-server returned empty userId for service account")
-	}
-	if !srvauth.IsServiceAccountID(uResp.UserID) {
-		return nil, fmt.Errorf("auth: token principal %q is not a service account", uResp.UserID)
+		return nil, errors.New("auth: airavata-server returned empty userId")
 	}
 	name := uResp.UserID
 	switch {

@@ -116,7 +116,7 @@ type authFlags struct {
 func (a *authFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&a.apiURL, "api-url", env("AIRAVATA_MCP_API_URL", "http://localhost:9095"), "airavata-server base URL (AIRAVATA_MCP_API_URL)")
 	fs.StringVar(&a.issuer, "oauth-issuer", env("AIRAVATA_MCP_OAUTH_ISSUER", auth.DefaultIssuer), "OpenID Connect issuer for sign-in (AIRAVATA_MCP_OAUTH_ISSUER)")
-	fs.StringVar(&a.clientID, "oauth-client-id", env("AIRAVATA_MCP_OAUTH_CLIENT_ID", ""), "public OAuth client id registered for airavata-mcp (AIRAVATA_MCP_OAUTH_CLIENT_ID)")
+	fs.StringVar(&a.clientID, "oauth-client-id", env("AIRAVATA_MCP_OAUTH_CLIENT_ID", ""), "public OAuth client id to sign in with directly; leave empty to sign in through airavata-server (AIRAVATA_MCP_OAUTH_CLIENT_ID)")
 }
 
 func (a *authFlags) config() auth.Config {
@@ -242,7 +242,7 @@ func login(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("login", flag.ContinueOnError)
 	var a authFlags
 	a.register(fs)
-	device := fs.Bool("device", false, "use the device authorization grant (for SSH sessions and machines without a browser)")
+	device := fs.Bool("device", false, "use the device authorization grant (for SSH sessions and machines without a browser); always used when no client id is set")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

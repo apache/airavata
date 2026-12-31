@@ -27,6 +27,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os/exec"
@@ -37,6 +38,8 @@ import (
 	"golang.org/x/oauth2"
 )
 
+// Login signs the user in and stores the tokens. Without a client id it always uses the
+// device flow, through airavata-server: a browser redirect would need a client of our own.
 func Login(ctx context.Context, cfg Config, device bool) (*Principal, error) {
 	cfg, err := cfg.withDefaults()
 	if err != nil {
@@ -44,6 +47,20 @@ func Login(ctx context.Context, cfg Config, device bool) (*Principal, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, cfg.LoginTimeout)
 	defer cancel()
+	if cfg.brokered() {
+		tok, err := brokerLogin(ctx, cfg)
+		if err != nil {
+			return nil, err
+		}
+		p, err := identifyViaServer(ctx, cfg, tok.AccessToken)
+		if err != nil {
+			return nil, err
+		}
+		if err := saveEntry(cfg, entryFromToken(cfg, tok, p.RawSubject)); err != nil {
+			return nil, err
+		}
+		return p, nil
+	}
 	d, err := discover(ctx, cfg)
 	if err != nil {
 		return nil, err
@@ -84,16 +101,20 @@ func deviceLogin(ctx context.Context, cfg Config, d *discovery) (*oauth2.Token, 
 	if err != nil {
 		return nil, fmt.Errorf("auth: device authorization: %w", err)
 	}
-	if da.VerificationURIComplete != "" {
-		fmt.Fprintf(cfg.Out, "To sign in, visit:\n\n  %s\n\nand confirm the code: %s\n", da.VerificationURIComplete, da.UserCode)
-	} else {
-		fmt.Fprintf(cfg.Out, "To sign in, visit:\n\n  %s\n\nand enter the code: %s\n", da.VerificationURI, da.UserCode)
-	}
+	printDevicePrompt(cfg.Out, da.VerificationURI, da.VerificationURIComplete, da.UserCode)
 	tok, err := oc.DeviceAccessToken(cfg.ctx(ctx), da)
 	if err != nil {
 		return nil, fmt.Errorf("auth: device sign-in: %w", err)
 	}
 	return tok, nil
+}
+
+func printDevicePrompt(out io.Writer, uri, complete, code string) {
+	if complete != "" {
+		fmt.Fprintf(out, "To sign in, visit:\n\n  %s\n\nand confirm the code: %s\n", complete, code)
+	} else {
+		fmt.Fprintf(out, "To sign in, visit:\n\n  %s\n\nand enter the code: %s\n", uri, code)
+	}
 }
 
 type callbackResult struct {
