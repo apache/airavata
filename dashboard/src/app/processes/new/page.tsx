@@ -52,7 +52,8 @@ import {
 function scalarValue(type: InputType | null, raw: string): string | null {
   if (raw.trim() === "") return null;
   let value: unknown = raw;
-  if (type === "INTEGER" || type === "FLOAT") value = Number(raw);
+  if (type === "INTEGER") value = Math.trunc(Number(raw));
+  else if (type === "FLOAT") value = Number(raw);
   if (type === "BOOLEAN") value = raw === "true";
   return JSON.stringify({ value });
 }
@@ -233,7 +234,7 @@ export default function NewProcessPage() {
       <Field key={id} label={label} hint={hint}>
         <input
           type={i.inputType === "INTEGER" || i.inputType === "FLOAT" ? "number" : "text"}
-          step={i.inputType === "FLOAT" ? "any" : undefined}
+          step={i.inputType === "FLOAT" ? "any" : "1"}
           value={value}
           placeholder={i.defaultValue ? `Default: ${i.defaultValue}` : undefined}
           onChange={(e) => set(e.target.value)}
