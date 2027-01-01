@@ -42,7 +42,7 @@ import type {
   WorkflowStep,
   WorkflowTemplate,
 } from "@/lib/types";
-import { decodeValue, encodeValue, isSet, processValue, readDownstream, stepOrder } from "@/lib/workflows";
+import { badInteger, decodeValue, encodeValue, isSet, processValue, readDownstream, stepOrder } from "@/lib/workflows";
 
 export default function WorkflowRunPage() {
   return (
@@ -164,8 +164,11 @@ function RunWizard() {
   };
 
   const missing: string[] = [];
-  for (const i of t.workflowInputs)
+  for (const i of t.workflowInputs) {
     if (i.isRequired && !workflowValue(i.id!)) missing.push(`Give a value for workflow input ${i.displayName || i.inputName}.`);
+    if (badInteger(i.inputType, runInputs[i.id!] && isSet(runInputs[i.id!]) ? runInputs[i.id!] : decodeValue(i.defaultValue)))
+      missing.push(`Workflow input ${i.displayName || i.inputName} must be a whole number.`);
+  }
   for (const s of steps) {
     if (created[s.id!]) continue;
     const d = drafts[s.id!];
@@ -177,6 +180,23 @@ function RunWizard() {
       missing.push(`Step ${s.stepName}: give an allocation and a wall time.`);
     for (const out of downstream.get(s.id!) ?? [])
       if (d && !d.outputs[out]) missing.push(`Step ${s.stepName}: output ${out} is read by a later step and must be tracked.`);
+    const sourced = new Set<string>([
+      ...s.upstreamStepInputMappings.map((m) => m.stepInputName),
+      ...s.workflowInputMappings.map((m) => m.stepInputName),
+      ...s.constantInputMappings.map((m) => m.stepInputName),
+    ]);
+    if (d)
+      for (const inp of app(s.applicationTemplateId)?.inputs ?? []) {
+        if (inp.inputType !== "INTEGER" || sourced.has(inp.inputName)) continue;
+        const given = d.inputs[inp.inputName];
+        if (badInteger(inp.inputType, given))
+          missing.push(`Step ${s.stepName}: ${inp.displayName || inp.inputName} must be a whole number.`);
+      }
+    for (const c of s.constantInputMappings) {
+      const inp = app(s.applicationTemplateId)?.inputs.find((x) => x.inputName === c.stepInputName);
+      if (badInteger(inp?.inputType ?? null, decodeValue(c.constantValue)))
+        missing.push(`Step ${s.stepName}: constant for ${c.stepInputName} must be a whole number.`);
+    }
   }
 
   // processBody builds the process that carries out step s.

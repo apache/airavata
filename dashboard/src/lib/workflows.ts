@@ -37,9 +37,16 @@ import type {
 // {"value": "<string>"} or {"values": ["<string>", ...]}. A file value is a data product
 // id. FILE_LIST takes the list form; everything else the single form.
 
+// isIntegerText reports whether text is a whole-number literal (optional sign, digits only).
+export const isIntegerText = (v: string) => /^[+-]?\d+$/.test(v.trim());
+
+// normalizeIntegerText gives the canonical digits for integer text: no plus sign, no leading zeroes.
+export const normalizeIntegerText = (v: string) => v.trim().replace(/^\+/, "").replace(/^(-?)0+(?=\d)/, "$1").replace(/^-0$/, "0");
+
 export function encodeValue(type: InputType | null, values: string[]): string {
   if (type === "FILE_LIST") return JSON.stringify({ values });
-  return JSON.stringify({ value: values[0] ?? "" });
+  const raw = values[0] ?? "";
+  return JSON.stringify({ value: type === "INTEGER" && isIntegerText(raw) ? normalizeIntegerText(raw) : raw });
 }
 
 // decodeValue reads a value document back into its strings; anything it cannot read
@@ -50,12 +57,16 @@ export function decodeValue(doc: string | null | undefined): string[] {
     const parsed = JSON.parse(doc) as { value?: unknown; values?: unknown };
     if (Array.isArray(parsed.values)) return parsed.values.map(String);
     if (parsed.value !== undefined && parsed.value !== null) return [String(parsed.value)];
+    if (parsed && typeof parsed === "object" && "value" in parsed) return [];
   } catch {}
   return [doc];
 }
 
 // isSet reports whether an editor value holds anything worth sending.
 export const isSet = (values: string[]) => values.some((v) => v.trim() !== "");
+
+// badInteger reports whether a set INTEGER value is not a whole number.
+export const badInteger = (t: InputType | null, v?: string[]) => t === "INTEGER" && !!v && isSet(v) && !isIntegerText(v[0] ?? "");
 
 // processValue turns a workflow value document into the value a process input mapping
 // takes. Launch reads a FILE or DIRECTORY input's value as a bare data product id; a
@@ -267,6 +278,9 @@ export function problems(d: Draft, apps: (id: string) => Template | undefined): 
   dup(d.inputs.map((i) => i.inputName), "workflow input");
   dup(d.outputs.map((o) => o.outputName), "workflow output");
   for (const i of d.inputs) if (!i.inputType) out.push(`Workflow input ${i.inputName || "(unnamed)"} needs a type.`);
+  for (const i of d.inputs)
+    if (badInteger(i.inputType, i.defaultValues))
+      out.push(`Workflow input ${i.inputName || "(unnamed)"} default must be a whole number.`);
   for (const o of d.outputs) if (!o.outputType) out.push(`Workflow output ${o.outputName || "(unnamed)"} needs a type.`);
 
   const published = new Map<string, number>();
@@ -285,6 +299,8 @@ export function problems(d: Draft, apps: (id: string) => Template | undefined): 
         out.push(`Step ${s.stepName}: choose the upstream step and output for ${i.inputName}.`);
       if (src?.kind === "workflow" && !src.inputKey) out.push(`Step ${s.stepName}: choose the workflow input for ${i.inputName}.`);
       if (src?.kind === "constant" && !isSet(src.values)) out.push(`Step ${s.stepName}: give a constant value for ${i.inputName}.`);
+      if (src?.kind === "constant" && badInteger(i.inputType, src.values))
+        out.push(`Step ${s.stepName}: constant for ${i.inputName} must be a whole number.`);
     }
     for (const key of Object.values(s.publishes)) if (key) published.set(key, (published.get(key) ?? 0) + 1);
   }
