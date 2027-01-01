@@ -54,9 +54,9 @@ Roles come from Airavata's own database and are looked up on every request. A to
 
 ### Secrets at rest
 
-SSH private keys, passphrases and passwords are stored in the Airavata database. They are **write-only through the API**: no read endpoint, response model, list, share view or audit event contains them. Airavata does not currently encrypt them at the application layer, so protect them with the database and disk controls described under deployment assumptions.
+SSH private keys, passphrases and passwords, and the secrets of generic credentials (cloud access keys, `/api/v1/credentials`), are stored in the Airavata database. They are **write-only through the API**: no read endpoint, response model, list, share view or audit event contains them. Airavata does not currently encrypt them at the application layer, so protect them with the database and disk controls described under deployment assumptions.
 
-An SSH credential **cannot be shared and cannot be read by anyone but its owner, administrators included.**
+An SSH credential or a generic credential **cannot be shared and cannot be read by anyone but its owner, administrators included.**
 
 ### Data product sharing and credential isolation
 

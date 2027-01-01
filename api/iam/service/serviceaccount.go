@@ -28,6 +28,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/apache/airavata/internal/auth"
+	"github.com/apache/airavata/internal/db"
 	"github.com/apache/airavata/internal/httpx"
 	"github.com/apache/airavata/internal/permission"
 
@@ -325,7 +326,7 @@ func (s *ServiceAccountService) Delete(ctx context.Context, id string) error {
 	if err == nil {
 		s.perms.InvalidateUser(id)
 	}
-	if isForeignKeyViolation(s.db, err) {
+	if db.IsForeignKeyViolation(s.db, err) {
 		return httpx.Conflict("Service account %s still owns records and cannot be deleted; set its status to INACTIVE to revoke its access instead", id)
 	}
 	return err
@@ -342,42 +343,4 @@ func (s *ServiceAccountService) require(ctx context.Context, repo *repository.Se
 // expiry returns the millisecond timestamp validityDays after now.
 func expiry(now time.Time, validityDays int) int64 {
 	return now.Add(time.Duration(validityDays) * 24 * time.Hour).UnixMilli()
-}
-
-// SQLite reports a referencing row as SQLITE_CONSTRAINT_FOREIGNKEY, or as
-// SQLITE_CONSTRAINT_TRIGGER when the constraint is ON DELETE RESTRICT — which every
-// owner column is. PostgreSQL reports SQLSTATE 23503 either way.
-const (
-	sqliteConstraintForeignKey = 787
-	sqliteConstraintTrigger    = 1811
-	postgresForeignKeyViolated = "23503"
-)
-
-// isForeignKeyViolation reports whether err is the database refusing a delete because
-// a row still references the target.
-//
-// It inspects the driver error directly rather than enabling TranslateError, which
-// would change the errors every other query returns — and the dialect translators
-// miss both a wrapped error and SQLite's RESTRICT code.
-func isForeignKeyViolation(db *gorm.DB, err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, gorm.ErrForeignKeyViolated) {
-		return true
-	}
-	var pg interface{ SQLState() string }
-	if errors.As(err, &pg) && pg.SQLState() == postgresForeignKeyViolated {
-		return true
-	}
-	var lite interface{ Code() int }
-	if errors.As(err, &lite) {
-		if c := lite.Code(); c == sqliteConstraintForeignKey || c == sqliteConstraintTrigger {
-			return true
-		}
-	}
-	if t, ok := db.Dialector.(gorm.ErrorTranslator); ok {
-		return errors.Is(t.Translate(err), gorm.ErrForeignKeyViolated)
-	}
-	return false
 }
