@@ -48,6 +48,7 @@
     ProxyPass /media/ !
     ProxyPass /robots.txt !
     ProxyPass /favicon.ico !
+    ProxyPass /files/ http://127.0.0.1:10080/files/
     ProxyPass / unix:/run/django-portal/{{ gateway_id }}.sock|http://localhost/ timeout={{ django_request_timeout | default(300) }}
 
     ErrorLog /var/log/apache2/{{ gateway_id }}.error.log

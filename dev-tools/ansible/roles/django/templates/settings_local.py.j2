@@ -132,11 +132,8 @@ PORTAL_TITLE = '{{ portal_title }}'
 # Hidden Airavata apps (not all gateways need all functionality)
 HIDDEN_AIRAVATA_APPS = {{ django_hidden_airavata_apps }}
 
-{% if django_tus_uploads %}
-# Tus uploads
-TUS_ENDPOINT = "https://{{ tusd_vhost_servername }}/files/"
+TUS_ENDPOINT = "https://{{ vhost_servername }}/files/"
 TUS_DATA_DIR = "{{ tusd_upload_dir }}"
-{% endif %}
 
 FILE_UPLOAD_MAX_FILE_SIZE = {{ django_file_upload_max_file_size_mb }} * 1024 * 1024
 

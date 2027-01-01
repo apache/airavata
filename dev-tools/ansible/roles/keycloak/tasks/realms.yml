@@ -21,19 +21,7 @@
 ---
 # The same rules for the users of every gateway. The master realm, whose
 # administrator Airavata signs in as, keeps Keycloak's own.
-- name: Sign in to Keycloak
-  uri:
-    url: "{{ keycloak_local_url }}/realms/master/protocol/openid-connect/token"
-    method: POST
-    body_format: form-urlencoded
-    body:
-      grant_type: password
-      client_id: admin-cli
-      username: "{{ iam_server_super_admin_username }}"
-      password: "{{ iam_server_super_admin_password }}"
-  register: keycloak_login
-  check_mode: no
-  no_log: true
+- import_tasks: sign_in.yml
 
 - name: List the realms
   uri:
@@ -44,18 +32,12 @@
   check_mode: no
   no_log: true
 
+# Each realm signs in again, because an administrator's token lasts a minute
 - name: Give every realm the same rules
-  uri:
-    url: "{{ keycloak_local_url }}/admin/realms/{{ item.realm }}"
-    method: PUT
-    headers:
-      Authorization: "Bearer {{ keycloak_login.json.access_token }}"
-    body_format: json
-    body: "{{ keycloak_realm_rules }}" # Keycloak leaves what is not named
-    status_code: 204
+  include_tasks: realm.yml
   loop: "{{ keycloak_realms.json | rejectattr('realm', 'equalto', 'master') }}"
   loop_control:
     label: "{{ item.realm }}"
+  vars:
+    realm: "{{ item.realm }}"
   when: item | combine(keycloak_realm_rules) != item
-  changed_when: true
-  no_log: true # a realm's settings include its mailbox

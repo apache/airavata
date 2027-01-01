@@ -27,7 +27,7 @@
     - {role: env_setup, tags: always}
     - {role: letsencrypt, certbot_plugin: apache, tags: httpd}
     - {role: httpd, tags: httpd}
-    - {role: tusd, tags: tusd, when: "inventory_hostname not in groups['smiles_server']"}
+    - {role: tusd, tags: tusd}
   tasks:
     - import_role:
         name: django

@@ -29,7 +29,6 @@ cleanup_max_age_days: 365
 django_apps: []
 
 django_debug: false
-django_tus_uploads: true
 django_file_upload_max_file_size_mb: 10000
 django_hidden_airavata_apps: "['django_airavata_dataparsers']"
 django_hide_password_login: false

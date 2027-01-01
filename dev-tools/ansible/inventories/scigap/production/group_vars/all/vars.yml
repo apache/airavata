@@ -56,6 +56,5 @@ airavata_profile_service_server: "{{ profile_service_host }}"
 # Files of the portals' users
 user_data_dir: "/var/www/portals/gateway-user-data"
 user_data_mount: "{{ user_data_dir }}" # what services wait for
-tusd_vhost_servername: "tus.prod-airavata.scigap.org"
 tusd_upload_dir: "{{ user_data_dir }}/tus-temp-dir"
 auth_verify_peer: "true"

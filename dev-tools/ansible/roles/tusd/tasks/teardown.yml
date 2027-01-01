@@ -27,10 +27,4 @@
     service_files:
       - /etc/systemd/system/tusd.service
       - /etc/logrotate.d/tusd
-      - /etc/apache2/sites-enabled/tus.conf
-      - /etc/apache2/sites-available/tus.conf
       - "{{ tusd_dir }}"
-
-- import_role:
-    name: service
-    tasks_from: reload_httpd

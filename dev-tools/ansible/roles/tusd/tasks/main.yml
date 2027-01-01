@@ -66,30 +66,3 @@
     state: started
     enabled: yes
     daemon_reload: yes
-
-- import_role:
-    name: letsencrypt
-    tasks_from: certificate
-  vars:
-    certbot_plugin: apache
-    certificate_host: "{{ tusd_vhost_servername }}"
-
-- name: Copy the virtual host
-  template:
-    src: tus-vhost.conf.j2
-    dest: /etc/apache2/sites-available/tus.conf
-    mode: "0644"
-  notify: restart httpd
-
-- name: Enable the virtual host
-  command: a2ensite tus
-  args:
-    creates: /etc/apache2/sites-enabled/tus.conf
-  notify: restart httpd
-
-- name: Remove what this replaces
-  file:
-    path: "{{ item }}"
-    state: absent
-  loop: [/etc/apache2/sites-enabled/tus-le-ssl.conf, /etc/logrotate.d/portal-services]
-  notify: restart httpd
