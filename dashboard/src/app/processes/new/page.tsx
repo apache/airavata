@@ -45,6 +45,7 @@ import {
   type TemplateInput,
   type TemplateOutput,
 } from "@/lib/types";
+import { badInteger, decodeValue, normalizeIntegerText } from "@/lib/workflows";
 
 // scalarValue encodes a non-file input the way the run section expects it: a JSON
 // document with a single "value". An empty box sends null, so the declared default
@@ -52,7 +53,9 @@ import {
 function scalarValue(type: InputType | null, raw: string): string | null {
   if (raw.trim() === "") return null;
   let value: unknown = raw;
-  if (type === "INTEGER" || type === "FLOAT") value = Number(raw);
+  // Whole-number text goes out as-is so big integers keep their exact digits.
+  if (type === "INTEGER") value = normalizeIntegerText(raw);
+  else if (type === "FLOAT") value = Number(raw);
   if (type === "BOOLEAN") value = raw === "true";
   return JSON.stringify({ value });
 }
@@ -124,6 +127,13 @@ export default function NewProcessPage() {
 
   const submit = async (launch: boolean) => {
     if (!deployment || !template) return;
+    if (!created) {
+      const bad = template.inputs.find((i) => badInteger(i.inputType, [(inputs[i.inputId!] ?? "").trim() || decodeValue(i.defaultValue)[0]?.trim() || ""]));
+      if (bad) {
+        setError(`${bad.displayName || bad.inputName} must be a whole number.`);
+        return;
+      }
+    }
     setBusy(launch ? "launch" : "create");
     setError(null);
     try {
@@ -233,7 +243,7 @@ export default function NewProcessPage() {
       <Field key={id} label={label} hint={hint}>
         <input
           type={i.inputType === "INTEGER" || i.inputType === "FLOAT" ? "number" : "text"}
-          step={i.inputType === "FLOAT" ? "any" : undefined}
+          step={i.inputType === "INTEGER" ? "1" : i.inputType === "FLOAT" ? "any" : undefined}
           value={value}
           placeholder={i.defaultValue ? `Default: ${i.defaultValue}` : undefined}
           onChange={(e) => set(e.target.value)}

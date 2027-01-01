@@ -137,7 +137,7 @@ export function ValueField({
   return (
     <input
       type={type === "INTEGER" || type === "FLOAT" ? "number" : "text"}
-      step={type === "FLOAT" ? "any" : undefined}
+      step={type === "INTEGER" ? "1" : type === "FLOAT" ? "any" : undefined}
       value={value}
       disabled={disabled}
       placeholder={placeholder}
