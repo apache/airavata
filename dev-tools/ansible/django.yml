@@ -46,6 +46,7 @@
 - hosts: django
   name: Deploy the portals
   become: yes
+  any_errors_fatal: true # a failed build must not reach any portal
   tags: django
   tasks:
     - include_role:
