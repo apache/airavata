@@ -267,7 +267,11 @@ func splitWords(text string, stopAtComment bool) ([]string, error) {
 	for i := 0; i < len(text); i++ {
 		c := text[i]
 		if quote != 0 {
-			if c == quote {
+			if quote == '"' && c == '\\' && i+1 < len(text) &&
+				(text[i+1] == '"' || text[i+1] == '\\') {
+				i++
+				cur.WriteByte(text[i])
+			} else if c == quote {
 				quote = 0
 			} else {
 				cur.WriteByte(c)
