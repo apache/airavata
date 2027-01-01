@@ -287,7 +287,10 @@ func TestWorkflowRunChecksItsProcesses(t *testing.T) {
 		!strings.Contains(rec.Body.String(), "does not run the application") {
 		t.Errorf("processes swapped: status = %d\n%s", rec.Code, rec.Body.String())
 	}
-	bobsProc := h.seedStepProcess(tokenBob, apps.foldDeployment, h.seedClusterConfigID(tokenBob), nil)
+	// A login on the deployment's cluster, which a process must use.
+	h.mustDo(http.MethodPost, "/api/v1/slurm-cluster-configs/"+apps.configID+"/shares", tokenAlice,
+		map[string]any{"principalType": "USER", "principalId": "bob", "permission": "READ"}, http.StatusCreated)
+	bobsProc := h.seedStepProcess(tokenBob, apps.foldDeployment, apps.configID, nil)
 	if rec := h.do(http.MethodPost, "/api/v1/workflow-runs", tokenAlice, runBody(searchProc, bobsProc)); rec.Code != http.StatusBadRequest ||
 		!strings.Contains(rec.Body.String(), "is not yours") {
 		t.Errorf("bob's process: status = %d\n%s", rec.Code, rec.Body.String())
@@ -347,10 +350,4 @@ func TestWorkflowRunChecksItsProcesses(t *testing.T) {
 	h.mustDo(http.MethodGet, "/api/v1/processes/"+searchProc, tokenAlice, nil, http.StatusOK)
 	h.mustDo(http.MethodDelete, templatePath, tokenAlice, nil, http.StatusNoContent)
 	h.mustDo(http.MethodGet, templatePath, tokenAlice, nil, http.StatusNotFound)
-}
-
-// seedClusterConfigID returns a fresh cluster config of the caller's.
-func (h *harness) seedClusterConfigID(token string) string {
-	id, _ := h.seedClusterConfig(token, "cfg-"+token)
-	return id
 }

@@ -871,6 +871,38 @@ func TestDisabledClusterConfigTakesNoNewProcesses(t *testing.T) {
 	h.mustDo(http.MethodPost, "/api/v1/processes", tokenAlice, body, http.StatusCreated)
 }
 
+func TestProcessConfigMustBeOnDeploymentCluster(t *testing.T) {
+	h := newHarness(t)
+	expanseConfig, expanseCluster := h.seedClusterConfig(tokenAlice, "expanse")
+	anvilConfig, _ := h.seedClusterConfig(tokenAlice, "anvil")
+
+	tmpl := h.mustDo(http.MethodPost, "/api/v1/application-templates", tokenAdmin,
+		map[string]any{"templateName": "expanse"}, http.StatusCreated)
+	deployment := h.mustDo(http.MethodPost, "/api/v1/slurm-deployments", tokenAdmin, map[string]any{
+		"templateId": tmpl["templateId"], "slurmRunSection": "run",
+		"slurmClusterId":        expanseCluster,
+		"defaultBatchJobConfig": map[string]any{"wallTimeMinutes": 60, "allocation": "DEFAULT"},
+	}, http.StatusCreated)
+	body := func(configID string) map[string]any {
+		return map[string]any{
+			"processType": "BATCH_JOB",
+			"batchProcess": map[string]any{
+				"deploymentId":         deployment["deploymentId"],
+				"slurmClusterConfigId": configID,
+				"batchJobConfig":       map[string]any{"wallTimeMinutes": 60, "allocation": "ALLOC"},
+			},
+		}
+	}
+
+	if rec := h.do(http.MethodPost, "/api/v1/processes", tokenAlice, body(anvilConfig)); rec.Code != http.StatusBadRequest {
+		t.Errorf("create with a config on another cluster: status = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	proc := h.mustDo(http.MethodPost, "/api/v1/processes", tokenAlice, body(expanseConfig), http.StatusCreated)
+	if rec := h.do(http.MethodPut, "/api/v1/processes/"+proc["processId"].(string), tokenAdmin, body(anvilConfig)); rec.Code != http.StatusBadRequest {
+		t.Errorf("update to a config on another cluster: status = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+}
+
 // The strongest grant reaching a caller is the one that applies: a READ user share
 // does not cap what a WRITE group share gives them.
 func TestStrongestShareWins(t *testing.T) {
