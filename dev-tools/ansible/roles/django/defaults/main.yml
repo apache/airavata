@@ -22,8 +22,8 @@
 django_checkout: "{{ doc_root_dir }}/airavata-django-portal"
 experiment_data_dir: "{{ user_data_dir }}/{{ gateway_id }}"
 
-cleanup_gateways: [] # whose old experiments are deleted, after cleanup_max_age_days
-cleanup_max_age_days: 365
+cleanup_max_age_days: 365 # then a run moves to the archive disk
+archive_old_runs: yes
 
 # Apps of single gateways: name, repo, version and frontend_dir of each
 django_apps: []
@@ -35,6 +35,5 @@ django_hide_password_login: false
 # Settings whose value is text, a number, a list or a dictionary of those
 django_extra_settings: {}
 
-django_user_data_archive_directory: "{{ user_data_dir }}/user-data-archives/{{ gateway_id }}"
-django_user_data_archive_minimum_archive_size_gb: 1
+django_user_data_archive_directory: "{{ user_data_archive_dir }}/{{ experiment_data_dir | basename }}"
 django_google_analytics_tracking_id:

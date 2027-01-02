@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Archive old runs of the gateways
+RequiresMountsFor={{ data_dir }} {{ archive_dir }}
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/archive-old-runs
+Nice=19
+IOSchedulingClass=idle

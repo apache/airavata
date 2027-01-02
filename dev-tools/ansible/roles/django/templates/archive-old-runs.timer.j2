@@ -1,0 +1,10 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Archive old runs of the gateways every hour
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+
+[Install]
+WantedBy=timers.target

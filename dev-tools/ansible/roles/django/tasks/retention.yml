@@ -1,0 +1,64 @@
+#
+#
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+
+---
+- name: Install what the archive needs
+  apt:
+    name: [default-mysql-client, zstd]
+
+- name: Create the archive of the gateways
+  file:
+    path: "{{ user_data_archive_dir }}"
+    state: directory
+    owner: root
+    group: "{{ group }}" # the portals tell users that a run is archived
+    mode: "0750"
+
+- name: Write the settings of the archive
+  template:
+    src: archive-old-runs.ini.j2
+    dest: /etc/archive-old-runs.ini
+    mode: "0600"
+  no_log: true
+
+- name: Install the archive command
+  copy:
+    src: archive-old-runs
+    dest: /usr/local/sbin/archive-old-runs
+    mode: "0755"
+
+- name: Install the service and the timer that archive old runs
+  template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop: [archive-old-runs.service, archive-old-runs.timer]
+
+- name: Archive old runs every hour
+  systemd:
+    name: archive-old-runs.timer
+    enabled: "{{ archive_old_runs }}"
+    state: "{{ 'started' if archive_old_runs else 'stopped' }}"
+    daemon_reload: yes
+
+- name: Remove the command that deleted old runs
+  file:
+    path: /etc/cron.hourly/gateway-data-storage-cleanup
+    state: absent

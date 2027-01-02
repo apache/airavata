@@ -1,0 +1,16 @@
+# {{ ansible_managed }}
+[client]
+host = {{ db_server }}
+port = {{ db_server_port }}
+user = {{ db_user }}
+password = "{{ db_password }}"
+
+[archive]
+database = {{ exp_catalog }}
+recorded = {{ user_data_dir }}
+live_disk = {{ data_dir }}
+live = {{ data_dir }}/gateway-user-data
+archive_disk = {{ archive_dir }}
+archive = {{ archive_dir }}/gateway-user-data
+group = {{ group }}
+max_age_days = {{ cleanup_max_age_days }}

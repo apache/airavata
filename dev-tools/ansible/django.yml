@@ -59,6 +59,15 @@
     - import_role:
         name: django
 
+- hosts: portal_servers
+  name: Archive old runs
+  become: yes
+  tags: [django, retention]
+  tasks:
+    - import_role:
+        name: django
+        tasks_from: retention
+
 - hosts: smiles_server
   name: Deploy the upload worker of the SMILES portal
   become: yes

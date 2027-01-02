@@ -143,7 +143,6 @@ GOOGLE_ANALYTICS_TRACKING_ID = "{{ django_google_analytics_tracking_id }}"
 
 GATEWAY_USER_DATA_ARCHIVE_MAX_AGE_DAYS = {{ cleanup_max_age_days }}
 GATEWAY_USER_DATA_ARCHIVE_DIRECTORY = "{{ django_user_data_archive_directory }}"
-GATEWAY_USER_DATA_ARCHIVE_MINIMUM_ARCHIVE_SIZE_GB = {{ django_user_data_archive_minimum_archive_size_gb }}
 
 # Extra settings
 {% for extra_setting in django_extra_settings.items() | list %}

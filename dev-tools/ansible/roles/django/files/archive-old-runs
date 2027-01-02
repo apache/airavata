@@ -1,0 +1,280 @@
+#!/usr/bin/python3
+#
+#
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+"""Moves old runs of the gateways from the live storage to the archive disk.
+
+LIVE/gateway/user/project/run becomes ARCHIVE/gateway/user/project/run.tar.zst once
+every run recorded for that folder is older than max_age_days. An empty folder stays,
+so that no new run takes the name. Folders that no run record names are never touched.
+Settings: /etc/archive-old-runs.ini
+
+  archive-old-runs                                archives what is due, for up to 50 minutes
+  archive-old-runs --dry-run                      lists what is due
+  archive-old-runs --restore G/USER/PROJECT/RUN   brings a run back for another max_age_days
+"""
+import argparse
+import configparser
+import fcntl
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+CONFIG = "/etc/archive-old-runs.ini"
+LOCK = "/run/archive-old-runs.lock"
+MAX_SECONDS = 50 * 60
+MIN_FREE_BYTES = 100 * 1024 ** 3
+# A run without a date counts as new
+RUNS = """
+SELECT HEX(CONVERT(u.EXPERIMENT_DATA_DIR USING utf8mb4)), COALESCE(NULLIF(UNIX_TIMESTAMP(
+  GREATEST(e.CREATION_TIME, COALESCE(MAX(p.CREATION_TIME), e.CREATION_TIME))), 0), UNIX_TIMESTAMP())
+FROM EXPERIMENT e JOIN USER_CONFIGURATION_DATA u USING (EXPERIMENT_ID) LEFT JOIN PROCESS p USING (EXPERIMENT_ID)
+WHERE u.EXPERIMENT_DATA_DIR <> '' GROUP BY e.EXPERIMENT_ID, u.EXPERIMENT_DATA_DIR, e.CREATION_TIME"""
+
+
+def read_runs(database):
+    """Yields the folder and the last submission of every recorded run."""
+    rows = subprocess.run(["mysql", f"--defaults-extra-file={CONFIG}", "--batch", "--skip-column-names", database, "-e", RUNS],
+                          check=True, stdout=subprocess.PIPE).stdout
+    for row in rows.decode().splitlines():
+        path, submitted = row.split("\t")
+        yield os.fsdecode(bytes.fromhex(path)), float(submitted)
+
+
+def tar(*arguments):
+    return subprocess.run(["tar", "-I", "zstd -q", *arguments], check=True, stdout=subprocess.PIPE).stdout
+
+
+def sync(path):
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+class Storage:
+    """holding is a directory on the disk of live that only root can enter. It has at most one run, as
+    "run", and its path in "path". There neither users nor Airavata reach it while it is copied."""
+
+    def __init__(self, live, archive, holding, group):
+        self.live, self.archive, self.group = live, archive, group
+        self.held, self.held_path = os.path.join(holding, "run"), os.path.join(holding, "path")
+        os.makedirs(holding, 0o700, exist_ok=True)
+
+    def archived(self, run):
+        return os.path.join(self.archive, run + ".tar.zst")
+
+    def find_due(self, runs, recorded_root, before):
+        """Returns the runs, oldest first, that were all submitted before that time."""
+        submissions = {}
+        for path, submitted in runs:
+            path = re.sub("/+", "/", path).rstrip("/")
+            if not path.startswith(recorded_root + "/"):
+                continue
+            # Other names of the same folder lead through links. A run that is a link itself stays
+            parent, name = os.path.split(os.path.join(self.live, path[len(recorded_root) + 1:]))
+            run = os.path.relpath(os.path.join(os.path.realpath(parent), name), self.live)
+            parts = run.split("/")
+            # A run lies at gateway/user/project/run or deeper; some gateways have shared data next to the users
+            if parts[0] != ".." and len(parts) > 3 and parts[1].lower() != "shared":
+                submissions[run] = max(submitted, submissions.get(run, 0))
+        nested = set()
+        for run in submissions:
+            parts = run.split("/")
+            outer = {"/".join(parts[:n]) for n in range(4, len(parts))} & submissions.keys()
+            if outer:
+                nested.update(outer, [run])  # one cannot move without the other
+        return [run for run, submitted in sorted(submissions.items(), key=lambda item: item[1])
+                if submitted < before and run not in nested and self.is_untouched(run, before)]
+
+    def is_untouched(self, run, before):
+        """False for a restored run, and for one whose user still adds or removes files."""
+        folder = os.path.join(self.live, run)
+        if os.path.islink(folder) or not os.path.isdir(folder) or os.stat(folder).st_mtime >= before:
+            return False
+        if not os.path.exists(self.archived(run)):
+            return True
+        if os.listdir(folder):
+            print(f"Both live and archived: {run!a}", flush=True)
+        return False
+
+    def open_parent(self, run, create=False):
+        """Opens the directory of a run without following links, which its users could place there."""
+        descriptor = os.open(self.live, os.O_RDONLY | os.O_DIRECTORY)
+        for part in run.split("/")[:-1]:
+            outer = descriptor
+            try:
+                if create:
+                    try:
+                        os.mkdir(part, 0o750, dir_fd=outer)
+                        os.chown(part, os.fstat(outer).st_uid, os.fstat(outer).st_gid, dir_fd=outer, follow_symlinks=False)
+                    except FileExistsError:
+                        pass
+                descriptor = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=outer)
+            finally:
+                os.close(outer)
+        return descriptor
+
+    def hold(self, run):
+        if os.path.lexists(self.held):
+            raise FileExistsError(self.held)
+        with open(self.held_path, "w", errors="surrogateescape") as file:
+            file.write(run)
+            file.flush()
+            os.fsync(file.fileno())
+
+    def put_back(self, run, parent):
+        """Moves the held run to its place, where at most an empty folder is."""
+        name = os.path.basename(run)
+        try:
+            os.rmdir(name, dir_fd=parent)
+        except FileNotFoundError:
+            pass
+        os.rename(self.held, name, dst_dir_fd=parent)
+
+    def clear(self, run, parent):
+        """Deletes the held run, which is archived, and keeps its name taken."""
+        owner = os.stat(self.held)
+        try:
+            os.mkdir(os.path.basename(run), 0o750, dir_fd=parent)
+            os.chown(os.path.basename(run), owner.st_uid, owner.st_gid, dir_fd=parent, follow_symlinks=False)
+        except FileExistsError:
+            pass
+        self.delete_held()
+
+    def delete_held(self):
+        subprocess.run(["rm", "-rf", "--", self.held], check=True)  # has no limit of depth
+
+    def recover(self):
+        """Finishes or undoes what was under way when the last process was killed."""
+        if not os.path.lexists(self.held):
+            return
+        with open(self.held_path, errors="surrogateescape") as file:
+            run = file.read()
+        parent = self.open_parent(run, create=True)
+        try:
+            self.clear(run, parent) if os.path.exists(self.archived(run)) else self.put_back(run, parent)
+        finally:
+            os.close(parent)
+
+    def archive_run(self, run):
+        target = self.archived(run)
+        if os.path.exists(target):
+            raise FileExistsError(target)
+        directory = self.archive
+        for part in os.path.dirname(run).split("/"):
+            directory = os.path.join(directory, part)
+            if not os.path.isdir(directory):
+                os.mkdir(directory, 0o750)
+                shutil.chown(directory, group=self.group)
+        unfinished = target + ".unfinished"
+        parent = self.open_parent(run)
+        try:
+            self.hold(run)
+            os.rename(os.path.basename(run), self.held, src_dir_fd=parent)
+            try:
+                if os.path.islink(self.held) or not os.path.isdir(self.held):
+                    raise NotADirectoryError(run)
+                tar("-Scf", unfinished, "-C", self.held, ".")
+                os.chmod(unfinished, 0o640)
+                shutil.chown(unfinished, group=self.group)
+                sync(unfinished)
+                # Compares every byte, and the number of entries: a process may still have a file open
+                tar("-df", unfinished, "-C", self.held)
+                entries = 1 + sum(len(directories) + len(files) for _, directories, files in os.walk(self.held))
+                if entries != tar("-tf", unfinished).count(b"\n"):
+                    raise OSError("it changed while it was archived")
+                os.rename(unfinished, target)
+                sync(directory)
+            except BaseException:
+                if os.path.exists(unfinished):
+                    os.remove(unfinished)
+                self.put_back(run, parent)
+                raise
+            self.clear(run, parent)
+        finally:
+            os.close(parent)
+
+    def restore_run(self, run):
+        source = self.archived(run)
+        parent = self.open_parent(run, create=True)
+        try:
+            self.hold(run)
+            os.mkdir(self.held, 0o700)
+            try:
+                tar("-xpf", source, "-C", self.held)
+                tar("-df", source, "-C", self.held)
+                os.sync()
+                os.utime(self.held)  # counts as new again
+                self.put_back(run, parent)
+            except BaseException:
+                self.delete_held()
+                raise
+            os.remove(source)
+        finally:
+            os.close(parent)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--restore", metavar="RUN")
+    options = parser.parse_args()
+    config = configparser.ConfigParser(interpolation=None)
+    config.read(CONFIG)
+    settings = config["archive"]
+    for disk in (settings["live_disk"], settings["archive_disk"]):
+        if not os.path.ismount(disk):
+            sys.exit(f"{disk} is not mounted")
+    with open(LOCK, "w") as lock:
+        # Waits for a running one
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        storage = Storage(settings["live"], settings["archive"], os.path.join(settings["live_disk"], ".archiving"), settings["group"])
+        storage.recover()
+        if options.restore:
+            return storage.restore_run(options.restore.strip("/"))
+        before = time.time() - settings.getint("max_age_days") * 24 * 60 * 60
+        end, failed = time.monotonic() + MAX_SECONDS, 0
+        for run in storage.find_due(read_runs(settings["database"]), settings["recorded"], before):
+            if options.dry_run:
+                print(run.encode(errors="backslashreplace").decode())
+                continue
+            if time.monotonic() > end:
+                break  # the next hour goes on with a new list
+            if shutil.disk_usage(settings["archive"]).free < MIN_FREE_BYTES:
+                sys.exit("The archive disk is almost full")
+            try:
+                if storage.is_untouched(run, before):
+                    storage.archive_run(run)
+                    print(f"Archived {run!a}", flush=True)
+            except (OSError, subprocess.CalledProcessError) as error:
+                failed += 1
+                print(f"Kept {run!a}: {error}", flush=True)
+                if os.path.lexists(storage.held):
+                    sys.exit(f"{storage.held} could not go back to its place, {run!a}")
+        if failed:
+            sys.exit(f"{failed} runs could not be archived")
+
+
+if __name__ == "__main__":
+    main()
