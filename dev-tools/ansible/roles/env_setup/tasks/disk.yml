@@ -1,0 +1,65 @@
+#
+#
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+
+---
+# Mounts one disk. Its directory has the name that the disk has on Jetstream2
+- name: Look for {{ disk.path }}
+  stat:
+    path: "/dev/disk/by-uuid/{{ disk.uuid }}"
+  register: known_disk
+
+- name: Create the file system of a new disk
+  when: not known_disk.stat.exists
+  vars:
+    gigabytes: "{{ (servers[inventory_hostname].disks | selectattr('name', 'equalto', disk.path | basename) | first).gb }}"
+  block:
+    # Any file system, partition table or read error makes the comparison fail
+    - name: Look for disks of its size that were never used
+      shell: |
+        for device in $(lsblk -dnbpo NAME,TYPE,SIZE | awk '$2 == "disk" && $3 == {{ gigabytes }} * 2^30 {print $1}'); do
+          if cmp -s -n 16M "$device" /dev/zero; then echo "$device"; fi
+        done
+      register: blank_disks
+      changed_when: false
+
+    - name: Check that there is exactly one
+      assert:
+        that: blank_disks.stdout_lines | length == 1
+        fail_msg: "{{ disk.path }} with {{ disk.uuid }} is missing. Unused disks of {{ gigabytes }} GB: {{ blank_disks.stdout_lines }}"
+
+    - name: Create the file system
+      command: "mkfs.ext4 -q -U {{ disk.uuid }} {{ blank_disks.stdout }}"
+
+    - name: Wait for the system to notice it
+      command: udevadm settle
+
+- name: Mount {{ disk.path }}
+  ansible.posix.mount:
+    path: "{{ disk.path }}"
+    src: "UUID={{ disk.uuid }}"
+    fstype: ext4
+    opts: defaults,noatime,nofail,x-systemd.device-timeout=120s
+    passno: "2"
+    state: mounted
+
+- name: Use all of a disk that was enlarged
+  command: "resize2fs /dev/disk/by-uuid/{{ disk.uuid }}"
+  register: resized
+  changed_when: "'Nothing to do' not in resized.stderr"

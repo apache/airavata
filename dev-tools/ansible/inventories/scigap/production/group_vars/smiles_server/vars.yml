@@ -21,6 +21,11 @@
 ---
 data_dir: /media/volume/prod-smiles-data
 data_volume_uuid: 1f9c0a49-76aa-42e8-9e64-def5bd8b9e82
+archive_dir: /media/volume/prod-smiles-archive
+archive_volume_uuid: 804b58cd-fcab-49fe-a8fb-b0428af681ce
+data_links:
+  - path: "{{ user_data_archive_dir }}"
+    src: "{{ archive_dir }}/gateway-user-data"
 data_bind_mounts:
   - path: /var/lib/postgresql
     src: "{{ data_dir }}/postgresql"

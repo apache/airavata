@@ -22,12 +22,13 @@
 data_dir: /media/volume/prod-scigap-portal-data
 user_data_mount: "{{ data_dir }}" # user_data_dir is a link, which systemd does not follow
 data_volume_uuid: add959a9-4983-426a-93a5-0da2cfeb3a14
+archive_dir: /media/volume/prod-scigap-portal-archive
+archive_volume_uuid: 7654b0d7-a634-4f95-9ddf-bd60309732d0
 data_links:
   - path: "{{ user_data_dir }}"
     src: "{{ data_dir }}/gateway-user-data"
-
-# The hourly cleanup deletes experiments of these gateways after cleanup_max_age_days
-cleanup_gateways: [simvascular, microbial-genomes]
+  - path: "{{ user_data_archive_dir }}"
+    src: "{{ archive_dir }}/gateway-user-data"
 
 # Old addresses that lead to a portal's current one
 httpd_redirects:

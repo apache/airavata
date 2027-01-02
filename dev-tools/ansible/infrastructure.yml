@@ -92,23 +92,23 @@
       loop_control:
         label: "{{ item.item.key }}"
 
-    - name: Create the missing data disks
+    - name: Create the missing disks
       openstack.cloud.volume:
-        cloud: "{{ item.value.project }}"
-        name: "{{ item.value.data_disk }}"
-        size: "{{ item.value.data_disk_gb }}"
-      loop: "{{ servers | dict2items }}"
+        cloud: "{{ item.0.value.project }}"
+        name: "{{ item.1.name }}"
+        size: "{{ item.1.gb }}"
+      loop: "{{ servers | dict2items | subelements('value.disks') }}"
       loop_control:
-        label: "{{ item.value.data_disk }}"
+        label: "{{ item.1.name }}"
 
-    - name: Attach the data disks
+    - name: Attach the disks
       openstack.cloud.server_volume:
-        cloud: "{{ item.value.project }}"
-        server: "{{ item.key }}"
-        volume: "{{ item.value.data_disk }}"
-      loop: "{{ servers | dict2items }}"
+        cloud: "{{ item.0.value.project }}"
+        server: "{{ item.0.key }}"
+        volume: "{{ item.1.name }}"
+      loop: "{{ servers | dict2items | subelements('value.disks') }}"
       loop_control:
-        label: "{{ item.value.data_disk }}"
+        label: "{{ item.1.name }}"
 
     # DNS points at these addresses. They must already belong to the project.
     - name: Give the servers their public addresses

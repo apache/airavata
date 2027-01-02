@@ -56,5 +56,7 @@ airavata_profile_service_server: "{{ profile_service_host }}"
 # Files of the portals' users
 user_data_dir: "/var/www/portals/gateway-user-data"
 user_data_mount: "{{ user_data_dir }}" # what services wait for
+user_data_archive_dir: "{{ user_data_dir }}-archive" # laid out like user_data_dir
+archive_old_runs: no # until the first list of runs is approved
 tusd_upload_dir: "{{ user_data_dir }}/tus-temp-dir"
 auth_verify_peer: "true"
