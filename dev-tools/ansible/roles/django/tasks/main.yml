@@ -27,10 +27,9 @@
     owner: "{{ user }}"
     group: "{{ group }}"
     mode: "{{ '0755' if item == doc_root_dir else '0750' }}"
-  loop:
-    - "{{ doc_root_dir }}"
-    - "{{ experiment_data_dir }}"
-    - "{{ experiment_data_dir }}/tmp"
+  loop: "{{ [doc_root_dir, experiment_data_dir, experiment_data_dir ~ '/tmp'] + shared_dirs }}"
+  vars:
+    shared_dirs: "{{ django_extra_settings.GATEWAY_DATA_SHARED_DIRECTORIES | default({}) | dict2items | map(attribute='value.path') | list }}"
 
 # Keeps the server's settings and the pictures that editors uploaded
 - name: Copy the portal
